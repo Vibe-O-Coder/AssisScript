@@ -56,7 +56,10 @@ conectar a fila a um transporte controlado e auditar IP em cada salto.
 O candidato Windows x64 foi reconstruído com os recursos do executável.
 Os fontes do compilador Linux x64 são os mesmos da revisão do ELF já
 validado `48a18b7`. O VSIX alpha.15 combina os binários x64 com as
-bibliotecas atuais. O serviço WSL recusou acesso nesta sessão. macOS e
+bibliotecas atuais. Ele foi instalado num perfil isolado do VS Code.
+A verificação conferiu 71 arquivos e executou 16 casos do compilador no
+pacote extraído e os mesmos 16 no perfil instalado. O serviço WSL recusou
+acesso nesta sessão. macOS e
 ARM64 ficam fora da execução nativa desta rodada. A emissão da demo
 editável e da fila foi feita para os cinco destinos. O instalador Windows
 passou em quatro casos de locks e numa instalação e remoção em prefixo
@@ -85,3 +88,8 @@ python tools/report-ecosystem-progress.py --check
 ```
 
 O destino é a [branch de trabalho](https://github.com/Vibe-O-Coder/AssisScript/tree/work/ecosystem-2026-11-12).
+O push ao GitHub falhou ao conectar via proxy local. O conector retornou
+HTTP 403 ao gravar o primeiro blob. A branch remota foi conferida em
+`63960ce`, com **58,50%**. A implementação, antes deste adendo, está no
+commit local `644958b`. Os commits e os binários ficam disponíveis no
+bundle Git para publicação quando houver acesso de escrita.
