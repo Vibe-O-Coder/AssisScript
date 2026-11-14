@@ -42,6 +42,7 @@ def build_sources(output):
     panels = (ROOT/'exemplos/59_page_motion_window.assis').read_text(encoding='utf-8')
     forms = (ROOT/'exemplos/72_local_forms_window.assis').read_text(encoding='utf-8')
     editing = (ROOT/'exemplos/74_editable_forms_window.assis').read_text(encoding='utf-8')
+    standalone = (ROOT/'exemplos/61_frame_reader_window.assis').read_text(encoding='utf-8')
     reading = replace_once(reading, '\nsafe fn main():int{', CAPTURE+'\nsafe fn main():int{')
     reading = replace_once(reading, 'if(option(utf8("--smoke"))){', '''if(option(utf8("--smoke"))){
         assert(status_line(w,0,640,420,policy)==0 && w.present()==0);
@@ -95,8 +96,28 @@ def build_sources(output):
         editing = replace_once(editing, marker,
             f'    {{own picture:File=file_open("editing-{state}.raw",1);assert(picture!=null);\n'
             '     visual_capture(picture,640,400);assert(file_close(picture)==0);}\n'+marker)
+    editing = replace_once(editing, '    print("EDITABLE FORM",session.snapshot().frame.version());',
+        '''    print("EDITABLE FORM",session.snapshot().frame.version());
+    val bounds:pageframe::Rect=session.snapshot().frame.edit_bounds(4);
+    assert(session.dispatch(4,new window::Event(0,7,7,1,bounds.x,bounds.y,20)).kind==0);
+    assert(session.dispatch(4,new window::Event(0,8,7,1,bounds.x+200,bounds.y,21)).kind==12);
+    assert(session.edit_field(4,21,name,640,400,0,131072,policy,pagepresent::measure)==0);
+    assert(session.publish_reflow(window)==0 && window.present()==0);
+    assert(session.snapshot().fields.selection(name).anchor==0 && session.snapshot().fields.selection(name).caret==6);
+    {own picture:File=file_open("editing-drag.raw",1);assert(picture!=null);
+     visual_capture(picture,640,400);assert(file_close(picture)==0);}''')
+    standalone = replace_once(standalone, '\nsafe fn main():int{', CAPTURE+'\nsafe fn main():int{')
+    standalone = replace_once(standalone, '    if(option(utf8("--smoke"))){',
+        '''    if(option(utf8("--smoke"))){
+        {own picture:File=file_open("standalone-100.raw",1);assert(picture!=null);
+         visual_capture(picture,640,420);assert(file_close(picture)==0);}''')
+    standalone = replace_once(standalone, '        assert(len(s.snapshot().reading.selected_text())==selected);',
+        '''        {own picture:File=file_open("standalone-200.raw",1);assert(picture!=null);
+         visual_capture(picture,640,420);assert(file_close(picture)==0);}
+        assert(selected>0 && len(s.snapshot().reading.selected_text())==selected);''')
     paths = []
-    for name, source in [('reading', reading), ('panels', panels), ('forms', forms), ('editing', editing)]:
+    for name, source in [('reading', reading), ('panels', panels), ('forms', forms), ('editing', editing),
+                         ('standalone', standalone)]:
         path = output/f'{name}.assis'
         path.write_text(source, encoding='utf-8', newline='\n')
         paths.append(path)
@@ -110,6 +131,8 @@ def sha(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--without-worker', action='store_true',
+                        help='run standalone reading and graphics when worker isolation is unavailable')
     args = parser.parse_args()
     if os.name != 'nt':
         parser.error('Windows native provider required')
@@ -120,12 +143,17 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     provider = work/'assis_platform_v1.dll'
     module('build-platform.py').build(provider, testing=True)
-    worker = module('build-page-worker.py').build(work, compiler)
+    worker = None if args.without_worker else module('build-page-worker.py').build(work, compiler)
     paths = build_sources(work)
     sizes = {'reading-100': (640,420), 'reading-counter': (640,420), 'reading-200': (640,420),
              'panels-initial': (600,360), 'panels-moved': (600,360),
              'forms-unchecked': (620,360), 'forms-checked': (620,360), 'forms-200': (620,360),
-             'editing-initial': (640,400), 'editing-200': (640,400)}
+             'editing-initial': (640,400), 'editing-200': (640,400),
+             'editing-drag': (640,400),
+             'standalone-100': (640,420), 'standalone-200': (640,420)}
+    if not worker:
+        paths = [path for path in paths if path.stem != 'reading']
+        sizes = {name: size for name, size in sizes.items() if not name.startswith('reading-')}
     modes = {}
     runs = {}
     for mode in ('optimized', 'reference'):
@@ -142,10 +170,12 @@ def main():
             subprocess.run([compiler,'build',path,'--safe','--debug','-o',binary,*flags], cwd=ROOT, check=True)
             extra = [compiler, worker['worker']] if path.stem == 'reading' else []
             run = subprocess.run([binary,*extra,'--smoke'], cwd=run_dir, env=environment,
-                                 check=True, capture_output=True, text=True, timeout=30)
+                                 capture_output=True, text=True, timeout=30)
             expected = {'reading': 'FRAME WORKER WINDOW 2 11', 'panels': 'MOTION FRAME 2 10',
-                        'forms': 'FORMS WINDOW 3 1', 'editing': 'EDITABLE FORM 4'}[path.stem]
-            assert run.stdout.strip() == expected and not run.stderr, (path.stem, run.stdout, run.stderr)
+                        'forms': 'FORMS WINDOW 3 1', 'editing': 'EDITABLE FORM 4',
+                        'standalone': 'READING FRAME 2 6'}[path.stem]
+            assert (run.returncode, run.stdout.strip(), run.stderr) == (0, expected, ''), (
+                path.stem, run.returncode, run.stdout, run.stderr)
             runs[mode][path.stem] = dict(stdout=run.stdout.strip(), stderr=run.stderr, sha256=sha(binary))
         for name, size in sizes.items():
             raw = (run_dir/f'{name}.raw').read_bytes()
@@ -154,18 +184,26 @@ def main():
     assert modes['optimized'] == modes['reference']
     images = {name: Image.frombytes('RGB', size, modes['optimized'][name], 'raw', 'BGRX')
               for name,size in sizes.items()}
-    counter = ImageChops.difference(images['reading-100'], images['reading-counter']).getbbox()
     panels = ImageChops.difference(images['panels-initial'], images['panels-moved']).getbbox()
-    zoom = ImageChops.difference(images['reading-100'], images['reading-200']).getbbox()
     checkbox = ImageChops.difference(images['forms-unchecked'], images['forms-checked']).getbbox()
     form_zoom = ImageChops.difference(images['forms-checked'], images['forms-200']).getbbox()
     edit_zoom = ImageChops.difference(images['editing-initial'], images['editing-200']).getbbox()
-    assert counter and counter[1] >= 392 and counter[3] <= 420
+    reading_zoom = ImageChops.difference(images['standalone-100'], images['standalone-200']).getbbox()
+    edit_drag = ImageChops.difference(images['editing-200'], images['editing-drag']).getbbox()
     assert panels and panels[2] <= 240
-    assert zoom and zoom[1] < 100
     assert checkbox and checkbox[0] >= 24 and checkbox[2] <= 64 and checkbox[3] < 180
     assert form_zoom and form_zoom[1] < 100 and form_zoom[3] >= 339
     assert edit_zoom and edit_zoom[1] < 100 and edit_zoom[3] >= 385
+    assert reading_zoom and reading_zoom[1] < 100
+    assert edit_drag and edit_drag[1] > 50
+    difference_boxes = dict(panels=panels, checkbox=checkbox, form_zoom=form_zoom, edit_zoom=edit_zoom,
+                            reading_zoom=reading_zoom, edit_drag=edit_drag)
+    if worker:
+        counter = ImageChops.difference(images['reading-100'], images['reading-counter']).getbbox()
+        zoom = ImageChops.difference(images['reading-100'], images['reading-200']).getbbox()
+        assert counter and counter[1] >= 392 and counter[3] <= 420
+        assert zoom and zoom[1] < 100
+        difference_boxes.update(counter=counter, zoom=zoom)
     artifacts = {}
     for name, image in images.items():
         target = out/f'{name}.png'
@@ -173,9 +211,9 @@ def main():
         artifacts[target.name] = dict(width=image.width,height=image.height,sha256=sha(target))
     summary = dict(source='native GDI client raster from test-only provider', desktop_capture=False,
                    compiler_sha256=sha(compiler), provider_sha256=sha(provider),
-                   worker_sha256=sha(Path(worker['worker'])), native_runs=runs, artifacts=artifacts,
-                   difference_boxes=dict(counter=counter,panels=panels,zoom=zoom,checkbox=checkbox,form_zoom=form_zoom,
-                                         edit_zoom=edit_zoom),
+                   worker_sha256=sha(Path(worker['worker'])) if worker else None,
+                   skipped=['reading-worker'] if not worker else [], native_runs=runs, artifacts=artifacts,
+                   difference_boxes=difference_boxes,
                    byte_identical_modes=True)
     (out/'visual.json').write_text(json.dumps(summary,indent=2)+'\n',encoding='utf-8',newline='\n')
     print(json.dumps(summary['difference_boxes']))

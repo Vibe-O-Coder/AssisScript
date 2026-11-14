@@ -15,6 +15,12 @@ seleciona o campo, Ctrl+C copia a seleção e Backspace/Delete removem
 grafemas completos. O valor cabe em uma linha com recorte e ajuste
 horizontal pelo cursor. A demo usa foco, placeholder e zoom de texto.
 
+Arrastar horizontalmente a partir de um campo seleciona o intervalo entre
+os grafemas nas duas extremidades. Soltar fora do campo limita a seleção
+às extremidades do texto. O intervalo é publicado ao soltar, e a perda de
+captura ou foco cancela a seleção em andamento. Shift+arraste no campo
+já focado estende a seleção existente.
+
 `Session.dispatch` devolve mudança 12 para uma edição. O host chama
 `edit_field(projection,request,node,width,height,scroll,scale,policy,metric)`
 e publica por `publish_reflow`, ou usa `commit_reflow` headless. A
@@ -35,7 +41,7 @@ revisão, a sequência e o nó da ação. A colagem substitui a seleção em
 uma transação, valida UTF-8 de linha única e preserva o valor anterior
 se a entrada exceder a cota ou contiver um controle.
 
-Composição IME, seleção por arraste em campos, bidi, acesso de
+Composição IME, realce durante o arraste, bidi, acesso de
 escrita por tecnologias assistivas e eventos autorais de página seguem
 na fila. O [exemplo 74](../../exemplos/74_editable_forms_window.assis)
 abre a demo Windows. `--smoke` exercita edição e submissão a 200%.

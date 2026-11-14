@@ -1,3 +1,14 @@
+> **Continuação de 14/11/2026 | 58,80%, 0/5 gates.**
+> [Seleção e fila persistente](../relatorios/2026-11-14-crawler-e-selecao.md).
+> O arraste publica a seleção ao soltar. M3: realce durante arraste, IME,
+> bidi, imagens, HTML, live regions e identidade/edição incrementais.
+> Captura desktop, leitor real, DPI, monitores e fluidez SSC seguem abertos.
+> M7/M8: fila e política robots testadas offline. Broker DNS/IP/TLS,
+> redirects, cache de robots, sitemap, crawler/indexação integrados,
+> fusão seletiva, compactação, backup, relevância e consulta no Browser
+> seguem na fila. M4–M6, M9, carga de 24 h, CI e aceites integrais permanecem
+> pendentes conforme os itens abaixo. Easy é a última etapa.
+
 > **Continuação de 13/11/2026 — 58,50%, 0/5 gates.**
 > [Edição local](../relatorios/2026-11-13-m3-campos-editaveis.md) entrega
 > texto/número, buffer por nó, grafemas, seleção por teclado e valor MSAA.

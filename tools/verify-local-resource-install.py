@@ -15,11 +15,14 @@ ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--confined',action='store_true')
 parser.add_argument('--search-forms',action='store_true')
+parser.add_argument('--crawl-frontier',action='store_true')
+parser.add_argument('--without-worker',action='store_true')
 parser.add_argument('--output',type=Path)
 args=parser.parse_args()
 OUT=args.output or ROOT/'docs/ecossistema/evidencias/m3-local-resources-2026-11-04'
 selected=['frameworker','localresources','http','cli'] if args.confined else ['frameworker']
 if args.search_forms:selected+=['searchservice','htdlsearch','cli','process','pageclipboard']
+if args.crawl_frontier:selected.append('crawlfrontier')
 selected=list(dict.fromkeys(selected))
 selection=','.join(selected)
 OUT.mkdir(parents=True,exist_ok=True);host='windows' if os.name=='nt' else 'linux';compiler=Path(os.environ['ASSIS_BIN']).resolve();records=[]
@@ -37,8 +40,8 @@ with tempfile.TemporaryDirectory(prefix='assis-presentation-install-') as temp:
     spec=importlib.util.spec_from_file_location('installed_worker_builder',ROOT/'tools/build-page-worker.py')
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
     runtime=stage/'bin' if os.name=='nt' else temp/'granted runtime'
-    built=builder.build(runtime,compiler)
-    runtime_hashes={Path(built[k]).name:sha(Path(built[k])) for k in ('worker','provider')}
+    built={} if args.without_worker else builder.build(runtime,compiler)
+    runtime_hashes={Path(value).name:sha(Path(value)) for k,value in built.items() if k in ('worker','provider')}
     if os.name=='nt':
         cc='C:/msys64/ucrt64/bin/gcc.exe';environment['PATH']=str(Path(cc).parent)+os.pathsep+environment.get('PATH','')
         provider=stage/'bin/assis_platform_v1.dll'
@@ -48,7 +51,9 @@ with tempfile.TemporaryDirectory(prefix='assis-presentation-install-') as temp:
         source_dir=temp/'installer-source';source_dir.mkdir()
         for name in ['windows_setup.c','install_optional.inc','version.h']:
             shutil.copyfile(ROOT/'src'/name,source_dir/name)
-        manifest=(ROOT/'src/install_files.inc').read_text(encoding='utf-8')+'L"bin\\\\assis_platform_v1.dll",\nL"bin\\\\assis_worker_v1.dll",\nL"bin\\\\page-worker.exe",\n'
+        manifest=(ROOT/'src/install_files.inc').read_text(encoding='utf-8')+'L"bin\\\\assis_platform_v1.dll",\n'
+        if not args.without_worker:
+            manifest+='L"bin\\\\assis_worker_v1.dll",\nL"bin\\\\page-worker.exe",\n'
         (source_dir/'install_files.inc').write_text(manifest,encoding='utf-8',newline='\n')
         setup=stage/'bin/assis-setup.exe'
         command=[cc,'-O2','-std=c11','-Wall','-Wextra','-Wpedantic','-Wno-misleading-indentation','-municode','-static','-static-libgcc','-s','-Wl,--no-insert-timestamp',str(source_dir/'windows_setup.c'),'-lshell32','-ladvapi32','-luser32','-o',str(setup)]
@@ -92,9 +97,10 @@ with tempfile.TemporaryDirectory(prefix='assis-presentation-install-') as temp:
     root=data/'exemplos/resource-demo'
     if args.confined:
         run([installed,'check',data/'exemplos/27_http_client.assis','--safe'])
-        run([installed,'build',data/'exemplos/69_confined_resource_frame.assis','--safe','--debug','-o',binary])
-        assert run([binary,installed,worker_path,root]).stdout==b'CONFINED FRAME 4 0 1\n'
-    else:
+        if not args.without_worker:
+            run([installed,'build',data/'exemplos/69_confined_resource_frame.assis','--safe','--debug','-o',binary])
+            assert run([binary,installed,worker_path,root]).stdout==b'CONFINED FRAME 4 0 1\n'
+    elif not args.without_worker:
         run([installed,'build',data/'exemplos/66_resource_frame.assis','--safe','--debug','-o',binary])
         paths=[root/name for name in ('index.htdl','main.fxs','main.sscr','main.assis')]
         assert run([binary,installed,worker_path,*paths]).stdout==b'RESOURCE FRAME 4 0 1\n'
@@ -134,8 +140,10 @@ with tempfile.TemporaryDirectory(prefix='assis-presentation-install-') as temp:
             editing=prefix/'bin/editing.exe'
             run([installed,'build',data/'exemplos/74_editable_forms_window.assis','--safe','--debug','-o',editing])
             assert run([editing,'--smoke']).stdout.splitlines()==[b'EDITABLE FORM 4']
+    if args.crawl_frontier:
+        assert run([installed,'run',data/'exemplos/75_crawl_frontier.assis','--safe']).stdout==b'CRAWL FRONTIER 2 2\n'
     user=prefix/'personal.txt';user.write_text('preserve');run(uninstall);assert user.read_text()=='preserve' and not installed.exists()
-    if os.name=='nt':
+    if os.name=='nt' and not args.without_worker:
         command=['node','--test','--test-isolation=none','tests/test-development.js','tests/test-v31.js']
         if args.confined:command.append('tests/test-v32.js')
         r=subprocess.run(command,cwd=ROOT,env=dict(environment,ASSIS_BIN=str(compiler),ASSIS_SETUP_BIN=str(setup)),capture_output=True,timeout=240)
@@ -144,6 +152,8 @@ with tempfile.TemporaryDirectory(prefix='assis-presentation-install-') as temp:
         records.append(dict(command=command,returncode=r.returncode,executed=int(total[1]) if total else 0,
             log='windows-distribution-node.log',sha256=hashlib.sha256(log).hexdigest()))
 report=dict(passed=True,compiler_sha256=sha(compiler),setup_sha256=setup_hash,provider_sha256=provider_hash,runtime_sha256=runtime_hashes,selected_libraries=sorted(chosen),search_forms=args.search_forms,checks=records,
-    scope=f'Fresh candidate and isolated offline prefix, transitive closure of {selection}; installed resource Frame/worker demo, uninstall and user file preservation')
+    skipped=['resource Frame/worker demo', 'distribution Node suite on Windows'] if args.without_worker else [],
+    scope=f'Fresh candidate and isolated offline prefix, transitive closure of {selection}; uninstall and user file preservation')
 (OUT/f'{host}-install.json').write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n')
-print(f'{host} isolated resource Frame/worker install/run/uninstall: PASS')
+profile='without worker' if args.without_worker else 'with resource Frame/worker'
+print(f'{host} isolated install/run/uninstall {profile}: PASS')

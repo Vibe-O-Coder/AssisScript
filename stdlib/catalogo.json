@@ -507,6 +507,26 @@
       "dependencies": [
         "window"
       ]
+    },
+    {
+      "name": "robots",
+      "required": false,
+      "doc": "BIBLIOTECA-robots.md",
+      "description": "Regras limitadas de robots.txt para o rastreador.",
+      "dependencies": [
+        "httpurl",
+        "unicode"
+      ]
+    },
+    {
+      "name": "crawlfrontier",
+      "required": false,
+      "doc": "BIBLIOTECA-crawlfrontier.md",
+      "description": "Fila de rastreamento com cota por host, retries e checkpoints.",
+      "dependencies": [
+        "httpurl",
+        "robots"
+      ]
     }
   ]
 }

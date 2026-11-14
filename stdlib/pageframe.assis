@@ -468,7 +468,7 @@ public final class Frame{
         borrow value:slice<byte>=fields.value(node);
         own boundaries:graphemes::Index=try_new graphemes::Index(value);
         if(boundaries==null || boundaries.status()!=0){return -1;}
-        let point:int=x-area.x;
+        let point:int=minimum(2147483647,maximum(-2147483648,x))-area.x;
         if(focused){
             val measured:int=metric(slice_of(value,0,fields.selection(node).caret),box.text_size,box.weight);
             if(measured<0){return -1;}

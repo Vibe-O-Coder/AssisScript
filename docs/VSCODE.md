@@ -4,7 +4,9 @@ O [VSIX atual](../assisscript-3.3.0-alpha.15.vsix) é `3.3.0-alpha.15`. Em Exten
 **Instalar do VSIX** ou execute `code --install-extension <caminho-do-vsix> --force`
 para atualizar um build anterior da mesma versão. O compilador usado
 pelo editor vem do pacote quando `assisscript.compilerPath` está vazio.
-[Atualização e hashes do candidato](relatorios/2026-11-13-compilador-vsix.md).
+[Build e verificação desta rodada](relatorios/2026-11-14-crawler-e-selecao.md).
+O [histórico da atualização anterior](relatorios/2026-11-13-compilador-vsix.md)
+registra o candidato de 13/11.
 
 O pacote inclui binários nativos, bibliotecas, referência de API, manuais
 e ícones. `val`, `pure` e `private` têm destaque, documentação e navegação.

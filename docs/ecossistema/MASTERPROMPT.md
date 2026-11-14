@@ -1,3 +1,11 @@
+> **Continuação em 14/11/2026 | 58,80%, 0/5 gates.**
+> Cópia `work/eco-70-20261112`, branch `work/ecosystem-2026-11-12`.
+> Seleção por arraste nos campos, fila persistente do crawler e regras
+> robots. [Relatório](../relatorios/2026-11-14-crawler-e-selecao.md).
+> Próximo: broker com DNS/IP/TLS e redirects validados, integrar crawler
+> à indexação e completar IME, imagens, HTML, live regions, aceites
+> visuais e os demais itens da [fila](FILA-M0-M1.md).
+
 > **Continuação de 13/11/2026 — 58,50%, 0/5 gates.**
 > Use `work/eco-70-20261112`, branch `work/ecosystem-2026-11-12`. A busca
 > HTTP e o índice segmentado foram publicados em `48a18b7`. A edição local

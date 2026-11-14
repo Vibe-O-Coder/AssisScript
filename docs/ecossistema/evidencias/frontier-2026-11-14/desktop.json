@@ -1,0 +1,23 @@
+{
+  "window_sha256": "a55a3a94b034bac2022b3a206ffc6d4cde0cfca27a45f35686a354a3825b066e",
+  "scope": "interactive base demo",
+  "capture_error": "window capture timed out: timed out waiting on channel",
+  "visual_pending": [
+    "desktop window capture",
+    "Narrator output",
+    "IME composition",
+    "OS DPI",
+    "multi-monitor",
+    "SSC perceived smoothness"
+  ],
+  "observed": [
+    "Tab focused Nome",
+    "j confirmed in Nome",
+    "Ctrl+A and text entry confirmed Júlia",
+    "Tab and 3 confirmed -3",
+    "Tab and Enter reached Validar"
+  ],
+  "narrator": "Computer Use app approval timed out",
+  "platform": "Windows x64",
+  "capture_attempts": 2
+}

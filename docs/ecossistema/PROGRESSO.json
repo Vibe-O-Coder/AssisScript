@@ -1,9 +1,9 @@
 {
   "schema": "assisscript-ecosystem-progress-v1",
   "rubric_version": 1,
-  "date": "2026-11-13",
+  "date": "2026-11-14",
   "scope": "Capacidade do AssisScript nativo, runtime, bibliotecas e ferramentas para implementar Browser, buscador e ecossistema HTDL/FS/SSC, comprovada por integrações de referência.",
-  "assessment": "local-htdl-text-number-editing",
+  "assessment": "persistent-crawl-frontier-and-edit-field-selection",
   "formula": "sum(group.weight * sum(item.level) / (4 * len(group.items)))",
   "base_commit": "e9183e7f98447e97feb2f2e7f1953c035e24f7e6",
   "groups": [
@@ -511,7 +511,9 @@
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
             "docs/relatorios/2026-11-13-m3-colagem.md",
-            "docs/ecossistema/evidencias/frame-paste-2026-11-13/summary.json"
+            "docs/ecossistema/evidencias/frame-paste-2026-11-13/summary.json",
+            "docs/relatorios/2026-11-14-crawler-e-selecao.md",
+            "docs/ecossistema/evidencias/frontier-2026-11-14/visual.json"
           ]
         },
         {
@@ -1124,11 +1126,14 @@
         {
           "id": "E10-02",
           "name": "Crawler e fronteira persistente",
-          "level": 0,
+          "level": 1,
           "acceptance": "Oferecer fila por host, robots.txt, deduplicação, canonicalização, sitemap opcional, politeness, retries/backoff e reindexação; negar redes privadas/loopback por política após DNS/redirect.",
-          "baseline": "Não há crawler no WebAssis.",
+          "baseline": "Fila limitada em AssisScript com canonização de URLs, deduplicação, intervalo e exclusão por hostname, backoff, checkpoint validado e aplicação de robots a um ticket. Restart executado com oráculo independente. Transporte, broker, cache, sitemap e indexação integrada seguem abertos.",
           "evidence": [
-            "docs/BIBLIOTECA-net.md"
+            "docs/BIBLIOTECA-net.md",
+            "docs/BIBLIOTECA-crawlfrontier.md",
+            "docs/BIBLIOTECA-robots.md",
+            "docs/relatorios/2026-11-14-crawler-e-selecao.md"
           ]
         },
         {
@@ -4490,7 +4495,81 @@
         "G4": false,
         "G5": false
       }
+    },
+    {
+      "date": "2026-11-14",
+      "label": "M3 e M7/M8 parciais: seleção por arraste e fila persistente com robots",
+      "rubric_version": 1,
+      "levels": {
+        "E00-01": 2,
+        "E00-02": 2,
+        "E00-03": 3,
+        "E00-04": 3,
+        "E00-05": 2,
+        "E01-01": 2,
+        "E01-02": 3,
+        "E01-03": 2,
+        "E01-04": 2,
+        "E01-05": 3,
+        "E02-01": 2,
+        "E02-02": 2,
+        "E02-03": 2,
+        "E02-04": 2,
+        "E02-05": 2,
+        "E03-01": 2,
+        "E03-02": 2,
+        "E03-03": 3,
+        "E03-04": 3,
+        "E03-05": 3,
+        "E04-01": 2,
+        "E04-02": 2,
+        "E04-03": 2,
+        "E04-04": 3,
+        "E04-05": 2,
+        "E05-01": 2,
+        "E05-02": 1,
+        "E05-03": 2,
+        "E05-04": 1,
+        "E05-05": 2,
+        "E06-01": 3,
+        "E06-02": 3,
+        "E06-03": 3,
+        "E06-04": 3,
+        "E06-05": 3,
+        "E07-01": 3,
+        "E07-02": 3,
+        "E07-03": 2,
+        "E07-04": 3,
+        "E07-05": 3,
+        "E08-01": 3,
+        "E08-02": 3,
+        "E08-03": 3,
+        "E08-04": 3,
+        "E08-05": 2,
+        "E09-01": 2,
+        "E09-02": 3,
+        "E09-03": 3,
+        "E09-04": 1,
+        "E09-05": 2,
+        "E10-01": 2,
+        "E10-02": 1,
+        "E10-03": 3,
+        "E10-04": 2,
+        "E10-05": 2,
+        "E11-01": 2,
+        "E11-02": 2,
+        "E11-03": 2,
+        "E11-04": 2,
+        "E11-05": 1
+      },
+      "gates": {
+        "G1": false,
+        "G2": false,
+        "G3": false,
+        "G4": false,
+        "G5": false
+      }
     }
   ],
-  "assessment_note": "58,50%, 0/5 gates. Busca segmentada e serviço local publicados. Campos HTDL de texto e número ganham edição por grafema, buffer por nó e projeção acessível. Compilador e VS Code alpha.15 atualizados com a revisão 48a18b7. Captura desktop, leitor real, DPI, monitores, IME e os demais aceites continuam na fila."
+  "assessment_note": "58,80%, 0/5 gates. Seleção por arraste em campos HTDL e primeira fila persistente com política robots. A sessão verificou raster GDI e foco MSAA no desktop. Broker, captura de desktop, leitor real, DPI, monitores, IME e os demais aceites seguem na fila."
 }

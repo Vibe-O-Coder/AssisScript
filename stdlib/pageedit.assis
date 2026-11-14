@@ -135,6 +135,9 @@ public final class Fields {
     /// Command 1 inserts a Unicode scalar, 2/3 erase, 4/5 move, 6/7
     /// move to start/end, 8 selects all and 9 places the caret at a boundary.
     fn apply(borrow mut self,node:doctree::NodeId,edit:Edit):int {
+        return self.apply_pointer(node,edit,-1);
+    }
+    fn apply_pointer(borrow mut self,node:doctree::NodeId,edit:Edit,pointer_anchor:int):int {
         val index:int=self.find(node);
         if(self.code!=0 || index<0 || edit.command<1 || edit.command>9){return 204;}
         val field:Field=self.fields[index];
@@ -160,6 +163,10 @@ public final class Fields {
             if(edit.command==9){caret=edit.argument;if(!boundaries.boundary(caret)){return 204;}}
             if(!edit.extend){anchor=caret;}
             if(edit.command==8){anchor=0;}
+            if(pointer_anchor>=0){
+                if(edit.command!=9 || !boundaries.boundary(pointer_anchor)){return 204;}
+                anchor=pointer_anchor;
+            }
             self.fields[index]=new Field(node,field.length,new Selection(anchor,caret));
             return 0;
         }

@@ -118,6 +118,34 @@ class FrameEditing(unittest.TestCase):
             assert(s.snapshot().fields.value(entry)[7]==32);
         """)
 
+    def test_pointer_range_is_transactional_and_checks_capture_and_graphemes(self):
+        body = '<div type=input id=entry a11y-label=Name value="ábc"></div>'
+        self.execute(start(body) + f"""
+            val entry:doctree::NodeId=htdl::find_id(s.document().nodes(),utf8("entry"));
+            val bounds:pageframe::Rect=s.snapshot().frame.edit_bounds(1);
+            val x:int=bounds.x;val y:int=bounds.y;
+            assert(s.dispatch(1,ev(7,x,y,1)).kind==0);
+            assert(s.dispatch(1,ev(7,x+20,y,1)).kind==0);
+            assert(s.dispatch(1,ev(4,x+30,y,2)).kind==0);
+            assert(s.dispatch(1,ev(8,x+1000,y,3)).kind==12);
+            assert(s.edit_field(1,3,entry,320,200,0,65536,{PREFS})==0);
+            assert(s.snapshot().fields.selection(entry).anchor==5);
+            s.abort_reflow();
+            assert(s.edit_field(1,3,entry,320,200,0,65536,{PREFS})==0 && s.commit_reflow());
+            assert(s.snapshot().fields.selection(entry).anchor==0 && s.snapshot().fields.selection(entry).caret==5);
+            s.dispatch(2,ev(7,x+20,y,4));
+            s.dispatch(2,ev(10,0,0,5));
+            assert(s.dispatch(2,ev(8,x,y,6)).kind==0);
+            assert(s.snapshot().fields.selection(entry).caret==5);
+            s.dispatch(2,ev(7,x+100,y,7));
+            assert(s.dispatch(2,ev(8,x,y,8)).kind==12);
+            assert(s.edit_field(2,8,entry,320,200,0,65536,{PREFS})==0 && s.commit_reflow());
+            assert(s.snapshot().fields.selection(entry).anchor==5 && s.snapshot().fields.selection(entry).caret==0);
+            assert(s.dispatch(3,ev(14,90,1,9)).kind==12);
+            assert(s.edit_field(3,9,entry,320,200,0,65536,{PREFS})==0 && s.commit_reflow());
+            assert(len(s.snapshot().fields.value(entry))==1 && s.snapshot().fields.value(entry)[0]==90);
+        """)
+
     def test_paste_replaces_selection_once_and_rejects_invalid_or_stale_requests(self):
         self.execute(start() + f"""
             val node:doctree::NodeId=htdl::find_id(s.document().nodes(),utf8("entry"));

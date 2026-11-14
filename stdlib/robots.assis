@@ -1,0 +1,144 @@
+namespace robots;
+import "std/httpurl.assis";
+import "std/unicode.assis";
+
+pure fn unreserved(c:int):bool{
+    val lower:int=httpurl::lower(c);
+    return (lower>=97 && lower<=122) || (c>=48 && c<=57) || c==45 || c==46 || c==95 || c==126;
+}
+pure fn hex(c:int):int{
+    if(c>=48 && c<=57){return c-48;}
+    val lower:int=httpurl::lower(c);
+    if(lower>=97 && lower<=102){return lower-87;}
+    return -1;
+}
+pure fn blank(c:int):bool{return c==32 || c==9;}
+safe fn equal(borrow input:slice<byte>,borrow lower:slice<byte>):bool{
+    if(len(input)!=len(lower)){return false;}
+    for(let i:int=0;i<len(input);i++){
+        if(httpurl::lower(int(input[i]))!=httpurl::lower(int(lower[i]))){return false;}
+    }
+    return true;
+}
+safe fn robots_path(borrow path:*int,size:int):bool{
+    borrow name:slice<byte>=utf8("/robots.txt");
+    if(size!=len(name)){return false;}
+    for(let i:int=0;i<size;i++){if(path[i]!=int(name[i])){return false;}}
+    return true;
+}
+safe fn product(borrow name:slice<byte>):bool{
+    if(len(name)<1 || len(name)>128){return false;}
+    for(let i:int=0;i<len(name);i++){
+        val c:int=httpurl::lower(int(name[i]));
+        if((c<97 || c>122) && c!=45 && c!=95){return false;}
+    }
+    return true;
+}
+
+// A percent-encoded reserved octet stays distinct from the same raw octet.
+// Encoded non-ASCII and its literal UTF-8 octets share a representation.
+safe fn tokens(borrow input:slice<byte>,borrow mut output:*int,pattern:bool):int{
+    let count:int=0;
+    for(let i:int=0;i<len(input);i++){
+        let c:int=int(input[i]);
+        if(c==37){
+            if(i+2>=len(input)){return -1;}
+            val high:int=hex(int(input[i+1]));val low:int=hex(int(input[i+2]));
+            if(high<0 || low<0){return -1;}
+            c=high*16+low;i+=2;
+            if(!unreserved(c)){c+=256;}
+        }else if(c>=128){c+=256;}
+        else if(c<=32 || c==127 || c==35){return -1;}
+        else if(pattern && c==42){c= -1;}
+        else if(pattern && c==36 && i+1==len(input)){c= -2;}
+        output[count]=c;count++;
+    }
+    return count;
+}
+
+value struct Match {let found:bool;let steps:int;}
+safe fn match_path(borrow pattern:slice<int>,borrow path:slice<int>,limit:int):Match{
+    let end:int=len(pattern);
+    val exact:bool=end>0 && pattern[end-1]== -2;
+    if(exact){end--;}
+    let p:int=0;let i:int=0;let star:int= -1;let next:int=0;let steps:int=0;
+    while(i<len(path)){
+        if(p==end && !exact){return new Match(true,steps);}
+        if(steps==limit){return new Match(false,-1);}
+        steps++;
+        if(p<end && pattern[p]== -1){star=p;p++;next=i;}
+        else if(p<end && pattern[p]==path[i]){p++;i++;}
+        else if(star>=0){next++;i=next;p=star+1;}
+        else{return new Match(false,steps);}
+    }
+    while(p<end && pattern[p]== -1){
+        if(steps==limit){return new Match(false,-1);}
+        steps++;p++;
+    }
+    return new Match(p==end,steps);
+}
+
+public pure fn byte_limit():int{return 524288;}
+
+/// Decide a single path/query using a caller-supplied, successfully fetched
+/// robots.txt body. Returns 1 allow, 0 disallow, -1 invalid input, -4 limit.
+public safe fn allowed(borrow body:slice<byte>,borrow agent:slice<byte>,borrow target:slice<byte>):int{
+    if(len(body)>byte_limit() || len(target)>8191){return -4;}
+    if(!product(agent) || len(target)==0 || target[0]!=47 || unicode::error(target)>=0){return -1;}
+    own path:*int=try_alloc<int>(len(target));
+    own pattern:*int=try_alloc<int>(8191);
+    if(path==null || pattern==null){return -4;}
+    val path_length:int=tokens(target,path,false);
+    if(path_length<0){return -1;}
+    if(robots_path(path,path_length)){return 1;}
+    let at:int=0;let group:int=0;let has_rules:bool=false;
+    let best_group:int=0;let best_size:int= -1;let allow:bool=true;
+    let budget:int=8000000;let rules:int=0;
+    if(len(body)>=3 && body[0]==239 && body[1]==187 && body[2]==191){at=3;}
+    while(at<len(body)){
+        let end:int=at;
+        while(end<len(body) && body[end]!=10 && body[end]!=13){end++;}
+        let first:int=at;let last:int=end;
+        at=end+1;
+        if(end<len(body) && body[end]==13 && at<len(body) && body[at]==10){at++;}
+        let colon:int=first;
+        while(colon<last && body[colon]!=58 && body[colon]!=35){colon++;}
+        if(colon==last || body[colon]!=58){continue;}
+        let name_end:int=colon;
+        while(first<name_end && blank(int(body[first]))){first++;}
+        while(name_end>first && blank(int(body[name_end-1]))){name_end--;}
+        borrow name:slice<byte>=slice_of(body,first,name_end-first);
+        let start:int=colon+1;
+        for(let i:int=start;i<last;i++){if(body[i]==35){last=i;break;}}
+        while(start<last && blank(int(body[start]))){start++;}
+        while(last>start && blank(int(body[last-1]))){last--;}
+        borrow value:slice<byte>=slice_of(body,start,last-start);
+        if(equal(name,utf8("user-agent"))){
+            val wildcard:bool=len(value)==1 && value[0]==42;
+            if(!wildcard && !product(value)){continue;}
+            if(has_rules){group=0;has_rules=false;}
+            if(wildcard && group<1){group=1;}
+            if(equal(value,agent)){group=2;}
+            if(group>best_group){best_group=group;best_size= -1;allow=true;}
+            continue;
+        }
+        val permit:bool=equal(name,utf8("allow"));
+        if(!permit && !equal(name,utf8("disallow"))){continue;}
+        if(len(value)==0){has_rules=true;continue;}
+        if(value[0]!=47){continue;}
+        if(group==0 || group<best_group){has_rules=true;continue;}
+        if(len(value)>8191){return -4;}
+        if(unicode::error(value)>=0){continue;}
+        val size:int=tokens(value,pattern,true);
+        if(size<0){continue;}
+        has_rules=true;
+        if(size<best_size || (size==best_size && (!permit || allow))){continue;}
+        if(rules==1024){return -4;}
+        rules++;
+        val result:Match=match_path(slice_of(pattern,0,size),slice_of(path,0,path_length),budget);
+        if(result.steps<0){return -4;}
+        budget-=result.steps;
+        if(result.found){best_size=size;allow=permit;}
+    }
+    return int(allow);
+}

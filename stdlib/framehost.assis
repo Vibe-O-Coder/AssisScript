@@ -45,7 +45,7 @@ safe fn build_drawing(borrow document:documents::Document,borrow styles:flowpage
             if(previous==null || !pageframe::same(selected_focus,edit_node)){return 204;}
             val edit:pageedit::Edit=previous.reading.pending_edit();
             if(edit.command==10){code=fields.replace_selection(edit_node,paste);}
-            else{code=fields.apply(edit_node,edit);}
+            else{code=fields.apply_pointer(edit_node,edit,previous.reading.pending_anchor());}
             if(code!=0){return code;}
         }
         drawing.fields=move(fields);

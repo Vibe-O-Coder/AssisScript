@@ -1,0 +1,241 @@
+{
+  "passed": true,
+  "compiler_sha256": "d5e3e4adf0e2fa152a52fac8941e50ecf736866d46a3bedf0be0c2cb3a64103c",
+  "setup_sha256": "9b268e87efb16f34619aafcd2ae5ac8c3d39c50feeec65b997a1e6d72c252bdf",
+  "provider_sha256": "25152bbf33d5d4d4192368bb87bcf56c0809bf7851f8e945e3d1fcfe2891a1fd",
+  "runtime_sha256": {},
+  "selected_libraries": [
+    "buffers",
+    "cli",
+    "crawlfrontier",
+    "doctree",
+    "documents",
+    "flowpage",
+    "fluxstyle",
+    "framehost",
+    "framereader",
+    "frameworker",
+    "graphemes",
+    "htdl",
+    "htdlsearch",
+    "http",
+    "httpurl",
+    "localresources",
+    "loopback",
+    "motionpage",
+    "owned",
+    "pageclipboard",
+    "pagecompiler",
+    "pageedit",
+    "pageframe",
+    "pagepresent",
+    "pageresources",
+    "pagevm",
+    "pagewire",
+    "pageworker",
+    "parse",
+    "process",
+    "reader",
+    "robots",
+    "sanscript",
+    "searchindex",
+    "searchsegments",
+    "searchservice",
+    "unicode",
+    "viewer",
+    "window"
+  ],
+  "search_forms": true,
+  "checks": [
+    {
+      "command": [
+        "python",
+        "tests/test-installer-retry.py"
+      ],
+      "returncode": 0,
+      "executed": 4,
+      "log": "windows-installer-retry.log",
+      "sha256": "20e50eb2d888971913da705965c7e041a8ea0610ddeccfb4e9c08229f72f7a0f"
+    },
+    {
+      "command": [
+        "<TEMP>\\distribution\\bin\\assis-setup.exe",
+        "install",
+        "--prefix",
+        "<TEMP>\\prefix with spaces",
+        "--no-path",
+        "--no-associations",
+        "--with",
+        "frameworker,localresources,http,cli,searchservice,htdlsearch,process,pageclipboard,crawlfrontier"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: instalado em <TEMP>\\prefix with spaces\\bin\\assis.exe\r\nO PATH foi preservado. Use o caminho completo ou adicione a pasta bin ao PATH.\r\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "check",
+        "<TEMP>\\prefix with spaces\\exemplos\\27_http_client.assis",
+        "--safe"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: <TEMP>\\prefix with spaces\\exemplos\\27_http_client.assis passou na an\u00e1lise de sintaxe e tipos.\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "build",
+        "<TEMP>\\prefix with spaces\\exemplos\\71_search_index.assis",
+        "--safe",
+        "--debug",
+        "-o",
+        "<TEMP>\\search-index.exe"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: execut\u00e1vel nativo gerado em <TEMP>\\search-index.exe\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\search-index.exe",
+        "build"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\search-index.exe",
+        "query",
+        "phrase",
+        "local index"
+      ],
+      "returncode": 0,
+      "stdout": "1 1 0\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\search-index.exe",
+        "build-segmented"
+      ],
+      "returncode": 0,
+      "stdout": "",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\search-index.exe",
+        "query-segmented",
+        "phrase",
+        "local index"
+      ],
+      "returncode": 0,
+      "stdout": "4096 1 0\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "build",
+        "<TEMP>\\prefix with spaces\\exemplos\\73_search_service.assis",
+        "--safe",
+        "--debug",
+        "-o",
+        "<TEMP>\\search-service.exe"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: execut\u00e1vel nativo gerado em <TEMP>\\search-service.exe\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>/search-service.exe",
+        "0",
+        "1200"
+      ],
+      "returncode": 0,
+      "httpStatus": 200,
+      "stdout": "1 1 0\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "build",
+        "<TEMP>\\prefix with spaces\\exemplos\\72_local_forms_window.assis",
+        "--safe",
+        "--debug",
+        "-o",
+        "<TEMP>\\prefix with spaces\\bin\\forms.exe"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: execut\u00e1vel nativo gerado em <TEMP>\\prefix with spaces\\bin\\forms.exe\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\forms.exe",
+        "--smoke"
+      ],
+      "returncode": 0,
+      "stdout": "FORMS WINDOW 3 1\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "build",
+        "<TEMP>\\prefix with spaces\\exemplos\\74_editable_forms_window.assis",
+        "--safe",
+        "--debug",
+        "-o",
+        "<TEMP>\\prefix with spaces\\bin\\editing.exe"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: execut\u00e1vel nativo gerado em <TEMP>\\prefix with spaces\\bin\\editing.exe\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\editing.exe",
+        "--smoke"
+      ],
+      "returncode": 0,
+      "stdout": "EDITABLE FORM 4\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\prefix with spaces\\bin\\assis.exe",
+        "run",
+        "<TEMP>\\prefix with spaces\\exemplos\\75_crawl_frontier.assis",
+        "--safe"
+      ],
+      "returncode": 0,
+      "stdout": "CRAWL FRONTIER 2 2\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "<TEMP>\\distribution\\bin\\assis-setup.exe",
+        "uninstall",
+        "--prefix",
+        "<TEMP>\\prefix with spaces",
+        "--no-path",
+        "--no-associations"
+      ],
+      "returncode": 0,
+      "stdout": "ASSIS: desinstalado. Projetos e arquivos extras foram preservados.\r\n",
+      "stderr": ""
+    }
+  ],
+  "skipped": [
+    "resource Frame/worker demo",
+    "distribution Node suite on Windows"
+  ],
+  "scope": "Fresh candidate and isolated offline prefix, transitive closure of frameworker,localresources,http,cli,searchservice,htdlsearch,process,pageclipboard,crawlfrontier; uninstall and user file preservation"
+}
