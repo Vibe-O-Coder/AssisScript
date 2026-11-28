@@ -8,6 +8,19 @@ from pathlib import Path
 import re
 
 ROOT=Path(__file__).resolve().parent.parent
+
+
+def validate_portability_cases(proof):
+    cases = proof['cases']
+    scenarios = {case['name'] for case in cases}
+    required = {'branches', 'widths', 'increment', 'ieee', 'ownership', 'lazy', 'utf8'}
+    assert required <= scenarios and proof['rejectedInvalidSource'], 'Missing portability scenarios'
+    results = {(case['name'], case['optimized']): case['passed'] for case in cases}
+    assert len(results) == len(cases), 'Duplicated portability scenarios'
+    assert all(results.get((name, optimized)) is True
+               for name in scenarios for optimized in (False, True)), 'Incomplete portability matrix'
+
+
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--windows',type=Path,default=ROOT/'build/review-tests/windows-release.json')
 parser.add_argument('--linux',type=Path,default=ROOT/'build/review-tests/linux-release.json')
@@ -46,17 +59,20 @@ for name,pattern in [('node-windows',r'\btests (\d+)'),('native-windows',r'(\d+)
     counts=[int(n) for n in re.findall(pattern,contents)];assert counts,(name,'missing test evidence')
     record['supplemental'][name]=dict(counts=counts,log=path.relative_to(ROOT).as_posix(),sha256=hashlib.sha256(path.read_bytes()).hexdigest())
 record['portability']={}
-for name,host,execution in [('linux-x64','x86_64','native'),('windows-x64','x86_64','native'),('macos-x64','x86_64','native'),('linux-arm64-host','arm64','native'),('macos-arm64-host','arm64','native')]:
+for name,host,binary in [('linux-x64','x86_64','assis'),('windows-x64','x86_64','assis.exe'),
+                         ('macos-x64','x86_64','assis-macos-x64'),
+                         ('linux-arm64-host','arm64','assis-linux-arm64'),
+                         ('macos-arm64-host','arm64','assis-macos-arm64')]:
     path=ROOT/'build/review-tests'/((('ports-'+name) if name.endswith('-x64') else name)+'.json')
     if not path.exists():
         assert not os.environ.get('GITHUB_ACTIONS'),(name,'missing portability evidence')
         continue
     proof=read(path)
-    assert proof['passed'] and proof['hostArchitecture']==host and proof['execution']==execution,(name,'failed or mismatched host/execution mode')
+    assert proof['passed'] and proof['hostArchitecture']==host and proof['execution']=='native',(name,'failed or mismatched host/execution mode')
     assert proof['outputArchitecture']==('arm64' if host=='arm64' else 'x86_64') and proof['nativeArm64Execution']==(host=='arm64')
-    assert len(proof['cases'])==14 and all(case['passed'] for case in proof['cases']) and proof['rejectedInvalidSource']
-    if name in ('linux-x64','windows-x64'):
-        assert proof['compilerSha256']==record['native'][name.split('-')[0]]['compilerSha256'],(name,'stale compiler')
+    validate_portability_cases(proof)
+    expected=hashlib.sha256((ROOT/'bin'/binary).read_bytes()).hexdigest()
+    assert proof['compilerSha256']==expected,(name,'stale compiler')
     record['portability'][name]=dict(path=path.relative_to(ROOT).as_posix(),sha256=hashlib.sha256(path.read_bytes()).hexdigest(),report=proof)
 if 'macos-x64' in record['portability']:
     record['macos']=dict(status='experimental; native x86_64 execution passed',validated='Native x86_64 portability cases with/without optimization; PE/ELF cross-generation',remaining='ARM64 native output, installer, signing and Mach-O debugging')
