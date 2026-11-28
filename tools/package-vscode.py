@@ -20,6 +20,15 @@ package = json.loads((extension / "package.json").read_text(encoding="utf-8"))
 version = package["version"]
 output = root / "dist" / f"assisscript-{version}.vsix"
 output.parent.mkdir(exist_ok=True)
+
+
+def package_file(file, directory):
+    excluded_parts = {"build", "historical", "__pycache__", "node_modules"}
+    excluded_suffixes = {".7z", ".zip", ".vsix", ".tar", ".gz", ".log", ".tmp", ".pyc"}
+    return (file.is_file() and file.suffix.lower() not in excluded_suffixes
+            and excluded_parts.isdisjoint(file.relative_to(directory).parts))
+
+
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
 <Metadata><Identity Language="en-US" Id="{package['name']}" Version="{version}" Publisher="{package['publisher']}"/>
@@ -34,7 +43,7 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     archive.writestr("extension.vsixmanifest", manifest)
     archive.writestr("[Content_Types].xml", content_types)
     for file in sorted(extension.rglob("*")):
-        if file.is_file() and "test" not in file.relative_to(extension).parts:
+        if package_file(file, extension) and "test" not in file.relative_to(extension).parts:
             archive.write(file, "extension/" + file.relative_to(extension).as_posix())
     for name in compiler_names:
         source = args.bin_dir / name
@@ -48,9 +57,10 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     for file in sorted((root / "stdlib").glob("*")):
         if file.is_file():
             archive.write(file, "extension/stdlib/" + file.name)
-    for file in sorted((root / "docs").rglob("*")):
-        if file.is_file():
-            archive.write(file, "extension/docs/" + file.relative_to(root/'docs').as_posix())
+    docs = root / "docs"
+    for file in sorted(docs.rglob("*")):
+        if package_file(file, docs):
+            archive.write(file, "extension/docs/" + file.relative_to(docs).as_posix())
     for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.en.md', 'README.pt-BR.md', 'README.es.md']:
         archive.write(root/name, 'extension/'+name)
     for name in ["nativo-3.2.md", "nativo-3.2.json"]:
