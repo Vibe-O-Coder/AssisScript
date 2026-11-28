@@ -165,3 +165,16 @@ Os inventários de verificação local ficam em
 `vsix-isolated-windows.json` e `vsix-extracted-linux.json`.
 O destino da publicação é a
 [branch de continuação](https://github.com/Vibe-O-Coder/AssisScript/tree/work/ecosystem-2026-11-27).
+
+## Conferência da publicação
+
+GitHub recebeu o [commit de implementação](https://github.com/Vibe-O-Coder/AssisScript/commit/7f23e0c3ba344cae59efa4d7d50dc1b853df5eb9).
+O fetch independente confirmou o commit e a árvore Git
+`97249da3c6e0ff4f102d1b8bb4098a0d99898fcd`. Conferimos na árvore remota o
+VSIX, os compiladores, o instalador e o relatório. O conector do GitHub
+retornou HTTP 403 ao criar a PR de rascunho. O adendo fica na mesma
+branch de trabalho.
+
+O Narrador iniciado para o teste permaneceu aberto após as tentativas
+de encerramento. O Windows retornou acesso negado ao encerrar o
+processo por esta sessão.
