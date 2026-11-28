@@ -10,6 +10,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,10 +25,24 @@ def main(body):
     return 'fn main(): int {' + body + 'return 0;}'
 
 
+def cleanup_directory(directory):
+    if os.name == 'nt':
+        # A generated executable can remain briefly open after its process exits.
+        for delay in (0.04, 0.08, 0.16, 0.32, 0.64):
+            try:
+                directory.cleanup()
+                return
+            except PermissionError as error:
+                if getattr(error, 'winerror', None) not in (5, 32, 33):
+                    raise
+                time.sleep(delay)
+    directory.cleanup()
+
+
 class Evolution(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='assis-evolution-')
-        self.addCleanup(self.directory.cleanup)
+        self.addCleanup(cleanup_directory,self.directory)
         self.temp = Path(self.directory.name)
 
     def source(self, text, name='main.assis'):

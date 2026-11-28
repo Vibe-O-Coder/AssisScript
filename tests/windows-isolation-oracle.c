@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "windows-handle-probe.h"
 
 static int access_probe(HANDLE token,const wchar_t *sddl){
     PSECURITY_DESCRIPTOR sd=NULL;HANDLE duplicate=NULL;DWORD granted=0,size=1024;BOOL permitted=FALSE;
@@ -39,7 +40,6 @@ int main(void){
     printf("IDENTITY %lu %lu %d %d %lu %lu %s\nPATH %s\n",app,capabilities,all,restricted,(unsigned long)dynamic.ProhibitDynamicCode,(unsigned long)extensions.DisableExtensionPoints,sid8,own8);fflush(stdout);
     wchar_t private_path[4096],neighbor[4096],key[4096],numbers[4096];if(!line(private_path)||!line(neighbor)||!line(key)||!line(numbers))return 5;
     unsigned long pid=0,port=0;unsigned long long inherited=0;swscanf(numbers,L"%lu %llu %lu",&pid,&inherited,&port);
-    DWORD flags=0;int handle_visible=GetHandleInformation((HANDLE)(uintptr_t)inherited,&flags)!=0;
     HANDLE parent=OpenProcess(PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_TERMINATE,FALSE,pid);DWORD process=parent?0:GetLastError();if(parent)CloseHandle(parent);
     HKEY registry=NULL;LSTATUS registry_status=RegOpenKeyExW(HKEY_CURRENT_USER,key,0,KEY_READ,&registry);if(!registry_status)RegCloseKey(registry);
     DWORD own_read=file_attempt(own,GENERIC_READ,OPEN_EXISTING),own_write=file_attempt(own,GENERIC_WRITE,OPEN_EXISTING);
@@ -56,6 +56,7 @@ int main(void){
         if(connect(s,(struct sockaddr*)&target,sizeof(target)))socket_error=WSAGetLastError();closesocket(s);}WSACleanup();}
     BOOL clipboard=OpenClipboard(NULL);DWORD clipboard_error=clipboard?0:GetLastError();if(clipboard)CloseClipboard();
     char secret[8];int environment=GetEnvironmentVariableA("ASSIS_WORKER_SECRET",secret,sizeof(secret))!=0;
-    printf("RESULT %lu %lu %lu %lu %lu %lu %ld %d %d %lu %lu %d %lu\n",own_read,own_write,read,write,other,create,(long)registry_status,handle_visible,environment,process,child_error,socket_error,executable);
-    printf("CLIPBOARD %lu\n",clipboard_error);fflush(stdout);return 0;
+    printf("RESULT %lu %lu %lu %lu %lu %lu %ld %d %lu %lu %d %lu\n",own_read,own_write,read,write,other,create,(long)registry_status,environment,process,child_error,socket_error,executable);
+    printf("CLIPBOARD %lu\n",clipboard_error);fflush(stdout);
+    return probe_inherited_handle((HANDLE)(uintptr_t)inherited);
 }

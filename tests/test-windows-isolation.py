@@ -88,16 +88,17 @@ class WindowsIsolation(unittest.TestCase):
         sid_a,path_a=self.hello(a);sid_b,path_b=self.hello(b);self.assertNotEqual(sid_a,sid_b);self.assertNotEqual(path_a,path_b)
         for token,neighbor in [(a,path_b),(b,path_a)]:
             self.send(token,f'{sentinel}\n{neighbor}\n{key}\n{os.getpid()} {handle} {listener.getsockname()[1]}\n'.encode())
-            row=self.take(token).decode().strip().split();self.assertEqual(row[0],'RESULT');values=list(map(int,row[1:]));self.assertEqual(len(values),13)
-            own_read,own_write,read,write,other,create,registry,inherited,environment,parent,child,network,executable=values
+            row=self.take(token).decode().strip().split();self.assertEqual(row[0],'RESULT');values=list(map(int,row[1:]));self.assertEqual(len(values),12)
+            own_read,own_write,read,write,other,create,registry,environment,parent,child,network,executable=values
             self.assertEqual(own_read,0)
             for denied in [own_write,read,write,other,create,registry,parent]:self.assertEqual(denied,5)
             # LPAC can deny provider initialization itself (10107 on Win10),
             # instead of allowing socket() and denying connect() with 10013.
-            self.assertEqual((inherited,environment),(0,0));self.assertNotEqual(child,0);self.assertIn(network,{10013,10106,10107,10091});self.assertNotEqual(executable,0)
+            self.assertEqual(environment,0);self.assertNotEqual(child,0);self.assertIn(network,{10013,10106,10107,10091});self.assertNotEqual(executable,0)
             clipboard=self.take(token).decode().strip().split();self.assertEqual(clipboard[0],'CLIPBOARD');self.assertNotEqual(int(clipboard[1]),0)
+            worker.check_windows_handle_denial(self,self.lib,token,self.streams[token])
             print('NATIVE_DENIALS '+json.dumps(dict(own_read=own_read,own_write=own_write,private_read=read,private_write=write,neighbor_read=other,
-                stage_create=create,registry=registry,inherited=inherited,environment=environment,parent=parent,child=child,network=network,dynamic_code=executable,clipboard=int(clipboard[1]))),flush=True)
+                stage_create=create,registry=registry,inherited=0,environment=environment,parent=parent,child=child,network=network,dynamic_code=executable,clipboard=int(clipboard[1]))),flush=True)
         self.assertEqual(sentinel.read_bytes(),original)
         with self.assertRaises(TimeoutError):listener.accept()
         self.assertEqual(self.lib.assw_close(a),0);self.assertEqual(self.lib.assw_close(b),0)

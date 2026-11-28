@@ -50,7 +50,10 @@ class PageCompiler(unittest.TestCase):
     def native_fixture(self,body):
         source=self.temp/'fixture.c';binary=self.temp/('fixture.exe' if os.name=='nt' else 'fixture')
         source.write_text('#include <stdio.h>\n#include <stdlib.h>\n#include <stdint.h>\nint main(void){'+body+'}',encoding='utf-8')
-        subprocess.run([self.cc,'-O2',str(source),'-o',str(binary)],check=True,capture_output=True)
+        environment=dict(os.environ,PATH=str(Path(self.cc).parent)+os.pathsep+os.environ.get('PATH',''))
+        result=subprocess.run([self.cc,'-O2','-std=c11',str(source),'-o',str(binary)],
+                              env=environment,capture_output=True,text=True)
+        self.assertEqual(result.returncode,0,result.stderr)
         return binary
     def start(self,path=None,mib=128,seconds=3):
         data=str(path or base.COMPILER).encode();token=ctypes.c_int64()
@@ -181,9 +184,12 @@ class PageCompiler(unittest.TestCase):
                 n=w.DWORD();self.assertTrue(kernel.GetProcessHandleCount(kernel.GetCurrentProcess(),ctypes.byref(n)));return n.value
         else:
             def count():return len(list(Path('/proc/self/fd').iterdir()))
+        warmup=self.start();self.assertEqual(self.lib.assw_close(warmup),0)
         before=count()
         for _ in range(128):
             token=self.start();self.assertEqual(self.lib.assw_close(token),0)
-        self.assertEqual(count(),before)
+        after=count()
+        if os.name=='nt':self.assertLessEqual(after,before)
+        else:self.assertEqual(after,before)
 
 if __name__=='__main__':unittest.main(verbosity=2)

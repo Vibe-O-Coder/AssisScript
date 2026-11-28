@@ -26,18 +26,41 @@ def frame(kind,request=1,payload=b'',identity=(7,11,1),args=(0,0,0,0)):
     return HEADER.pack(b'ASIP',1,kind,len(payload),*identity,request,*args)+payload
 def load(code,**kw):return frame(1,payload=struct.pack('<I',len(DOC))+DOC+code,args=(0,16,100000,1000),**kw)
 
+def check_windows_handle_denial(test, provider, token, received=None):
+    data = bytearray() if received is None else received
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        if len(data) >= 2:
+            test.assertEqual(bytes(data), b'\xa5\0')
+            return 0
+        chunk = ctypes.create_string_buffer(2 - len(data))
+        size = provider.assw_receive(token, chunk, len(chunk))
+        if size == -5:
+            code = provider.assw_test_exit(token)
+            if code != 259:
+                test.assertEqual((bytes(data), code), (b'\xa5', 0xc0000008))
+                return code
+        else:
+            test.assertGreaterEqual(size, 0, bytes(data))
+            data.extend(chunk.raw[:size])
+        time.sleep(.001)
+    test.fail('Windows handle probe did not finish')
+
 @unittest.skipUnless(builder.supports_host(), 'Worker provider requires Windows/Linux x64')
 class PageWorker(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.folder=tempfile.TemporaryDirectory(prefix='assis-worker-');cls.out=Path(cls.folder.name)
-        built=builder.build(cls.out,base.COMPILER);cls.worker=Path(built['worker']);cls.cc=built['cc'];cls.provider=Path(built['provider'])
+        built=builder.build(cls.out,base.COMPILER,testing=os.name=='nt');cls.worker=Path(built['worker']);cls.cc=built['cc'];cls.provider=Path(built['provider'])
         print('WORKER_CANDIDATE '+json.dumps(dict(worker_sha256=hashlib.sha256(cls.worker.read_bytes()).hexdigest(),provider_sha256=hashlib.sha256(cls.provider.read_bytes()).hexdigest(),mode='reference' if os.environ.get('ASSIS_WORKER_NO_OPT')=='1' else 'optimized')),flush=True)
         cls.lib=ctypes.CDLL(str(cls.provider))
         for name in ('assw_version','assw_open','assw_send','assw_receive','assw_close'):getattr(cls.lib,name).restype=ctypes.c_int64
         cls.lib.assw_open.argtypes=[ctypes.c_void_p,ctypes.c_int64,ctypes.c_int64,ctypes.POINTER(ctypes.c_int64)]
         cls.lib.assw_send.argtypes=cls.lib.assw_receive.argtypes=[ctypes.c_int64,ctypes.c_void_p,ctypes.c_int64]
         cls.lib.assw_close.argtypes=[ctypes.c_int64]
+        if os.name=='nt':
+            cls.lib.assw_test_exit.restype=ctypes.c_int64
+            cls.lib.assw_test_exit.argtypes=[ctypes.c_int64]
         cls.env=dict(os.environ,PATH=str(cls.out)+os.pathsep+os.environ.get('PATH',''),LD_LIBRARY_PATH=str(cls.out),ASSIS_WORKER_SECRET='never inherited')
         cls.code=cls.compile_page('safe fn main():int{return 42;}')
 
@@ -181,24 +204,33 @@ class PageWorker(unittest.TestCase):
         kernel.CreateEventW.restype=ctypes.c_void_p
         attrs=Attributes(ctypes.sizeof(Attributes),None,1);handle=kernel.CreateEventW(ctypes.byref(attrs),1,0,None);self.assertTrue(handle)
         self.addCleanup(lambda:kernel.CloseHandle(ctypes.c_void_p(handle)))
-        source=self.out/'windows-oracle.c';oracle=self.out/'windows-oracle.exe'
-        source.write_text('#include <windows.h>\n#include <stdint.h>\nint main(void){DWORD f=0;int mask=0;char value[64];if(!GetEnvironmentVariableA("ASSIS_WORKER_SECRET",value,64))mask|=1;'
-            f'if(!GetHandleInformation((HANDLE)(uintptr_t){handle}ULL,&f))mask|=2;'
+        source=self.out/'windows-oracle.c'
+        source.write_text('#include <windows.h>\n#include <stdint.h>\n#include "windows-handle-probe.h"\n'
+            'int main(void){int mask=0;char value[64];if(!GetEnvironmentVariableA("ASSIS_WORKER_SECRET",value,64))mask|=1;'
             'if(!VirtualAlloc(NULL,256*1024*1024,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE))mask|=4;'
-            'DWORD count;WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),&mask,4,&count,NULL);return 0;}',encoding='utf-8')
+            'DWORD count;if(!WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),&mask,4,&count,NULL)||count!=4)return 9;'
+            f'return probe_inherited_handle((HANDLE)(uintptr_t){handle}ULL);}}',encoding='utf-8')
         env=dict(os.environ,PATH=str(Path(self.cc).parent)+os.pathsep+os.environ.get('PATH',''))
-        subprocess.run([self.cc,str(source),'-o',str(oracle)],env=env,check=True,capture_output=True)
-        original=os.environ.get('ASSIS_WORKER_SECRET');os.environ['ASSIS_WORKER_SECRET']='never inherited'
-        try:t=self.start(oracle)
-        finally:
-            if original is None:os.environ.pop('ASSIS_WORKER_SECRET',None)
-            else:os.environ['ASSIS_WORKER_SECRET']=original
-        result=bytearray();limit=time.monotonic()+5
-        while len(result)<4:
-            chunk=ctypes.create_string_buffer(4-len(result));n=self.lib.assw_receive(t,chunk,len(chunk));self.assertGreaterEqual(n,0)
-            result.extend(chunk.raw[:n]);self.assertLess(time.monotonic(),limit)
-            if not n:time.sleep(.001)
-        self.assertEqual(struct.unpack('<I',result)[0],7)
+        for denied_exit in (False, True):
+            with self.subTest(simulate_invalid_handle_exit=denied_exit):
+                oracle=self.out/('windows-oracle-exit.exe' if denied_exit else 'windows-oracle.exe')
+                flags=['-DASSIS_TEST_HANDLE_DENIAL_EXIT'] if denied_exit else []
+                built=subprocess.run([self.cc,*flags,'-I',str(ROOT/'tests'),str(source),'-o',str(oracle)],
+                                     env=env,capture_output=True,text=True)
+                self.assertEqual(built.returncode,0,built.stderr)
+                original=os.environ.get('ASSIS_WORKER_SECRET');os.environ['ASSIS_WORKER_SECRET']='never inherited'
+                try:t=self.start(oracle)
+                finally:
+                    if original is None:os.environ.pop('ASSIS_WORKER_SECRET',None)
+                    else:os.environ['ASSIS_WORKER_SECRET']=original
+                result=bytearray();limit=time.monotonic()+5
+                while len(result)<4:
+                    chunk=ctypes.create_string_buffer(4-len(result));n=self.lib.assw_receive(t,chunk,len(chunk));self.assertGreaterEqual(n,0)
+                    result.extend(chunk.raw[:n]);self.assertLess(time.monotonic(),limit)
+                    if not n:time.sleep(.001)
+                self.assertEqual(struct.unpack('<I',result)[0],5)
+                outcome=check_windows_handle_denial(self,self.lib,t)
+                if denied_exit:self.assertEqual(outcome,0xc0000008)
 
     def compile_host(self,body):
         source=self.out/'supervisor.assis';source.write_text('import "std/pageworker.assis";safe fn wait(borrow mut w:pageworker::Worker):void{let done:bool=false;for(let i:int=0;i<3000;i++){val r:int=w.poll(0);assert(r>=0);if(r==1){done=true;break;}sleep_ms(1);}assert(done);}safe fn main():int{'+body+'return 0;}',encoding='utf-8')
