@@ -13,6 +13,8 @@ extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_frame_catalog_com
 extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_frame_forms_commit") fn native_forms_commit(window:int,projection:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32;
 extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_frame_editing_version") fn native_editing_version():int;
 extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_frame_editing_commit") fn native_editing_commit(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32;
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_editing_preview") fn native_preview(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,left:i32,top:i32,right:i32,bottom:i32):i32;
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_editing_preview_clear") fn native_clear_preview(window:int):i32;
 extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_text_events") fn native_text_events(window:int,enabled:i32):i32;
 }
 platform("linux"){
@@ -23,6 +25,8 @@ pure fn native_forms_version():int{return -3;}
 pure fn native_editing_version():int{return -3;}
 safe fn native_editing_commit(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 pure fn native_text_events(window:int,enabled:i32):i32{return i32(-3);}
+safe fn native_preview(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,left:i32,top:i32,right:i32,bottom:i32):i32{return i32(-3);}
+pure fn native_clear_preview(window:int):i32{return i32(-3);}
 safe fn native_catalog_commit(window:int,projection:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 safe fn native_forms_commit(window:int,projection:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 pure fn native_current(window:int):int{return -3;}
@@ -37,6 +41,8 @@ pure fn native_forms_version():int{return -3;}
 pure fn native_editing_version():int{return -3;}
 safe fn native_editing_commit(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 pure fn native_text_events(window:int,enabled:i32):i32{return i32(-3);}
+safe fn native_preview(window:int,projection:int,instance:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,left:i32,top:i32,right:i32,bottom:i32):i32{return i32(-3);}
+pure fn native_clear_preview(window:int):i32{return i32(-3);}
 safe fn native_catalog_commit(window:int,projection:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 safe fn native_forms_commit(window:int,projection:int,background:u32,borrow commands:*int,count:int,borrow content:*byte,size:int,borrow items:*int,item_count:int,borrow names:*byte,name_size:int):i32{return i32(-3);}
 pure fn native_current(window:int):int{return -3;}
@@ -53,6 +59,10 @@ public safe fn editing_available():bool{unsafe{return native_editing_version()==
 public safe fn text_events(borrow window:window::Window,enabled:bool):int{
     if(!window.opened()){return -2;}
     unsafe{return int(native_text_events(window.platform_token(),i32(int(enabled))));}
+}
+public safe fn clear_edit_preview(borrow window:window::Window):int{
+    if(!window.opened()){return -2;}
+    unsafe{return int(native_clear_preview(window.platform_token()));}
 }
 public safe fn measure(borrow content:slice<byte>,size:int,weight:int):int{
     val font:int=pageframe::pixels(size);val bold:int=pageframe::pixels(weight);
@@ -177,6 +187,11 @@ public final class Packet{
     fn is_open(borrow self):bool{return self.active && !self.failed && (!self.editing || self.edited);}
     fn edit_fields(borrow mut self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,focus:doctree::NodeId,
             policy:reader::Preferences,metric:safe fn(borrow slice<byte>,int,int):int):int{
+        return self.draw_fields(frame,fields,focus,policy,metric,new doctree::NodeId(),new pageedit::Selection());
+    }
+    fn draw_fields(borrow mut self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,focus:doctree::NodeId,
+            policy:reader::Preferences,metric:safe fn(borrow slice<byte>,int,int):int,
+            preview:doctree::NodeId,selection:pageedit::Selection):int{
         if(!self.active || self.published || self.highlighted || self.edited || policy.status!=0 || frame.version()!=self.frame_id ||
            frame.instance()!=self.instance || frame.semantic_version()!=self.semantic){return 204;}
         if(!self.editing){return 0;}
@@ -199,8 +214,17 @@ public final class Packet{
             for(let i:int=0;i<len(value);i++){self.names[at+2+i]=value[i];}
             self.name_size+=len(value);
             for(let later:int=item+1;later<self.items;later++){self.access[later*8+6]+=len(value);}
-            val code:int=self.paint_field(box,frame.edit_bounds(index),frame.placeholder(index),value,fields.selection(box.node),
-                pageframe::same(box.node,focus) && !box.disabled,policy,metric);
+            let focused:bool=pageframe::same(box.node,focus) && !box.disabled;
+            let selected:pageedit::Selection=fields.selection(box.node);
+            let scroll_caret:int=selected.caret;
+            if(pageframe::same(box.node,preview)){
+                if(box.disabled || selection.anchor<0 || selection.caret<0 ||
+                   selection.anchor>len(value) || selection.caret>len(value)){self.failed=true;return 204;}
+                if(!focused){scroll_caret=0;}
+                selected=selection;focused=true;
+            }
+            val code:int=self.paint_field(box,frame.edit_bounds(index),frame.placeholder(index),value,selected,
+                focused,scroll_caret,policy,metric);
             if(code!=0){self.failed=true;return code;}
             edit_end[item]=self.count;
         }
@@ -233,7 +257,7 @@ public final class Packet{
         return 0;
     }
     private fn paint_field(borrow mut self,box:pageframe::Box,area:pageframe::Rect,borrow hint:slice<byte>,borrow value:slice<byte>,
-            select:pageedit::Selection,focused:bool,policy:reader::Preferences,
+            select:pageedit::Selection,focused:bool,scroll_caret:int,policy:reader::Preferences,
             metric:safe fn(borrow slice<byte>,int,int):int):int{
         val clip:pageframe::Rect=pageframe::intersect(box.bounds,box.clip);
         if(clip.width==0 || clip.height==0){return 0;}
@@ -259,7 +283,13 @@ public final class Packet{
             if(caret<0 || anchor<0 || (caret>>32)!=(full>>32) || (anchor>>32)!=(full>>32)){return 304;}
             cursor=caret%4294967296;val from:int=anchor%4294967296;
             if(cursor>full%4294967296 || from>full%4294967296){return 304;}
-            shift=pageframe::maximum(0,cursor-area.width+1);
+            let advance:int=cursor;
+            if(scroll_caret!=select.caret){
+                val measured:int=metric(slice_of(value,0,scroll_caret),box.text_size,box.weight);
+                if(measured<0 || (measured>>32)!=(full>>32) || measured%4294967296>full%4294967296){return 304;}
+                advance=measured%4294967296;
+            }
+            shift=pageframe::maximum(0,advance-area.width+1);
             selection=new pageframe::Rect(area.x-shift+pageframe::minimum(from,cursor),area.y,
                 pageframe::maximum(from,cursor)-pageframe::minimum(from,cursor),full>>32);
         }
@@ -339,6 +369,13 @@ public final class Packet{
             else{result=int(native_commit(window.platform_token(),self.frame_id,self.background,self.commands,self.count,self.content,self.used,self.access,self.items,self.names,self.name_size));}
         }
         if(result==0){self.published=true;self.window_token=window.platform_token();}return result;
+    }
+    fn publish_preview(borrow self,borrow window:window::Window,borrow frame:pageframe::Frame,
+            borrow document:documents::Document,clip:pageframe::Rect):int{
+        if(!self.matches(frame,document) || !self.editing || self.published || clip.width<=0 || clip.height<=0){return 204;}
+        if(!window.opened()){return -2;}
+        unsafe{return int(native_preview(window.platform_token(),self.frame_id,self.instance,self.background,
+            self.commands,self.count,self.content,self.used,i32(clip.x),i32(clip.y),i32(clip.x+clip.width),i32(clip.y+clip.height)));}
     }
     fn action(borrow self,borrow frame:pageframe::Frame,borrow document:documents::Document,projection:int,item:int):doctree::NodeId{
         if(!self.published || !self.matches(frame,document) || projection!=self.frame_id || item<1 || item>=self.items){return new doctree::NodeId();}

@@ -179,3 +179,11 @@ ativa. Valida UTF-16 e converte até 1.024 bytes para um buffer emprestado.
 O retorno positivo é a contagem de bytes sem terminador. Zero indica
 texto ausente ou vazio. A ponte libera o bloqueio antes de retornar.
 [Referência Win32](https://learn.microsoft.com/en-us/windows/win32/dataxchg/clipboard-operations).
+
+`assisp_editing_preview` recebe a projeção e instância atuais, um pacote
+de desenho emprestado e o recorte físico com bordas direita e inferior
+exclusivas. O provider valida versão, recorte e cotas antes de substituir
+a prévia. A pintura a exibe enquanto a superfície e a projeção MSAA
+publicadas continuam disponíveis para recuperação. `assisp_editing_preview_clear`,
+perda de foco, perda de captura, resize, publicação seguinte e fechamento
+encerram a prévia. Executáveis que usarem a função exigem a DLL atualizada.

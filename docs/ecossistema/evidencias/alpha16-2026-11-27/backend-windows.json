@@ -1,0 +1,412 @@
+{
+  "format": "AssisScript-backend-v1",
+  "host": {
+    "system": "Windows-10-10.0.19045-SP0",
+    "machine": "AMD64",
+    "processor": "Intel64 Family 6 Model 94 Stepping 3, GenuineIntel",
+    "logicalCpus": 8
+  },
+  "samples": 5,
+  "iterations": 1000000,
+  "compileSamples": 7,
+  "reference": "Python integer formulas; both compilers checked before and during measurement",
+  "compilers": {
+    "candidate": {
+      "sha256": "197406b1dd159ed78636f1e20fa45713a46a803d7b3404416a56da6517083e09",
+      "version": "AssisScript 3.3.0-alpha.16 (nativo, Windows x64)",
+      "mode": "optimized"
+    },
+    "baseline": {
+      "sha256": "d5e3e4adf0e2fa152a52fac8941e50ecf736866d46a3bedf0be0c2cb3a64103c",
+      "version": "AssisScript 3.3.0-alpha.15 (nativo, Windows x64)",
+      "mode": "optimized"
+    }
+  },
+  "workloads": {
+    "disjoint_loops": {
+      "expected": 6000060000000,
+      "sourceSha256": "a8f6f4df8a923c27c9a231cd5cd5e7d1cfd8144fa2ebf1ecaa30e2f725096db5",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            30.7907,
+            12.0243,
+            94.4278,
+            12.1172,
+            86.6177,
+            10.8203,
+            83.6418
+          ],
+          "runMs": [
+            29.8948,
+            30.916,
+            27.8619,
+            32.576,
+            34.3645
+          ],
+          "compileMs": 30.7907,
+          "bytes": 41472,
+          "binarySha256": "2069f3a6900ceab87414c11d86ddd92bf4855382e847548432320663f5a0a8af",
+          "medianMs": 30.916,
+          "minMs": 27.8619,
+          "maxMs": 34.3645
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            16.8007,
+            102.6672,
+            11.5839,
+            83.6212,
+            12.2072,
+            103.5544,
+            12.0957
+          ],
+          "runMs": [
+            28.9127,
+            30.1908,
+            30.8146,
+            28.6601,
+            32.9693
+          ],
+          "compileMs": 16.8007,
+          "bytes": 41472,
+          "binarySha256": "2069f3a6900ceab87414c11d86ddd92bf4855382e847548432320663f5a0a8af",
+          "medianMs": 30.1908,
+          "minMs": 28.6601,
+          "maxMs": 32.9693
+        }
+      },
+      "speedup": 0.9765428904127312
+    },
+    "stencil_offsets": {
+      "expected": 98211400560,
+      "sourceSha256": "163adf89e0987705ce77be05415f5bce8852ca543de461258e0ba3ef62f7841d",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            28.576,
+            10.1239,
+            128.0311,
+            11.2545,
+            128.3498,
+            10.0739,
+            159.1575
+          ],
+          "runMs": [
+            116.2729,
+            104.1366,
+            113.4266,
+            110.0661,
+            112.5575
+          ],
+          "compileMs": 28.576,
+          "bytes": 40960,
+          "binarySha256": "c25f836bb7fc69ad5fd0b4b5d03255902788b6a7737a5c54b95c8a8759508e2a",
+          "medianMs": 112.5575,
+          "minMs": 104.1366,
+          "maxMs": 116.2729
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            13.9582,
+            143.7916,
+            11.9082,
+            138.922,
+            26.7612,
+            146.2372,
+            12.3793
+          ],
+          "runMs": [
+            106.0693,
+            107.7241,
+            106.9315,
+            118.2939,
+            112.5606
+          ],
+          "compileMs": 26.7612,
+          "bytes": 40960,
+          "binarySha256": "c25f836bb7fc69ad5fd0b4b5d03255902788b6a7737a5c54b95c8a8759508e2a",
+          "medianMs": 107.7241,
+          "minMs": 106.0693,
+          "maxMs": 118.2939
+        }
+      },
+      "speedup": 0.9570583923772294
+    },
+    "reverse_traversal": {
+      "expected": 32745127936,
+      "sourceSha256": "e5529d751416ac0bd7e5d78a18482f53fc0afc22f09d52459bf877fb4c2cc895",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            26.7096,
+            16.6925,
+            183.5367,
+            13.7453,
+            213.8687,
+            13.2621,
+            179.2862
+          ],
+          "runMs": [
+            28.3661,
+            30.8858,
+            29.6851,
+            32.4277,
+            37.2414
+          ],
+          "compileMs": 26.7096,
+          "bytes": 47616,
+          "binarySha256": "89335f3702f65001c9648dfafe8a4ce3cf94a36a1a8e874e94d36005996f1777",
+          "medianMs": 30.8858,
+          "minMs": 28.3661,
+          "maxMs": 37.2414
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            16.2485,
+            189.3267,
+            13.1299,
+            175.3226,
+            16.3528,
+            199.7588,
+            63.2325
+          ],
+          "runMs": [
+            29.8493,
+            30.0352,
+            32.5274,
+            32.8187,
+            37.4813
+          ],
+          "compileMs": 63.2325,
+          "bytes": 47616,
+          "binarySha256": "89335f3702f65001c9648dfafe8a4ce3cf94a36a1a8e874e94d36005996f1777",
+          "medianMs": 32.5274,
+          "minMs": 29.8493,
+          "maxMs": 37.4813
+        }
+      },
+      "speedup": 1.0531506388048877
+    },
+    "scalar_leaf": {
+      "expected": 95999996000000,
+      "sourceSha256": "1b66d84c9afea34144a759b0dff9874c3cd518c4867ab913d10d7d96ddbab90f",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            25.4831,
+            11.7853,
+            94.639,
+            11.3166,
+            97.7173,
+            10.39,
+            98.6115
+          ],
+          "runMs": [
+            29.2512,
+            28.9726,
+            31.5286,
+            26.3033,
+            26.2564
+          ],
+          "compileMs": 25.4831,
+          "bytes": 40960,
+          "binarySha256": "fb2223244929a8473eadc3d20e8ca48a3a9059c532a9bd3a4abf36158d27856b",
+          "medianMs": 28.9726,
+          "minMs": 26.2564,
+          "maxMs": 31.5286
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            14.1401,
+            93.148,
+            11.5536,
+            120.7214,
+            11.6736,
+            116.2076,
+            11.5287
+          ],
+          "runMs": [
+            29.1006,
+            32.6294,
+            33.5899,
+            28.5993,
+            26.6788
+          ],
+          "compileMs": 14.1401,
+          "bytes": 40960,
+          "binarySha256": "fb2223244929a8473eadc3d20e8ca48a3a9059c532a9bd3a4abf36158d27856b",
+          "medianMs": 29.1006,
+          "minMs": 26.6788,
+          "maxMs": 33.5899
+        }
+      },
+      "speedup": 1.004417967320848
+    },
+    "nested_scalar": {
+      "expected": -3500049504096,
+      "sourceSha256": "37a7d5eea61d5a1b57fb3f5687419119974d58065353a2a891db1e977d6015d7",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            21.1538,
+            10.526,
+            55.3363,
+            10.9214,
+            59.7717,
+            10.9944,
+            76.6894
+          ],
+          "runMs": [
+            16.2143,
+            16.4406,
+            16.7769,
+            15.4402,
+            15.8587
+          ],
+          "compileMs": 21.1538,
+          "bytes": 40960,
+          "binarySha256": "722ce5ff0704b8c4e0d0860e4fed47abbc7c36a7e310415e325f5c947140760e",
+          "medianMs": 16.2143,
+          "minMs": 15.4402,
+          "maxMs": 16.7769
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            14.7092,
+            57.8817,
+            10.0916,
+            55.566,
+            11.2686,
+            58.0265,
+            10.7236
+          ],
+          "runMs": [
+            14.3945,
+            15.534,
+            15.045,
+            17.3717,
+            16.0057
+          ],
+          "compileMs": 14.7092,
+          "bytes": 40960,
+          "binarySha256": "722ce5ff0704b8c4e0d0860e4fed47abbc7c36a7e310415e325f5c947140760e",
+          "medianMs": 15.534,
+          "minMs": 14.3945,
+          "maxMs": 17.3717
+        }
+      },
+      "speedup": 0.9580432087725033
+    },
+    "float_values": {
+      "expected": 4000000,
+      "sourceSha256": "ae46027434b607582b398153eb2c4f497176ded1714b3eb981cdbcd210e224d6",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            23.2691,
+            11.5287,
+            176.9691,
+            11.6702,
+            174.556,
+            10.4244,
+            173.4484
+          ],
+          "runMs": [
+            40.2487,
+            37.7191,
+            38.5255,
+            37.4171,
+            37.9509
+          ],
+          "compileMs": 23.2691,
+          "bytes": 40960,
+          "binarySha256": "a285aa5ed41ce48c8885ac446196dbe8ee7479e12f33d16d5079bd0b4fc43a3f",
+          "medianMs": 37.9509,
+          "minMs": 37.4171,
+          "maxMs": 40.2487
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            15.4991,
+            176.9904,
+            9.8238,
+            170.1931,
+            11.8403,
+            187.5268,
+            10.58
+          ],
+          "runMs": [
+            37.5006,
+            36.7224,
+            37.2318,
+            36.6697,
+            35.7955
+          ],
+          "compileMs": 15.4991,
+          "bytes": 40960,
+          "binarySha256": "a285aa5ed41ce48c8885ac446196dbe8ee7479e12f33d16d5079bd0b4fc43a3f",
+          "medianMs": 36.7224,
+          "minMs": 35.7955,
+          "maxMs": 37.5006
+        }
+      },
+      "speedup": 0.9676292261843593
+    },
+    "inline_fanout": {
+      "expected": 784896,
+      "sourceSha256": "967ca98df76d58666514a4d0111e85a92cef7b9ef4a16139aa32263e17155237",
+      "measurements": {
+        "candidate": {
+          "compileSamplesMs": [
+            83.4625,
+            44.8267,
+            41.853,
+            52.2318,
+            55.3864,
+            55.8393,
+            52.2332
+          ],
+          "runMs": [
+            11.3767,
+            12.6094,
+            14.8018,
+            11.9819,
+            11.3791
+          ],
+          "compileMs": 52.2332,
+          "bytes": 89600,
+          "binarySha256": "2bc2a46c88d13505679d6cd8304fd012b069ba78070447da98d833e1f868e4f5",
+          "medianMs": 11.9819,
+          "minMs": 11.3767,
+          "maxMs": 14.8018
+        },
+        "baseline": {
+          "compileSamplesMs": [
+            67.734,
+            51.3481,
+            48.3742,
+            40.2784,
+            41.4444,
+            47.808,
+            48.3716
+          ],
+          "runMs": [
+            12.6262,
+            14.4804,
+            13.3159,
+            13.4786,
+            12.122
+          ],
+          "compileMs": 48.3716,
+          "bytes": 89600,
+          "binarySha256": "2bc2a46c88d13505679d6cd8304fd012b069ba78070447da98d833e1f868e4f5",
+          "medianMs": 13.3159,
+          "minMs": 12.122,
+          "maxMs": 14.4804
+        }
+      },
+      "speedup": 1.1113345963494938
+    }
+  }
+}

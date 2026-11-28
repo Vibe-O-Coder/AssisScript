@@ -1,0 +1,519 @@
+{
+  "platform": "win32",
+  "hostArchitecture": "x86_64",
+  "execution": "native",
+  "outputArchitecture": "x86_64",
+  "nativeArm64Execution": false,
+  "passed": true,
+  "cases": [
+    {
+      "name": "branches",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "2e7c0e74af3ce82a38ccece9f7d30d0b709485a0336cccb8bcbf61999bfa50fd",
+        "windows-x64": "8f415cbddc96543ffe4ee16da2f45859e954a51c6d598df2bd0c9fe4429a19da",
+        "macos-x64": "ed2982c71e899e87ea38281f5b85701b602abd8612a69c4d3aa4a6890208c542",
+        "linux-arm64": "ae311d1d6da4caff21c12620282c3264cdf1028cc04c89cde4a5c72af7643182",
+        "macos-arm64": "c38c804efd8066b39479710f02b9346ddf408509e76d53dfe6c79d84a96e6ae0"
+      }
+    },
+    {
+      "name": "branches",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "03fd846713d725e9455740cad36dda3527d095d447710cdcf420d31922d7cd3a",
+        "windows-x64": "58ee001bc41f372341f4c5ac33f8e01186982883ef1d52716101e748253d01b9",
+        "macos-x64": "118d1da8dc4568ed9dbad609d392f6d313146bdb909401fbbfe69fb9148f2d40",
+        "linux-arm64": "f5262239fb7311e75c5779c4acff4340e04dcc74963bfc166a25f651ecf53240",
+        "macos-arm64": "12b0bd075acacba5057946d182f7fdeec42a35c39303092f2b2dab3ff48f8c70"
+      }
+    },
+    {
+      "name": "widths",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "13dbabbdf187ce6c3042844d6bbe6aecc29b4793855e8ed49169c0cd7c899191",
+        "windows-x64": "54bc6b99ed24e184e833b821c269bafa4a3af6997ac2ed939de382a4c2bea28d",
+        "macos-x64": "13a15ed69f65f331077e8daa9ca45b490a1dd1c3705fc69c4b7a2f13b175c22d",
+        "linux-arm64": "b0a6c646bc2741863aae9635fafc7900481bde33f74f8aa744b61c338e846f1a",
+        "macos-arm64": "19c033da2e609dd2877f02714c53a60610300355809b21be32daba37e5d4b857"
+      }
+    },
+    {
+      "name": "widths",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "f0206c087355384c657e3fb27c4e006a661cd2a2fab60b94e512b397d45705ec",
+        "windows-x64": "5a6fb01910fd9dbaaa4d4a919842dad4b0a98f77c9b1a75d88eeaff0b43db344",
+        "macos-x64": "bc604556e48b49e375bd12b618cef1f77c39e7d3a12c1ddf9ea45ff1f5fe8d5e",
+        "linux-arm64": "659117fe877326e1eb60fe8216751dd41bdc4f942a9e8bef38a4ae6c22bcd546",
+        "macos-arm64": "53f33db2620e694b54f0d50caf92615df9b84616f7a7f195030d5595450f0a04"
+      }
+    },
+    {
+      "name": "increment",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "694200dc9f158156c10df6858cafd5233905f4e1285e3a959da590063583a68f",
+        "windows-x64": "6bc2764b09a32ab926092a05d413eccae84da763a540395ab81dd04574daacaf",
+        "macos-x64": "7885822401cfeb3a1ff330d4a43d253217a0a0f06bd99f305b6ac6cbd989c9c0",
+        "linux-arm64": "56c5ccfe64b656fffb2efd1bd16d9083e887eeeb31787d0efabf907a2faf11fa",
+        "macos-arm64": "d81aded90741af5597cad04e71933144592fa0f438e062ccf1d0f63feb74e9b7"
+      }
+    },
+    {
+      "name": "increment",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "9151723cc3fa3447c2bfe3fa3c4c1cb4e297c96b3f78cbe549f9aeeadf795534",
+        "windows-x64": "103499b7759877361325b45cda63205edef7043fea907a11c0c77fcc299bc67f",
+        "macos-x64": "354cbbc8aa0b94706a4b700882c0d44ee6cd03dc406c75638cf1a8b76f52b6ea",
+        "linux-arm64": "1050dc56fc63698fd352519f97d29610e89f9aae9b38876bde0006026bc52477",
+        "macos-arm64": "ecf7f4d03cc5e7c4791a0f6536e378b008f43ede60d65f7c5f1e2cbe181a1e69"
+      }
+    },
+    {
+      "name": "ieee",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "2fa53680b66fe62826059a2342db2f58792a4a057e16c437537a9699c7ac1a79",
+        "windows-x64": "f3b817bac662b00176805f3496fce941149a7e13476a0756f096f6dedd2724f6",
+        "macos-x64": "a8085b12727d3e61b8e64960c61f2f60ef005d6c121071260431fe2ec4137bbb",
+        "linux-arm64": "1930b82baff594d3d6eed7f7c8e915f349b6e577435fad686019a8af1113633d",
+        "macos-arm64": "a36e26cba97aa26142eee4d0eb258f546e1764325724655f93dae479a400fa87"
+      }
+    },
+    {
+      "name": "ieee",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "de5dab5f9229df8834924f1421f31372a15b906da80be5df05b906e515f8c656",
+        "windows-x64": "d48497a5bee79a753cef165ba4e376bd78ceb20f3d5ce2a9858b206587324824",
+        "macos-x64": "7740c96a87a05ec0f72c9f8513de43741a5d784819aad13a4ff68f765eca55e7",
+        "linux-arm64": "3df3b4be44b9cde23ca5b24d3e3a9314c874e4af986fb1f532d370d79826235d",
+        "macos-arm64": "207bfb4858044356a9d3553cd98457445e83eb39e6b5ceb6ebccf86cb169a193"
+      }
+    },
+    {
+      "name": "ownership",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "8d50ad27ced25552c5b0bc99ebffa72b780d3d1ee12818256aae706d51d36c66",
+        "windows-x64": "3c373cabf9dc89a1c4adb0568c0b5d156703fb788df37a03023a5f771a867203",
+        "macos-x64": "28e046ae713d2ff0dbd93c8f2979596ae01b36aff5111962f17a455706caaecd",
+        "linux-arm64": "c60424f1d5e34d10d372a62f71be6ba5c5a02d2e4b87b18447b623fa787eee4b",
+        "macos-arm64": "45075257d537c06344d8724672259e503480d5c466c54615c0e4a6db0a039d9b"
+      }
+    },
+    {
+      "name": "ownership",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "3ddad5aeb19fe9808cfcc27b6285c2ac347764377d5f4154668056398c227ec7",
+        "windows-x64": "9fd9a515a8875991f122d18ecb29fda41cb9eab47c3d77bdc63ad999c0e5ed92",
+        "macos-x64": "dd6786ad1f9a0a662f00b633b917e0b5c7a5fa940b9f57d9eb29a313d9fe15db",
+        "linux-arm64": "c1aa9bf70fbe97b58bc1b700c7fb4bc83874068e77b4be4a5b6947eb408779ed",
+        "macos-arm64": "faadfa3e3d48e59591dddf8458ae49fbd8a3505b90d4800865025dd58970e0d2"
+      }
+    },
+    {
+      "name": "lazy",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "54069e1ba570f920b00ef03020b7182e28bade89f6b0d5cf73e16561b45ef0a9",
+        "windows-x64": "0334e37d5456bb71124831e7390d120c787c343343ef05ce331f0e31359f3086",
+        "macos-x64": "97cf6642d94f2933e6d9547b828ba2bb8c0b161595d419e287a2b125e6b6d9fb",
+        "linux-arm64": "2d323016697435ef6fbcacc39d5a86197cc6e9517c64e13f0475cc3c2dd2e345",
+        "macos-arm64": "866c3ec59f74b895c383ffe8b5795543143362ea836dbd3e36db7cc7cf47b267"
+      }
+    },
+    {
+      "name": "lazy",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "6a648bc1a36d00eaf82393e6fc296492270013df2261fe0e2adc7d1e0ce9b9b5",
+        "windows-x64": "2cdd20c6d4cd21292bdfa953f9b7480bc08241333fe8a02438eb95d4d339f891",
+        "macos-x64": "08a206abfc40f4bd52e8520df940ca7db109fb7a57b9d0ea50a071dd0678a7ff",
+        "linux-arm64": "1b42e72289214a7f2fc45f397ea4e41314f4b51a930657f725031313b070ab9d",
+        "macos-arm64": "f2cc6f06614ce355ad445c6a971beb0f41e10737e47822c0ce5b8fcd1d6c32d5"
+      }
+    },
+    {
+      "name": "utf8",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "82bebdf6ab437171710ef98191b6c3a9c4fe2a5b9dd13264899c79875bf1d3e2",
+        "windows-x64": "a640cd1566dccd6ac8b1f6c3ba746264661e723a4e69e6bd68f8ba7b6e9e89c2",
+        "macos-x64": "5c8040e630fd1cbb112e77bbca2ec4c034c510c0c507c091c39baf6e64446f17",
+        "linux-arm64": "c07ddba81d2833016a88d111dcacac5f56d6a7c5afadd4b6fadb132e89c3131c",
+        "macos-arm64": "3b6434646b8c365787b806ede56052bae144956d679fb1540f4505835ed9fad8"
+      }
+    },
+    {
+      "name": "utf8",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "645ed9f74f78add2c31ee200c4578bc88b9602a93f46dbde8e2ae775f9c5eb79",
+        "windows-x64": "ca1134f1ab1823127e9f15cbdd6060147f3b58ae253e1e6b0de6eb27c6539317",
+        "macos-x64": "0bc0241e48f7e82708dc9a0d20193e5fa2d173f50e7c1551d795f9fbed9a9dfa",
+        "linux-arm64": "c07ddba81d2833016a88d111dcacac5f56d6a7c5afadd4b6fadb132e89c3131c",
+        "macos-arm64": "3b6434646b8c365787b806ede56052bae144956d679fb1540f4505835ed9fad8"
+      }
+    },
+    {
+      "name": "owned-mutation",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "14a832dc069adde6657bd59fb09c9c10385684773b99e2603b99e885623d2b90",
+        "windows-x64": "6a70ac79a82fab2ced5fc1cb8bd7dcf72998a2e22b3d2d425b6e63faf1e81f3c",
+        "macos-x64": "f0639a55a1bd8825eb5cf5d142b2be4e35999520b355171481b51dd49085bc10",
+        "linux-arm64": "40781cbb00a3fbf514735535a5664945c2635ee3495f9d137a28a38813ac62c2",
+        "macos-arm64": "f226dc710c958805bd648908e2b75ecf41891e636718a754ad942b2e98ee3168"
+      }
+    },
+    {
+      "name": "owned-mutation",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "89fc6b72f7b31d42ff024ad257096444411ae29d77aefee44c7b8e1eee95601e",
+        "windows-x64": "faa03a3acf915577efc1d4822f2808dba4766143f29809dc11005352b28152c1",
+        "macos-x64": "b47bdbd37fc3f06908d8721f5ccf927786920e4b0661bad6deeb0e71f0886f44",
+        "linux-arm64": "72ff87676b6986f11662bc02682a4950bcd8348cd4544f71297ef0df8621ec25",
+        "macos-arm64": "327c69fd6f0a74e3201d64a94717c95d5ddbb4af8372ebf08311f58f04b50c96"
+      }
+    },
+    {
+      "name": "arena",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "5a4fd696170407ad139a27f37f1d41fb2da0fda0e884a76754615bc0f10d643f",
+        "windows-x64": "6fdda3882fd4be496ffbca075b6f6f45cf9da4a8edecdc31b1652c4afd43264e",
+        "macos-x64": "36cb7444d1fd47ba5bf0b6cfe26b703ef276bfc1f6b51d27e543341f15805e01",
+        "linux-arm64": "8584c9c86abe31b7a2e4fea5bf99c8ab5894809ef6213055480ecf983585b428",
+        "macos-arm64": "c2b53fdde9b8b71ae73480d355e48bab4537c9322184e23dbdb903478e66a8b8"
+      }
+    },
+    {
+      "name": "arena",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "8e27b09f949c61963e85f064c27280b0e8556df3501bf4d263f4608bc04ff148",
+        "windows-x64": "0f296f7a67a059312bc2e6e86c2affd7ae702688065aea108e6eaa0b3e786d80",
+        "macos-x64": "f787a42b8f0cd6565dcc3dc15ddc82d9950f829f5b7aac0b067c3ba61af2374e",
+        "linux-arm64": "f0d7fdb59ca28fafefa2c8a3186bc8d6fb084436c5a13c14c33a63597e2633aa",
+        "macos-arm64": "b493714c831042513d3044b9345d97a2f03d05c8bee7573d8a9851811a5798e6"
+      }
+    },
+    {
+      "name": "fallible-allocation",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "6cc7f67386516d7ae0e44cdbe68d16c0f9a477a68dc5bfe4dc89ce5b4fbe3ea3",
+        "windows-x64": "0073e08491c25dcda7b781d15603a8d2d2f1e83a6d81593bd6beb3ba92e5b782",
+        "macos-x64": "347b104ab723bba8b57ead49cdc6c3722f0d4c1c691cd65a5c33b4b799bb3267",
+        "linux-arm64": "828a3f7e58363298a0fc4dfa3fcb07921cd626796204fb8ef144e97eaba29e26",
+        "macos-arm64": "ee988830d44275f659338dba0b1eea996b9d30a5d252d3d876e5c76b1cd64e04"
+      }
+    },
+    {
+      "name": "fallible-allocation",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "17be0e0150e1ec3874d2d77b6916628ef9cf9b67314541cf7947969ae40a4245",
+        "windows-x64": "d77fed60598129ff57ec8f9ca31a611f0728fd06c39fc7513319d467c43edb04",
+        "macos-x64": "2056b6ae66f7acd0acd0ad49c1ee16d5295a7075d5ae0625d7d47bf26aaa478b",
+        "linux-arm64": "0db66368a231122462988f7e44adc6e960bd545e9bbd010ece10c8606f873e3b",
+        "macos-arm64": "f9ec6fbf44c36e681940ac8d77c9b9969ca2d44ff41658f2edb1d2b380cf80a1"
+      }
+    },
+    {
+      "name": "shared-buffer-budget",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "5b44b0eda216904d887c88987e4f1d32a23292d02df13962b90ef6bebce7de70",
+        "windows-x64": "95b7fea8066a41723bfc2461d43443e59d81607a8582f4993423f464b73a2782",
+        "macos-x64": "4873ec962cb3276f363ad51c0677993184fee08d4bbd9ba614ee30ab4e436ae5",
+        "linux-arm64": "601325afb3110f9239a086932a54805f513d3939dedfff535831db0bb945deb3",
+        "macos-arm64": "0a8d3590bdeffcb7f4fc966bc904a7311a6b8aa6b03a4531436c9fcc367a3fa3"
+      }
+    },
+    {
+      "name": "shared-buffer-budget",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "ee5327538bce5ce17206cd96d4c001566a9d7a36094693703a1dc58257e1619a",
+        "windows-x64": "4ba2eed2831198ba62c0d0dc78ce3df6510d9abb126b608badc4d1abba5d2856",
+        "macos-x64": "a95f4080917b5a0780821bb269ece0fe6372f44e9bd2018d5e37a19b051bf0d4",
+        "linux-arm64": "bbd0097829930bf087e50bc96b869f2bb6ca0e98570f2def4ae554924cca2a0f",
+        "macos-arm64": "9b183b40321f2abb87d0decd505cd7167a03b9c8f424367d079bdf749c47d830"
+      }
+    },
+    {
+      "name": "buffer-preallocation",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "4acf8f9d438227a3d26fc7413b8970c27be79d6023a1efe8aabf90ea4bfa2ff2",
+        "windows-x64": "7160cb4db816697fc0c83b166bf9c545fa0331e0a0385274955fe2ad80487024",
+        "macos-x64": "dda67c9efdb45ecd17b0fc90b1ded4481b1760abdfe949849a4e7281fb048517",
+        "linux-arm64": "8fab81f0f3fd060026da32e63f781722b672e7188d0b0ac1cda89008b382ee5a",
+        "macos-arm64": "adc62f7005b9b8c0c437751d12c7762108b28ab169da0b0dadc79195f74b3695"
+      }
+    },
+    {
+      "name": "buffer-preallocation",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "36e35bb00f581a4c411bd13163909775d8fffcfe5c3539836b808b63a30f7aec",
+        "windows-x64": "290987293152abc6dd7682e20d6c19160489cd6cbf62378af561be7c737e358a",
+        "macos-x64": "89914b2832e03ac217fd79a65ef20ce45fed3d34787940ee9e0a4d51033d0ea2",
+        "linux-arm64": "37d5c63314deb56fd15486291a1e23486b9a37264709d0954a3220cc6402fa1c",
+        "macos-arm64": "7f47dd8495cdd0aee2a886d09a644831143ebc906b646c5c99a0231a3253a3ae"
+      }
+    },
+    {
+      "name": "document-tree",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "78446259e84c0f7da64e941fa90be7187a4224d46f9ca0178a1a39a498c31f6d",
+        "windows-x64": "ecccc855cb0b83d3be9f4ea3cf197bd08ef851e9727dbba1281e1456f3fc1fde",
+        "macos-x64": "af95a31afe82ad16ded339eebd4d5ee36bdad89e1a838f5b654398c782788096",
+        "linux-arm64": "50241d2e7c1e7607cdc45e05646ea3be77d17c6f5ac5d62b538b75a2ec9c4930",
+        "macos-arm64": "a02dd5bdcb2f204024c05f965b36d843b8c073441fd4ba599816e5e571df1275"
+      }
+    },
+    {
+      "name": "document-tree",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "15487d2a67162557f95e448789ca99dba191a9fc79268789d16c2f5dda1ed357",
+        "windows-x64": "afe249014cb7edd0f845e27eba1feca5c3cb25eefd11af9d98d5b6befe75c4f2",
+        "macos-x64": "5aa81eee0010a19feaba4d8f99cd5b5963d2ccf9ddbe0ed96cf2768c6207ca1d",
+        "linux-arm64": "ebcfdd0a25011277f9cd8d515a3eb833bd53d53f8fb488da90f912e792b880cf",
+        "macos-arm64": "c4626a54c381394d7126477ad29b3fb0f8daa032816806ab25699b5ff3779e9a"
+      }
+    },
+    {
+      "name": "document-memory",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "0066654e01236fec4e4693981c3f8fb138046a6e99155f76a736a58cfa6c5e9b",
+        "windows-x64": "040eb7d0c0357c0929abf570d60a7d36825aad43dc25d0b14e20c6716bcd75e4",
+        "macos-x64": "3927d71175321bb4cca556533fdf741635ca0c3ab7be953b6a4b580e8c741907",
+        "linux-arm64": "7aaf849129a4763526838705f27356c40d8763c6bf2be9fcddaf3c921987acde",
+        "macos-arm64": "052764db056bdc64ed1cfbd232e27cf6e1a99c79350ade2bb3c12802eb8d45c6"
+      }
+    },
+    {
+      "name": "document-memory",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "e96dac268a04373cbfe9e31c89be7d12a38dc40e91cfb465b690e1a96a67250d",
+        "windows-x64": "9bf7674aea178a6fa9993c1e4406128f58acf3224f4b56b011bb869157492df3",
+        "macos-x64": "1a273627521e25812aca59a79c2e6e41df072e3987ccbdf2837629645a7ac8ea",
+        "linux-arm64": "f318a754c1c66bd0bf35d64ae6e94059a2f172f8bf0fda93e6121d6db6eb3b4f",
+        "macos-arm64": "2b8677edcc98517b1509f4b2e8022365ca46bec83ba743e21a48da94b16898cd"
+      }
+    },
+    {
+      "name": "htdl-parser",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "39bf3e07e0d364679be3380d9637f2081882382cb60f4d1313717fe27ff6fd8f",
+        "windows-x64": "22a39d7151685aabbe8967c4521b48215168648ba8d9f0dd2e9277b4afd0266a",
+        "macos-x64": "040da45b43fef570dadb7003183996edd6d7af045b9823facde2bd0d616a0e6e",
+        "linux-arm64": "a99f03f0f85e11f2a2d1087aae92d73af3a5505ff55918312c4cfd08111d9fb9",
+        "macos-arm64": "fd8fab05a10ecb8b91520e11ed14bc8fe5c74f9d95978e3dc64e9d172259ab63"
+      }
+    },
+    {
+      "name": "htdl-parser",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "601c5a6dbdd26fdc1a724017e05ae988b4eaeaf379a0111c816e89392e500e90",
+        "windows-x64": "bd4edcdc4dea4325f2b522cccf1f55a59ae75c3ba1ed6eddb971a9b784032ec0",
+        "macos-x64": "7d7b35195cd5ea0d9e130f9d82d54d68b43950aac6922b39d5733003f5922e0d",
+        "linux-arm64": "0a580e9550a0ab992828703cd66866613595d4acd13bb905c4fd2c101344c09e",
+        "macos-arm64": "b4b15a78ebc0c6737d7d592c114a95f0d2853d98e7e617bbbbe0a293cc0a05f8"
+      }
+    },
+    {
+      "name": "trap",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 70,
+      "binaries": {
+        "linux-x64": "f32481f4f0f4422c04f2328efb23c01f16eab49718406b9d069d943c30a0857f",
+        "windows-x64": "f237b9d91fab7f2268ffbc0f03ca42c6bf78ae0dff71181f0cd0cc7538f0e29a",
+        "macos-x64": "b6a701b3b9dae70ab9cc1f67a4e8057e587e2bfabb8b452b564e9c1519de4ae8",
+        "linux-arm64": "466c739221dc3b9f16d8448bc9b63dd4d4e2e7c5dc4ac1b3d3c4363d99b00637",
+        "macos-arm64": "1c902ead51ea8214db31808b774d4783cc745f4a5d98c722763dd2aee654eb76"
+      }
+    },
+    {
+      "name": "trap",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 70,
+      "binaries": {
+        "linux-x64": "3834d2496d476e6c7949b3b0c19d8a4330528958d516cc3f250a890352a92172",
+        "windows-x64": "0b523803c50ef7bbdc93c8a9c7722d97072e3ca869351f1f472a73d99a01949e",
+        "macos-x64": "c452b43064a0666b05792cdd811fc34d4fe665c7e4d319c511ee55c55e4cef3c",
+        "linux-arm64": "d73403cd02bcb2faf160c7b8178e349720cf9faa0b6feae9daaa2a767ae4a258",
+        "macos-arm64": "b3ad96fa9beba4b83c492501e9d0b6cabcb2e76be75117048e1ccd52beda2457"
+      }
+    },
+    {
+      "name": "fallible-slots",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "e31c0d7781df2afd276447de61066c4d2df18209ef2f4ac970fd63094899f4cb",
+        "windows-x64": "a05948022b1af19d864820aaedabf97cac9620077e61f853d440346d2302b298",
+        "macos-x64": "7ee5490cfbf7534742d814ebb20244891364c877629527c19d8026126d2430e1",
+        "linux-arm64": "9fc7b588838ffaba81221fb83f6d75fb2a1c1d698476e03657d8bd6b980cd9fb",
+        "macos-arm64": "1e984e9c7a2c1f98a871903a1f4b996ba60aeafa983d64f5bae77b4b7e09af4d"
+      }
+    },
+    {
+      "name": "fallible-slots",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "e8b1ae2bb76a61bad90cc3e48ebcbfd73c8611740b6827e01e99bf1fb0ab42b2",
+        "windows-x64": "6e9c6bec22066166c8080d0a1f993ba55b03a9c4ae803514d12b79841d9f7edb",
+        "macos-x64": "42fe2858edf57fb5c743eaef99c895766579ec804dd2076f89bf943c0cd1eb3e",
+        "linux-arm64": "29b710d2434901e65c685237eb1d483321c278a5ba36424d54af660859ce0c82",
+        "macos-arm64": "a3abfcb5f727e6d49e0fbded1bfee51d9583c0330c0c1f469bdfef27abae68c4"
+      }
+    },
+    {
+      "name": "arena-removal",
+      "optimized": true,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "5c96eb974c5a28000f2bdf3d72a778c07cc4c83abca27787f0e7bd3786a1b874",
+        "windows-x64": "1da1ff32ed0c74916a841c04fd94c9e707b4316c0647c7754cde6f00b481b14a",
+        "macos-x64": "81a927846554f6558a3b8668cb11e184263dd8d4dcf68bb08024fba0db2e802a",
+        "linux-arm64": "8aa29c372f0a366b140b09cbcb751b92b1c236fbe30ae587625c232f957f850c",
+        "macos-arm64": "a4f59d1f4575b0dfefe3bf69ef91827bd159a50ed54f24af73641a56e67ec199"
+      }
+    },
+    {
+      "name": "arena-removal",
+      "optimized": false,
+      "passed": true,
+      "target": "windows-x64",
+      "returnCode": 0,
+      "binaries": {
+        "linux-x64": "e8086c361385139447266de0470aca450e8f48cd8e97c846a7558eb3d24ed4f8",
+        "windows-x64": "078be269cefed959079ae0420387f5c2e146e6f7a814e3e29dea4de5dab62df3",
+        "macos-x64": "388eebd7921879238b0c49eb6324a722690d1deec2d6962ae01066702a6d7c46",
+        "linux-arm64": "5d469dff734df4423f8963df2e5efdef867e9c6002bdc7a7f2a30cec169b7bef",
+        "macos-arm64": "d44c3c1cef2292b0fc02f48724a27b3acfba9fdef3507e64fcd2f7519a75b16d"
+      }
+    }
+  ],
+  "compilerSha256": "197406b1dd159ed78636f1e20fa45713a46a803d7b3404416a56da6517083e09",
+  "version": "AssisScript 3.3.0-alpha.16 (nativo, Windows x64)",
+  "doctor": "AssisScript 3.3.0-alpha.16\nHost: Windows x64\nBackends: ELF64 Linux x64/ARM64 / PE32+ Windows x64 / Mach-O macOS x64/ARM64 (experimental)\nRuntime: incorporado; usa APIs do sistema de destino\nDependências para compilar: nenhuma ferramenta externa\nEntrada do projeto: assis.assis\n",
+  "backendFormat": "AssisScript-TypedIR-v1",
+  "rejectedInvalidSource": true
+}

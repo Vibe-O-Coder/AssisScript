@@ -8,9 +8,9 @@ AssisScript é uma linguagem nativa experimental e a base de um projeto de **nov
 
 A implementação é desenvolvida com assistência de IA (**GPT-6.1 Sol, raciocínio Extra Alto**). Toda a ideia, direção e estrutura do projeto foram concebidas por humanos, com assistência de IAs em sugestões. A revisão e as decisões permanecem sob direção humana.
 
-Versão atual: **3.3.0-alpha.15**, experimental. Consulte [handoff](docs/HANDOFF-3.3-ALPHA.15.md), [validação](docs/VALIDACAO-ALPHA15.json) e [progresso auditável](docs/PROGRESSO.md).
+Versão de desenvolvimento **3.3.0-alpha.16**. Consulte o [relatório de validação](docs/relatorios/2026-11-27-ecossistema-alpha16.md) e a [régua do ecossistema](docs/ecossistema/PROGRESSO.md).
 
-Instale o [VSIX alpha.15](assisscript-3.3.0-alpha.15.vsix) pelo menu de extensões do VS Code. [Manual do editor](docs/VSCODE.md).
+Instale o [VSIX alpha.16](assisscript-3.3.0-alpha.16.vsix) pelo menu de extensões do VS Code. [Manual do editor](docs/VSCODE.md).
 
 Versão para testes: consulte o [guia Windows/Linux](docs/TESTES-GITHUB.md) para baixar a branch `testing/alpha15` e registrar resultados. A publicação mantém o estado experimental e as pendências documentadas.
 

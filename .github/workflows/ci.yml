@@ -25,6 +25,7 @@ jobs:
         run: |
           python3 tests/test-htdl-recovery.py
           python3 tests/test-htdl-catalog.py
+          python3 tests/test-htmlstatic.py
           python3 tests/test-fluxstyle.py
           python3 tests/test-flowpage.py
           python3 tests/test-pageframe.py
@@ -132,7 +133,7 @@ jobs:
           $env:ASSIS_BIN = (Resolve-Path bin/assis.exe).Path
           $env:CC = Join-Path $env:ASSIS_TOOLCHAIN_BIN 'gcc.exe'
           $env:PYTHONUTF8 = '1'
-          foreach ($suite in @('htdl-recovery','htdl-catalog','fluxstyle','flowpage','sanscript','pageframe','pagepresent','motionpage','framereader','framehost','frame-forms','frame-editing','catalog-frame','frame-worker','page-resources','localresources','frame-responsiveness','install-mask','searchindex','searchsegments','searchservice','robots','crawlfrontier')) {
+          foreach ($suite in @('htdl-recovery','htdl-catalog','htmlstatic','fluxstyle','flowpage','sanscript','pageframe','pagepresent','motionpage','framereader','framehost','frame-forms','frame-editing','catalog-frame','frame-worker','page-resources','localresources','frame-responsiveness','install-mask','searchindex','searchsegments','searchservice','robots','crawlfrontier')) {
             python "tests/test-$suite.py"
             if ($LASTEXITCODE -ne 0) { throw "Local presentation profile failed: $suite" }
           }

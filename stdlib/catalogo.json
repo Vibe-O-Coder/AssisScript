@@ -1,5 +1,5 @@
 {
-  "version": "3.3.0-alpha.15",
+  "version": "3.3.0-alpha.16",
   "libraries": [
     {
       "name": "math",
@@ -526,6 +526,16 @@
       "dependencies": [
         "httpurl",
         "robots"
+      ]
+    },
+    {
+      "name": "htmlstatic",
+      "required": false,
+      "doc": "BIBLIOTECA-htmlstatic.md",
+      "description": "Importação local e limitada de HTML estático para validação HTDL.",
+      "dependencies": [
+        "htdl",
+        "parse"
       ]
     }
   ]

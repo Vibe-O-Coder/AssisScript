@@ -126,7 +126,10 @@ class FrameEditing(unittest.TestCase):
             val x:int=bounds.x;val y:int=bounds.y;
             assert(s.dispatch(1,ev(7,x,y,1)).kind==0);
             assert(s.dispatch(1,ev(7,x+20,y,1)).kind==0);
-            assert(s.dispatch(1,ev(4,x+30,y,2)).kind==0);
+            val preview:viewer::Change=s.dispatch(1,ev(4,x+30,y,2));
+            assert(preview.kind==14 && pageframe::same(preview.node,entry));
+            assert(s.snapshot().fields.selection(entry).anchor==5 && s.snapshot().fields.selection(entry).caret==5);
+            assert(s.edit_field(1,2,entry,320,200,0,65536,{PREFS})==204);
             assert(s.dispatch(1,ev(8,x+1000,y,3)).kind==12);
             assert(s.edit_field(1,3,entry,320,200,0,65536,{PREFS})==0);
             assert(s.snapshot().fields.selection(entry).anchor==5);

@@ -1,0 +1,18 @@
+{
+  "command": "python tests/test-searchsegments.py",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.14.6",
+  "compilerSha256": "197406b1dd159ed78636f1e20fa45713a46a803d7b3404416a56da6517083e09",
+  "executed": 12,
+  "skipped": 1,
+  "optimized": {
+    "binarySha256": "cfd50e3095fe2b7dc6df9f47f7faade5319116cbce491526b42e0dc5dd681145",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927
+  },
+  "reference": {
+    "binarySha256": "88a54df0a18ed715f1d4cd91ccc060b5513e635110352f5946dcd91ac47815c4",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927
+  }
+}

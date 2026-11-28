@@ -76,10 +76,17 @@ int64_t assisp_frame_measure(const uint8_t *text, int64_t length, int32_t size, 
 }
 static int32_t frame_commit(int64_t token, int64_t projection, uint32_t background,
         const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
-        const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length, int projection_kind, int64_t instance) {
+        const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length,
+        int projection_kind, int64_t instance, const RECT *preview) {
     Window *w = NULL; int code = access_window(token, &w); if (code) return code;
-    if (projection <= 0 || (w->access && projection <= w->access->document)) return -2;
-    if (instance > 0 && instance < w->text_document) return -2;
+    if (preview) {
+        if (!w->access || projection != w->access->document || instance <= 0 || instance != w->text_document) return -2;
+        if (preview->left < 0 || preview->top < 0 || preview->right <= preview->left || preview->bottom <= preview->top ||
+            preview->right > w->surface.width || preview->bottom > w->surface.height) return -1;
+    } else {
+        if (projection <= 0 || (w->access && projection <= w->access->document)) return -2;
+        if (instance > 0 && instance < w->text_document) return -2;
+    }
     if (count < 0 || count > 33028 || (!commands && count) || length < 0 || length > 2097216 || (!text && length)) return -1;
     /* Bound area before any draw; no command can make raster work unbounded. */
     uint64_t area = 0, bytes = 0;
@@ -96,13 +103,28 @@ static int32_t frame_commit(int64_t token, int64_t projection, uint32_t backgrou
         if (r[0] == 1) bytes += (uint64_t)r[13];
         if (area > UINT64_C(67108864) || bytes > UINT64_C(2097216)) return -4;
     }
-    Surface next = {0}; code = make_surface(&next, w->surface.width, w->surface.height, 0);
+    size_t prior_preview = (size_t)w->preview.width * w->preview.height;
+    Surface next = {0}; code = make_surface(&next, w->surface.width, w->surface.height, prior_preview);
     if (code) return code;
     size_t pixels = (size_t)next.width * next.height;
-    for (size_t i = 0; i < pixels; i++) next.pixels[i] = over(background, 0xff000000u, 255);
+    uint32_t fill = over(background, 0xff000000u, 255);
+    if (preview) {
+        GdiFlush(); memcpy(next.pixels, w->surface.pixels, pixels * sizeof(uint32_t));
+        for (LONG y = preview->top; y < preview->bottom; y++)
+            for (LONG x = preview->left; x < preview->right; x++) next.pixels[(size_t)y * next.width + x] = fill;
+    } else {
+        for (size_t i = 0; i < pixels; i++) next.pixels[i] = fill;
+    }
     for (int64_t i = 0; i < count && !code; i++) {
         const int64_t *r = commands + i * 14;
         int64_t left = r[5], top = r[6], right = left+r[7], bottom = top+r[8];
+        if (preview) {
+            if (preview->left > left) left = preview->left;
+            if (preview->top > top) top = preview->top;
+            if (preview->right < right) right = preview->right;
+            if (preview->bottom < bottom) bottom = preview->bottom;
+            if (left >= right || top >= bottom) continue;
+        }
         if (r[0] == 0) {
             if (r[1] > left) left = r[1];
             if (r[2] > top) top = r[2];
@@ -132,8 +154,10 @@ static int32_t frame_commit(int64_t token, int64_t projection, uint32_t backgrou
             }
         }
     }
-    if (!code) code = accessibility_commit(token, projection, access, items, names, names_length, projection_kind);
+    if (!code && !preview) code = accessibility_commit(token, projection, access, items, names, names_length, projection_kind);
     if (code) {free_surface(&next); return code;}
+    discard_preview(w);
+    if (preview) {w->preview = next; total_pixels += pixels; return 0;}
     /* No fallible operation follows the accessible commit; physical presentation
        is separate. Calls run on one owner thread, without user callbacks. */
     Surface old = w->surface; w->surface = next; free_surface(&old);
@@ -146,19 +170,19 @@ int64_t assisp_frame_catalog_version(void) {return on_owner() ? 1 : -5;}
 int32_t assisp_frame_commit(int64_t token, int64_t projection, uint32_t background,
         const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
         const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length) {
-    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 0, 0);
+    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 0, 0, NULL);
 }
 int32_t assisp_frame_catalog_commit(int64_t token, int64_t projection, uint32_t background,
         const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
         const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length) {
-    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 1, 0);
+    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 1, 0, NULL);
 }
 
 int64_t assisp_frame_forms_version(void) {return on_owner() ? 1 : -5;}
 int32_t assisp_frame_forms_commit(int64_t token, int64_t projection, uint32_t background,
         const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
         const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length) {
-    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 2, 0);
+    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 2, 0, NULL);
 }
 
 int64_t assisp_frame_editing_version(void) {return on_owner() ? 1 : -5;}
@@ -166,5 +190,18 @@ int32_t assisp_frame_editing_commit(int64_t token, int64_t projection, int64_t i
         const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
         const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length) {
     if (instance <= 0) return -1;
-    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 3, instance);
+    return frame_commit(token, projection, background, commands, count, text, length, access, items, names, names_length, 3, instance, NULL);
+}
+
+int32_t assisp_editing_preview(int64_t token, int64_t projection, int64_t instance, uint32_t background,
+        const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
+        int32_t left, int32_t top, int32_t right, int32_t bottom) {
+    const RECT clip = {left, top, right, bottom};
+    return frame_commit(token, projection, background, commands, count, text, length, NULL, 0, NULL, 0, 3, instance, &clip);
+}
+
+int32_t assisp_editing_preview_clear(int64_t token) {
+    Window *w = NULL; int code = access_window(token, &w);
+    if (!code) discard_preview(w);
+    return code;
 }

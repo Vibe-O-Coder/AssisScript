@@ -11,10 +11,9 @@ static bool ir_leaf(IRExpr *v,Function *f,int *budget){
 }
 static IRExpr *ir_call_leaf(IRExpr *call){
     Function *f=call->callee;if(debug_symbols||!f->pure||f->params.n>4)return NULL;
-    /* CFG is already built and semantically checked; inspect its return op
-     * once to select the immutable value graph, never substitute ASTs. */
-    IRFunction *body=NULL;for(int i=0;i<ir_functions.n;i++){IRFunction *candidate=ir_functions.v[i];if(candidate->source==f){body=candidate;break;}}
-    if(!body)return NULL;IRExpr *result=body->single_return;
+    /* Lowering has already recorded the immutable return value for this
+     * declaration. The emitter can check eligibility without a CFG search. */
+    IRExpr *result=f->single_return_ir;
     int budget=16;if(!ir_leaf(result,f,&budget))return NULL;
     for(int i=0;i<call->arguments.n;i++){IRExpr *a=call->arguments.v[i];if(a->kind!=IV_LOCAL&&a->kind!=IV_CONSTANT)return NULL;}
     return result;

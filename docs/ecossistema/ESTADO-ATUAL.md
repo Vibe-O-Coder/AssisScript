@@ -1,3 +1,10 @@
+> **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
+> Use a branch `work/ecosystem-2026-11-27`. O candidato alpha.16 tem
+> prévia de seleção durante arraste, importação HTML estática, backup e
+> restauração ASIX/ASIS e otimização x86_64, com benchmarks contra C e Python.
+> [Relatório e evidências](../relatorios/2026-11-27-ecossistema-alpha16.md) ·
+> [Fila integral](FILA-M0-M1.md). As entradas seguintes preservam o histórico.
+
 > **Continuação de 13/11/2026 — 58,50%, 0/5 gates.**
 > Base pública `48a18b7`. Edição local de texto e números por grafema,
 > com valores e seleção por nó. Campos e MSAA acompanhados pelo Frame.

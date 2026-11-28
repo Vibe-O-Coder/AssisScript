@@ -42,6 +42,7 @@ def build_sources(output):
     panels = (ROOT/'exemplos/59_page_motion_window.assis').read_text(encoding='utf-8')
     forms = (ROOT/'exemplos/72_local_forms_window.assis').read_text(encoding='utf-8')
     editing = (ROOT/'exemplos/74_editable_forms_window.assis').read_text(encoding='utf-8')
+    catalog = (ROOT/'exemplos/63_catalog_reader_window.assis').read_text(encoding='utf-8')
     standalone = (ROOT/'exemplos/61_frame_reader_window.assis').read_text(encoding='utf-8')
     reading = replace_once(reading, '\nsafe fn main():int{', CAPTURE+'\nsafe fn main():int{')
     reading = replace_once(reading, 'if(option(utf8("--smoke"))){', '''if(option(utf8("--smoke"))){
@@ -100,8 +101,22 @@ def build_sources(output):
         '''    print("EDITABLE FORM",session.snapshot().frame.version());
     val bounds:pageframe::Rect=session.snapshot().frame.edit_bounds(4);
     assert(session.dispatch(4,new window::Event(0,7,7,1,bounds.x,bounds.y,20)).kind==0);
-    assert(session.dispatch(4,new window::Event(0,8,7,1,bounds.x+200,bounds.y,21)).kind==12);
-    assert(session.edit_field(4,21,name,640,400,0,131072,policy,pagepresent::measure)==0);
+    assert(session.dispatch(4,new window::Event(0,4,7,1,bounds.x+200,bounds.y,21)).kind==14);
+    assert(session.preview_drag(window,4,20,name,policy)==204);
+    assert(session.preview_drag(window,4,21,name,policy)==0 && window.present()==0);
+    assert(session.snapshot().fields.selection(name).anchor==6 && session.snapshot().fields.selection(name).caret==6);
+    {own picture:File=file_open("editing-preview.raw",1);assert(picture!=null);
+     visual_capture(picture,640,400);assert(file_close(picture)==0);}
+    assert(session.dispatch(4,new window::Event(0,10,7,1,0,0,22)).kind==0);
+    assert(session.preview_drag(window,4,21,name,policy)==204);
+    assert(pagepresent::clear_edit_preview(window)==0 && window.present()==0);
+    {own picture:File=file_open("editing-cancelled.raw",1);assert(picture!=null);
+     visual_capture(picture,640,400);assert(file_close(picture)==0);}
+    assert(session.dispatch(4,new window::Event(0,7,7,1,bounds.x,bounds.y,23)).kind==0);
+    assert(session.dispatch(4,new window::Event(0,4,7,1,bounds.x+200,bounds.y,24)).kind==14);
+    assert(session.preview_drag(window,4,24,name,policy)==0);
+    assert(session.dispatch(4,new window::Event(0,8,7,1,bounds.x+200,bounds.y,25)).kind==12);
+    assert(session.edit_field(4,25,name,640,400,0,131072,policy,pagepresent::measure)==0);
     assert(session.publish_reflow(window)==0 && window.present()==0);
     assert(session.snapshot().fields.selection(name).anchor==0 && session.snapshot().fields.selection(name).caret==6);
     {own picture:File=file_open("editing-drag.raw",1);assert(picture!=null);
@@ -115,9 +130,20 @@ def build_sources(output):
         '''        {own picture:File=file_open("standalone-200.raw",1);assert(picture!=null);
          visual_capture(picture,640,420);assert(file_close(picture)==0);}
         assert(selected>0 && len(s.snapshot().reading.selected_text())==selected);''')
+    catalog = replace_once(catalog, '\nsafe fn main():int{', CAPTURE+'\nsafe fn main():int{')
+    catalog = replace_once(catalog, '        val end:doctree::NodeId=', '''        {
+            own picture:File=file_open("html-imported.raw",1);assert(picture!=null);
+            visual_capture(picture,640,420);assert(file_close(picture)==0);
+        }
+        val end:doctree::NodeId=''')
+    catalog = replace_once(catalog, '        print("HTML WINDOW",', '''        {
+            own picture:File=file_open("html-fragment.raw",1);assert(picture!=null);
+            visual_capture(picture,640,420);assert(file_close(picture)==0);
+        }
+        print("HTML WINDOW",''')
     paths = []
     for name, source in [('reading', reading), ('panels', panels), ('forms', forms), ('editing', editing),
-                         ('standalone', standalone)]:
+                         ('standalone', standalone), ('catalog', catalog)]:
         path = output/f'{name}.assis'
         path.write_text(source, encoding='utf-8', newline='\n')
         paths.append(path)
@@ -149,8 +175,9 @@ def main():
              'panels-initial': (600,360), 'panels-moved': (600,360),
              'forms-unchecked': (620,360), 'forms-checked': (620,360), 'forms-200': (620,360),
              'editing-initial': (640,400), 'editing-200': (640,400),
-             'editing-drag': (640,400),
-             'standalone-100': (640,420), 'standalone-200': (640,420)}
+             'editing-drag': (640,400), 'editing-preview': (640,400), 'editing-cancelled': (640,400),
+             'standalone-100': (640,420), 'standalone-200': (640,420),
+             'html-imported': (640,420), 'html-fragment': (640,420)}
     if not worker:
         paths = [path for path in paths if path.stem != 'reading']
         sizes = {name: size for name, size in sizes.items() if not name.startswith('reading-')}
@@ -169,11 +196,12 @@ def main():
             flags = ['--no-opt'] if mode == 'reference' else []
             subprocess.run([compiler,'build',path,'--safe','--debug','-o',binary,*flags], cwd=ROOT, check=True)
             extra = [compiler, worker['worker']] if path.stem == 'reading' else []
-            run = subprocess.run([binary,*extra,'--smoke'], cwd=run_dir, env=environment,
+            smoke = '--html-smoke' if path.stem == 'catalog' else '--smoke'
+            run = subprocess.run([binary,*extra,smoke], cwd=run_dir, env=environment,
                                  capture_output=True, text=True, timeout=30)
             expected = {'reading': 'FRAME WORKER WINDOW 2 11', 'panels': 'MOTION FRAME 2 10',
                         'forms': 'FORMS WINDOW 3 1', 'editing': 'EDITABLE FORM 4',
-                        'standalone': 'READING FRAME 2 6'}[path.stem]
+                        'standalone': 'READING FRAME 2 6', 'catalog': 'HTML WINDOW 2 9'}[path.stem]
             assert (run.returncode, run.stdout.strip(), run.stderr) == (0, expected, ''), (
                 path.stem, run.returncode, run.stdout, run.stderr)
             runs[mode][path.stem] = dict(stdout=run.stdout.strip(), stderr=run.stderr, sha256=sha(binary))
@@ -190,14 +218,20 @@ def main():
     edit_zoom = ImageChops.difference(images['editing-initial'], images['editing-200']).getbbox()
     reading_zoom = ImageChops.difference(images['standalone-100'], images['standalone-200']).getbbox()
     edit_drag = ImageChops.difference(images['editing-200'], images['editing-drag']).getbbox()
+    edit_preview = ImageChops.difference(images['editing-200'], images['editing-preview']).getbbox()
+    html_fragment = ImageChops.difference(images['html-imported'], images['html-fragment']).getbbox()
     assert panels and panels[2] <= 240
     assert checkbox and checkbox[0] >= 24 and checkbox[2] <= 64 and checkbox[3] < 180
     assert form_zoom and form_zoom[1] < 100 and form_zoom[3] >= 339
     assert edit_zoom and edit_zoom[1] < 100 and edit_zoom[3] >= 385
     assert reading_zoom and reading_zoom[1] < 100
     assert edit_drag and edit_drag[1] > 50
+    assert edit_preview and 100 < edit_preview[1] < edit_preview[3] < 200
+    assert html_fragment and html_fragment[1] < 100
+    assert modes['optimized']['editing-200'] == modes['optimized']['editing-cancelled']
     difference_boxes = dict(panels=panels, checkbox=checkbox, form_zoom=form_zoom, edit_zoom=edit_zoom,
-                            reading_zoom=reading_zoom, edit_drag=edit_drag)
+                            reading_zoom=reading_zoom, edit_drag=edit_drag,
+                            edit_preview=edit_preview, html_fragment=html_fragment)
     if worker:
         counter = ImageChops.difference(images['reading-100'], images['reading-counter']).getbbox()
         zoom = ImageChops.difference(images['reading-100'], images['reading-200']).getbbox()

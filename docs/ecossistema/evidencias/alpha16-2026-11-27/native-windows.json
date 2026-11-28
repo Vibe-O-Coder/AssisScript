@@ -1,0 +1,512 @@
+{
+  "compilerSha256": "197406b1dd159ed78636f1e20fa45713a46a803d7b3404416a56da6517083e09",
+  "platform": "win32",
+  "suites": [
+    {
+      "suite": "evolution",
+      "returnCode": 0,
+      "tests": 12,
+      "skipped": 0,
+      "seconds": 10.155720099999598,
+      "firstLogSha256": "ed87e3d91819881a8154fbc9008d2b47ed1539fcaeaee8387ed7090192f9cf2f"
+    },
+    {
+      "suite": "generics",
+      "returnCode": 0,
+      "tests": 13,
+      "skipped": 0,
+      "seconds": 9.09690799999953,
+      "firstLogSha256": "3b90b91bf720592c2fcbc72d24d7cab0c8fcb735aa703d09302d2a8de3a13f97"
+    },
+    {
+      "suite": "functions",
+      "returnCode": 0,
+      "tests": 19,
+      "skipped": 0,
+      "seconds": 10.21757339999931,
+      "firstLogSha256": "78d875ad1b6fd703da67f35310bf20fb71913d870f0922f040519b6048e80ae5"
+    },
+    {
+      "suite": "generic-classes",
+      "returnCode": 0,
+      "tests": 17,
+      "skipped": 0,
+      "seconds": 12.237917700000253,
+      "firstLogSha256": "56aa49306cea10944182a6ff9884427fb228df23ed90c61a08ae90e21b0d3546"
+    },
+    {
+      "suite": "collections-ast",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 8.876202299999932,
+      "firstLogSha256": "034f28434725e71849ac295414ad56392288eb5b3586560608d4074b2c19e731"
+    },
+    {
+      "suite": "ownership-functions",
+      "returnCode": 0,
+      "tests": 26,
+      "skipped": 0,
+      "seconds": 14.504028599998492,
+      "firstLogSha256": "22746140ef28ad85af4d22433e7d823e97d984f44bdbc301d33b60d7d2645fef"
+    },
+    {
+      "suite": "values",
+      "returnCode": 0,
+      "tests": 21,
+      "skipped": 0,
+      "seconds": 13.17191720000119,
+      "firstLogSha256": "93345f56c97394fa2b7f3400e0912141730a25201568062901b4468381ca6434"
+    },
+    {
+      "suite": "files",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 4.979761100001269,
+      "firstLogSha256": "cc6d7b18d83b404e93a59028fd450ee4611fe8b15e34a914539efd3c53cd9635"
+    },
+    {
+      "suite": "text-bytes",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 0,
+      "seconds": 2.5927643999984866,
+      "firstLogSha256": "084f49b06fed118bf4b7a07a78e4aec69f979323db7f252c572314ff4957a5c8"
+    },
+    {
+      "suite": "cli",
+      "returnCode": 0,
+      "tests": 1,
+      "skipped": 0,
+      "seconds": 2.3109007999992173,
+      "firstLogSha256": "c136b225b3f78d2c5f07c21ef5cc56e5d7e8751619470e10d17a61d732e58226"
+    },
+    {
+      "suite": "typed-input",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 2,
+      "seconds": 9.36480709999887,
+      "firstLogSha256": "8dac5c77a311034b5b92dc61aeac5336651c29352f8f86fe115f884c9696f010"
+    },
+    {
+      "suite": "numbers",
+      "returnCode": 0,
+      "tests": 11,
+      "skipped": 0,
+      "seconds": 5.015141500000027,
+      "firstLogSha256": "6d078fe42525e730e5fbf3192b10b4d299fd3461803e5641838c8b3808823051"
+    },
+    {
+      "suite": "packages",
+      "returnCode": 0,
+      "tests": 13,
+      "skipped": 1,
+      "seconds": 4.866713100000197,
+      "firstLogSha256": "3281d47cf4c0c3cff2e4e12112772ebf02c3ea1b227fd1ee71f0bfb212ce0193"
+    },
+    {
+      "suite": "json",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 0,
+      "seconds": 5.980137000000468,
+      "firstLogSha256": "60c4d5954022b8d24e7402206f3c16c039252b0b4b45e7a1082820cb70d7724d",
+      "rerun": {
+        "status": "pass",
+        "logSha256": "0ae4688068f4f612a057f52037ff4e88cad708257ee0e199c12365f7469ed87d"
+      },
+      "initialReturnCode": 1
+    },
+    {
+      "suite": "system",
+      "returnCode": 0,
+      "tests": 8,
+      "skipped": 0,
+      "seconds": 3.9656486000003497,
+      "firstLogSha256": "850c92de5a35f39754dfec746ad9c75796cbf29d41d8124b818e6b09858c2edf"
+    },
+    {
+      "suite": "tooling",
+      "returnCode": 0,
+      "tests": 5,
+      "skipped": 0,
+      "seconds": 1.5423297999986971,
+      "firstLogSha256": "477064cbadc6b8423ae26421f6a922d78823ef378fb966ffd5a4a386c705a364"
+    },
+    {
+      "suite": "slices",
+      "returnCode": 0,
+      "tests": 5,
+      "skipped": 0,
+      "seconds": 4.7751344999996945,
+      "firstLogSha256": "2e0d83aa0fc03a5753dbefb2023d9aa3cc1d88237876b85561530467fac3d697"
+    },
+    {
+      "suite": "managed-classes",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 0,
+      "seconds": 5.946588700000575,
+      "firstLogSha256": "5bd40e613a414e993dfb6df9082068e5f18cae8302b4b4225c2edcde5507ee62"
+    },
+    {
+      "suite": "backend-alpha9",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 1,
+      "seconds": 1.3978137000012794,
+      "firstLogSha256": "9b91d88c198fc1dffaa39f47f1fb6076191fa590b2215cb6524b6ec8b37c2ea6"
+    },
+    {
+      "suite": "optimization",
+      "returnCode": 0,
+      "tests": 7,
+      "skipped": 0,
+      "seconds": 10.56754710000132,
+      "firstLogSha256": "a42acc1f89ad621b728918e955bebfb52360391526fd869c3c6cc5aea0e056ba"
+    },
+    {
+      "suite": "english-api",
+      "returnCode": 0,
+      "tests": 5,
+      "skipped": 0,
+      "seconds": 7.229311799999778,
+      "firstLogSha256": "bcec494e1501a413660944e48c79d20c807383aebc25731f02098b83b01fcbfc"
+    },
+    {
+      "suite": "release-policy",
+      "returnCode": 0,
+      "tests": 2,
+      "skipped": 0,
+      "seconds": 0.6931029999996099,
+      "firstLogSha256": "bcf1a399725ade0f800774b649f7599cb9a586ec39ed55d12d15539c2f910ced",
+      "rerun": {
+        "status": "pass",
+        "logSha256": "40ee0a510ae2eb704aa6c1d603e77bbf75c6c099172d6291960ec8555ec9847f"
+      },
+      "initialReturnCode": 1
+    },
+    {
+      "suite": "ffi",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 0,
+      "seconds": 7.618175500001598,
+      "firstLogSha256": "2dbd38f706334c5f13d969a9b2f8846a66bad992a16a035e0887be45d3a689dd"
+    },
+    {
+      "suite": "http",
+      "returnCode": 0,
+      "tests": 8,
+      "skipped": 0,
+      "seconds": 25.562124399999448,
+      "firstLogSha256": "0504c0627d3256692ee83c6f973cc1e093350a4d53ed1f0e3fcd95a5f87728c8"
+    },
+    {
+      "suite": "process",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 0,
+      "seconds": 9.965127500001472,
+      "firstLogSha256": "eeb9c0fe3c8342d60725862d7eebf99806cbdd63a0ea1a7c3ca1ba3a17d5efcf"
+    },
+    {
+      "suite": "applications-bc",
+      "returnCode": 0,
+      "tests": 3,
+      "skipped": 0,
+      "seconds": 1.657603999999992,
+      "firstLogSha256": "aaee8b64544192bb23917cbdc370b769e22a212c3d10e575c33c87dcd25c8bc5"
+    },
+    {
+      "suite": "safe-default",
+      "returnCode": 0,
+      "tests": 5,
+      "skipped": 0,
+      "seconds": 2.784189399999377,
+      "firstLogSha256": "8cc5f31a44e3ac19ebc622136563c6828acb46e4aa30cf4215b120bb43ffcaaf"
+    },
+    {
+      "suite": "net",
+      "returnCode": 0,
+      "tests": 8,
+      "skipped": 0,
+      "seconds": 4.504047399999763,
+      "firstLogSha256": "d2a7e6fdccad0aa033f3474e08077b79b91450a584ff5a31de4e152a91076497",
+      "rerun": {
+        "status": "pass",
+        "logSha256": "3ac7f48446f1ff2a0e848016b334cf7018ad16c6525c362df1be8bc85602bc63"
+      },
+      "initialReturnCode": 1
+    },
+    {
+      "suite": "move-enums",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 4.10251210000024,
+      "firstLogSha256": "bb4e4d21524096f95950e2091e4cede5f7ee5043a7b486df2dda4bc38f527d1e"
+    },
+    {
+      "suite": "closures",
+      "returnCode": 0,
+      "tests": 15,
+      "skipped": 0,
+      "seconds": 6.36921170000096,
+      "firstLogSha256": "698553cce4bbea60ecc45423a1a24a3b6498417b407c635d7fbe6d3ddf5b906a"
+    },
+    {
+      "suite": "usability",
+      "returnCode": 0,
+      "tests": 11,
+      "skipped": 0,
+      "seconds": 7.480191199998444,
+      "firstLogSha256": "18c42756df4ef52f97adc35cfe4fac0ee3a69727898557895069a71108a0ebc8"
+    },
+    {
+      "suite": "backend-evolution",
+      "returnCode": 0,
+      "tests": 17,
+      "skipped": 0,
+      "seconds": 9.933481199999733,
+      "firstLogSha256": "5d67b841e02b362d7a2b124ab63e20811a5b206b29a4291b8f0f191af2e43b1a"
+    },
+    {
+      "suite": "complete-ir",
+      "returnCode": 0,
+      "tests": 7,
+      "skipped": 0,
+      "seconds": 2.384436199999982,
+      "firstLogSha256": "a55faf346b85b511b5bb4f760e80d1391af3e9af3da12ed9dcc2785f8f417c4a"
+    },
+    {
+      "suite": "increment",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 3.4175555999991047,
+      "firstLogSha256": "2fe24a161559849f52553cb411423ae176678908fc72fb6a645ef8e944ef0d3a"
+    },
+    {
+      "suite": "owned-mutation",
+      "returnCode": 0,
+      "tests": 12,
+      "skipped": 0,
+      "seconds": 11.875375199999326,
+      "firstLogSha256": "7bf61682ca4bbb20468ae07dd61b57ab29a682a9808f0118d043cfadcb2b1074"
+    },
+    {
+      "suite": "htdl-readiness",
+      "returnCode": 0,
+      "tests": 8,
+      "skipped": 0,
+      "seconds": 4.625341299999491,
+      "firstLogSha256": "4c0bd0538a49cecc969721916beeb15263972b5e673ba5587dc33440d3602cbf"
+    },
+    {
+      "suite": "arena",
+      "returnCode": 0,
+      "tests": 13,
+      "skipped": 0,
+      "seconds": 18.86976610000056,
+      "firstLogSha256": "0d768269373b6dc3f9b4459f9ac827e56e6a1666be53464a994b0c71435dd164"
+    },
+    {
+      "suite": "fallible-allocation",
+      "returnCode": 0,
+      "tests": 11,
+      "skipped": 0,
+      "seconds": 8.148670099999435,
+      "firstLogSha256": "de0857476ec226e638ec1846c70e3f595b1f2e33d8942166ba975c441a3cd0a5"
+    },
+    {
+      "suite": "fallible-slots",
+      "returnCode": 0,
+      "tests": 11,
+      "skipped": 0,
+      "seconds": 19.676725200000874,
+      "firstLogSha256": "69ea7f4cdce3f88da2da8d549f56817f1152992443538400f3b7408afaddb5b2"
+    },
+    {
+      "suite": "arena-removal",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 10.617138800000248,
+      "firstLogSha256": "409716031e115a52fb849a2ea11e0f15ad4215623173102a21e4a3b7a8f3fd37"
+    },
+    {
+      "suite": "shared-buffer-budget",
+      "returnCode": 0,
+      "tests": 11,
+      "skipped": 0,
+      "seconds": 15.471244599999409,
+      "firstLogSha256": "7d316853db3558e774987c06ff7b982e14c09acd3bba3eba22f6d8a369440076"
+    },
+    {
+      "suite": "buffer-preallocation",
+      "returnCode": 0,
+      "tests": 6,
+      "skipped": 0,
+      "seconds": 7.464636500000779,
+      "firstLogSha256": "fed667aa15923385a63d6f8062c523196f51f32476dbc7a2266baccb5b93d8de"
+    },
+    {
+      "suite": "document-tree",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 0,
+      "seconds": 18.330965499999365,
+      "firstLogSha256": "cf5577d2cff7c85ee5917cfc14c83982a28f6d0658219a3fa213ed045d3d3e8d"
+    },
+    {
+      "suite": "document-memory",
+      "returnCode": 0,
+      "tests": 12,
+      "skipped": 0,
+      "seconds": 15.399552200000471,
+      "firstLogSha256": "01c1467d5981ba0f69df6da4c7c6f75030970eda20e07db893d48b3392dd844b"
+    },
+    {
+      "suite": "htdl-parser",
+      "returnCode": 0,
+      "tests": 16,
+      "skipped": 0,
+      "seconds": 66.2661764000004,
+      "firstLogSha256": "a8e2e0b15eb9187ca8ff608e9cc60faec9b4e193de0e950d6410cb3cb2f56e6a"
+    },
+    {
+      "suite": "htdl-viewer",
+      "returnCode": 0,
+      "tests": 12,
+      "skipped": 0,
+      "seconds": 35.27648229999977,
+      "firstLogSha256": "faf2ca7ec9b287d39cd3600962b55350956abac504ff77c0393a338bc796edcc"
+    },
+    {
+      "suite": "htdl-reader",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 33.48060110000006,
+      "firstLogSha256": "8e718edae62a52e7630cca1c4eea1a097c506ac80a543e8708e992a2d63606cd"
+    },
+    {
+      "suite": "reader-transactions",
+      "returnCode": 0,
+      "tests": 15,
+      "skipped": 0,
+      "seconds": 46.61306870000044,
+      "firstLogSha256": "e4147e6967c4ed0028885289aff41fe2698e32602beb5d482d9e19cc9dfad4c6"
+    },
+    {
+      "suite": "graphemes",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 0,
+      "seconds": 38.347042299999885,
+      "firstLogSha256": "b369ae3c9c8833917fcbb459b119e721f0eab1ca53cf06e7446099c78b954c3c"
+    },
+    {
+      "suite": "pagevm",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 16.573978300000817,
+      "firstLogSha256": "130b63e47f57e4229b45f422161c0b7feaf95b77ff06c43b4a398dcf964e8699"
+    },
+    {
+      "suite": "page-backend",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 18.75281940000059,
+      "firstLogSha256": "43aef852bb9490c71d192409e354cb3c599b2665458b21b48cd7d843f13a8dec"
+    },
+    {
+      "suite": "page-host",
+      "returnCode": 0,
+      "tests": 13,
+      "skipped": 0,
+      "seconds": 26.393448900000294,
+      "firstLogSha256": "c7ae89a250e3d4f455281ea05f1d433047ae10f3ed1bcd53dabfbe21d27dd051"
+    },
+    {
+      "suite": "page-worker",
+      "returnCode": 0,
+      "tests": 20,
+      "skipped": 2,
+      "seconds": 31.099960000001374,
+      "firstLogSha256": "aa8a2cd4bafc5fa85094d5497568c0fa3ae70176b27215d24b3f755893c78191"
+    },
+    {
+      "suite": "wasm-spike",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 0,
+      "seconds": 1.8701220999992074,
+      "firstLogSha256": "afbb3d6a0d83858f46b27720d7e6a3d6c6a1db42d0920bbf3fc5e696ea57e3b5"
+    },
+    {
+      "suite": "wasm-candidate",
+      "returnCode": 0,
+      "tests": 9,
+      "skipped": 0,
+      "seconds": 21.05375129999993,
+      "firstLogSha256": "2e8f826456aed50a5296cf973c50d33573a0e0d868df43b7771dd1345d020220"
+    },
+    {
+      "suite": "page-reader",
+      "returnCode": 0,
+      "tests": 10,
+      "skipped": 0,
+      "seconds": 34.375302499998725,
+      "firstLogSha256": "7cc67a082b821fc20d78a7c0523274d13c9e7987ad5aac8e4e0244299881eb43"
+    },
+    {
+      "suite": "page-compiler",
+      "returnCode": 0,
+      "tests": 13,
+      "skipped": 0,
+      "seconds": 25.312082600001304,
+      "firstLogSha256": "6363a371f429ed543e4deaebed7240413ee4cf5c9db6349cf1e84d5ebf73ba3f"
+    },
+    {
+      "suite": "windows-isolation",
+      "returnCode": 0,
+      "tests": 4,
+      "skipped": 0,
+      "seconds": 13.946440300000177,
+      "firstLogSha256": "1a861eded01216153a4701427364c0667def821888d03c01a2bf6fe3ba2f157e"
+    },
+    {
+      "suite": "frame-worker",
+      "returnCode": 0,
+      "tests": 15,
+      "skipped": 0,
+      "seconds": 111.08377370000017,
+      "firstLogSha256": "540efd2767a66ce2e77c63e49efd122e3c89f87e23c2b2b793e96c575c110adb"
+    },
+    {
+      "suite": "page-resources",
+      "returnCode": 0,
+      "tests": 14,
+      "skipped": 0,
+      "seconds": 39.30467560000034,
+      "firstLogSha256": "fff2e60f015a8a36d5bf9c4c8c0106639ea5016627939b8083bdd965335cded8"
+    },
+    {
+      "suite": "frame-responsiveness",
+      "returnCode": 0,
+      "tests": 5,
+      "skipped": 0,
+      "seconds": 3.153435800000807,
+      "firstLogSha256": "fd557cfc4bab00ca85a415d38aca8f1e2698d3ef79f37c006280d03e5a3fd11e"
+    }
+  ],
+  "passed": true,
+  "executed": 608,
+  "skipped": 6
+}

@@ -1,3 +1,14 @@
+> **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
+> [Entrega alpha.16](../relatorios/2026-11-27-ecossistema-alpha16.md).
+> M3 tem prévia de arraste, HTML estático local e execução visual Windows.
+> Próximos aceites M3: composição IME, bidi, imagens, live regions,
+> identidade incremental/editor, fala do leitor de tela e escala
+> multimonitor. M7 tem backup/restauração ASIX e ASIS com validação
+> completa. Migração, compactação seletiva e perda física de energia
+> continuam abertos. O transporte de rastreamento, broker, SDK, sandboxes,
+> políticas de origem, M4–M9, CI por alvo e 24 h seguem na fila integral.
+> Easy permanece na última etapa.
+
 > **Continuação de 14/11/2026 | 58,80%, 0/5 gates.**
 > [Seleção e fila persistente](../relatorios/2026-11-14-crawler-e-selecao.md).
 > O arraste publica a seleção ao soltar. M3: realce durante arraste, IME,

@@ -1,6 +1,6 @@
 # AssisScript 3.3 alpha no VS Code
 
-O [VSIX atual](../assisscript-3.3.0-alpha.15.vsix) é `3.3.0-alpha.15`. Em Extensões, escolha
+O [VSIX atual](../assisscript-3.3.0-alpha.16.vsix) é `3.3.0-alpha.16`. Em Extensões, escolha
 **Instalar do VSIX** ou execute `code --install-extension <caminho-do-vsix> --force`
 para atualizar um build anterior da mesma versão. O compilador usado
 pelo editor vem do pacote quando `assisscript.compilerPath` está vazio.

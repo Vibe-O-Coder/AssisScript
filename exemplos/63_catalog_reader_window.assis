@@ -1,11 +1,40 @@
 // Trusted catalog reader. Lists have markers, Tab/Enter activates a fragment;
 // Space scrolls, drag selects, and Ctrl+A/C copies explicitly.
 import "std/framehost.assis";
+import "std/htmlstatic.assis";
 safe fn option(borrow name:slice<byte>):bool{
     if(arg_count()!=2 || arg_size(1)!=len(name)){return false;}
     own data:*byte=try_alloc<byte>(len(name)+1);if(data==null){return false;}
     if(arg_copy(1,data,len(name)+1)!=len(name)){return false;}
     for(let i:int=0;i<len(name);i++){if(data[i]!=name[i]){return false;}}return true;
+}
+safe fn prepare_catalog(borrow mut session:framehost::Session,borrow source:slice<byte>,policy:reader::Preferences):int{
+    return session.prepare(1,1,framehost::reading_versions(),source,
+        utf8("flow Body{20px -> layout.padding;column(gap:12px) -> layout.children;#f4f1ea -> paint.background;}bind #body to Body;flow Title{24px -> text.size;700 -> text.weight;}bind #title to Title;flow First{360px -> layout.height;}bind #first to First;"),
+        utf8(""),640,420,65536,policy,pagepresent::measure);
+}
+safe fn prepare_html(borrow mut session:framehost::Session,borrow source:slice<byte>,policy:reader::Preferences):int{
+    own candidate:htmlstatic::Candidate=try_new htmlstatic::Candidate(source,262144);
+    if(candidate==null){return 401;}
+    if(candidate.status()!=0){
+        print("HTML IMPORT",candidate.status(),candidate.offset());
+        return 400+candidate.status();
+    }
+    return prepare_catalog(session,candidate.content(),policy);
+}
+safe fn read_html(borrow mut session:framehost::Session,policy:reader::Preferences):int{
+    own source:*byte=try_alloc<byte>(htmlstatic::input_limit());
+    own chunk:*byte=try_alloc<byte>(4096);
+    if(source==null || chunk==null){return 401;}
+    let total:int=0;
+    while(true){
+        val size:int=read_bytes(chunk,4096);
+        if(size<0 || size>len(source)-total){return 402;}
+        if(size==0){break;}
+        for(let i:int=0;i<size;i++){source[total+i]=chunk[i];}
+        total+=size;
+    }
+    return prepare_html(session,slice_of(source,0,total),policy);
 }
 safe fn main():int{
     if(!pagepresent::available() || !pagepresent::catalog_available()){print("Windows frame provider required");return 4;}
@@ -13,10 +42,29 @@ safe fn main():int{
     own w:window::Window=try_new window::Window(7,640,420,utf8("AssisScript - catalogo de leitura"));
     if(s==null || !s.is_open() || w==null || !w.opened()){return 4;}
     let policy:reader::Preferences=reader::preferences(w);if(policy.status!=0){return 4;}
-    val result:int=s.prepare(1,1,framehost::reading_versions(),utf8("<div type=document version=0.1 lang=pt-BR><div type=head><div type=meta name=description content=\"Leitura local\"></div><div type=title>Catalogo de leitura</div></div><div type=body id=body><div type=main><div type=heading level=1 id=title>Catalogo de leitura</div><div type=link id=jump href=\"#end\">Ir para o final</div><div type=list ordered=true><div type=item><div type=paragraph id=first>Primeiro item: texto selecionavel e acessivel.</div></div><div type=item><div type=paragraph>Segundo item com marcador fora da copia.</div></div></div><div type=paragraph id=end>Fim do documento.</div></div></div></div>"),
-        utf8("flow Body{20px -> layout.padding;column(gap:12px) -> layout.children;#f4f1ea -> paint.background;}bind #body to Body;flow Title{24px -> text.size;700 -> text.weight;}bind #title to Title;flow First{360px -> layout.height;}bind #first to First;"),
-        utf8(""),640,420,65536,policy,pagepresent::measure);
+    val html_smoke:bool=option(utf8("--html-smoke"));
+    let result:int=0;
+    if(option(utf8("--html"))){
+        result=read_html(s,policy);
+    }else if(html_smoke){
+        result=prepare_html(s,utf8("<!doctype html><html lang=\"pt-BR\"><head><title>HTML local</title></head><body id=\"body\"><h1 id=\"title\">HTML local</h1><a href=\"#end\">Ir para o final</a><ol><li><p id=\"first\">Leitura estática &amp; acessível.</p></li><li><p>Segundo item.</p></li></ol><p id=\"end\">Fim do documento.</p></body></html>"),policy);
+    }else{
+        result=prepare_catalog(s,utf8("<div type=document version=0.1 lang=pt-BR><div type=head><div type=meta name=description content=\"Leitura local\"></div><div type=title>Catalogo de leitura</div></div><div type=body id=body><div type=main><div type=heading level=1 id=title>Catalogo de leitura</div><div type=link id=jump href=\"#end\">Ir para o final</div><div type=list ordered=true><div type=item><div type=paragraph id=first>Primeiro item: texto selecionavel e acessivel.</div></div><div type=item><div type=paragraph>Segundo item com marcador fora da copia.</div></div></div><div type=paragraph id=end>Fim do documento.</div></div></div></div>"),policy);
+    }
     if(result!=0 || s.publish(1,w)!=0 || w.present()!=0){return 5;}
+    if(html_smoke){
+        val end:doctree::NodeId=htdl::find_id(s.document().nodes(),utf8("end"));
+        assert(!doctree::absent(end) && s.snapshot().frame.scroll_y()==0);
+        assert(s.dispatch(1,new window::Event(0,3,7,1,9,1,1)).kind==1);
+        val jump:viewer::Change=s.dispatch(1,new window::Event(0,3,7,1,13,1,2));
+        assert(jump.kind==8);
+        val target:int=s.fragment_scroll(1,jump.node);
+        assert(target>0);
+        assert(s.reflow(640,420,target,65536,0,true,policy,pagepresent::measure)==0);
+        assert(s.publish_reflow(w)==0 && w.present()==0 && s.snapshot().frame.scroll_y()==target);
+        print("HTML WINDOW",s.snapshot().frame.version(),s.snapshot().frame.size());
+        return int(w.close()!=0);
+    }
     if(option(utf8("--once"))){print("CATALOG WINDOW",s.snapshot().frame.version(),s.snapshot().frame.size());return int(w.close()!=0);}
     if(option(utf8("--smoke"))){
         s.dispatch(1,new window::Event(0,3,7,1,17,1,1));s.dispatch(1,new window::Event(0,3,7,1,65,1,2));

@@ -8,9 +8,9 @@ AssisScript is an experimental native language and the foundation of a proposed 
 
 Development uses AI assistance (**GPT-6.1 Sol, Extra High reasoning / Extra Alto**). The concept, direction and structure were designed by humans, with AI assistance for suggestions. Humans remain responsible for reviewing and directing the implementation.
 
-Current release: **3.3.0-alpha.15**, experimental. See the [handoff](docs/HANDOFF-3.3-ALPHA.15.md), [validation](docs/VALIDACAO-ALPHA15.json) and [weighted roadmap](docs/PROGRESSO.md).
+Current development build **3.3.0-alpha.16**. See the [validation report](docs/relatorios/2026-11-27-ecossistema-alpha16.md) and [ecosystem roadmap](docs/ecossistema/PROGRESSO.md).
 
-Install the alpha.15 editor package from the [VS Code extension](assisscript-3.3.0-alpha.15.vsix). See the [editor guide](docs/VSCODE.md).
+Install the [alpha.16 VS Code extension](assisscript-3.3.0-alpha.16.vsix). See the [editor guide](docs/VSCODE.md).
 
 Testing snapshot: see the [Windows/Linux testing guide](docs/TESTES-GITHUB.md) for the `testing/alpha15` branch, download links and how to report results. This snapshot retains the experimental status and documented outstanding gates.
 

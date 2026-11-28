@@ -1,0 +1,410 @@
+{
+  "generatedAt": "2026-11-28T01:34:49.903999+00:00",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "machine": "x86_64",
+  "cpu": "Intel(R) Core(TM) i7-6820HQ CPU @ 2.70GHz",
+  "python": "3.12.3 (main, Aug 31 2026, 10:18:26) [GCC 13.3.0]",
+  "cCompiler": "gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+  "cFlags": [
+    "-O2",
+    "-std=c11",
+    "-static"
+  ],
+  "compiler": "AssisScript 3.3.0-alpha.16 (nativo, Linux x86_64)",
+  "samples": 5,
+  "compilerSha256": "a935b33e9cbfb61a80214ffb3ec2b4d40f554ebfed1c46a42c993939589d9501",
+  "includesProcessStartup": true,
+  "warmups": 1,
+  "interleaved": true,
+  "results": [
+    {
+      "case": "aritmetica",
+      "variant": "C -O2",
+      "medianMs": 18.9916,
+      "minMs": 18.181701,
+      "maxMs": 19.5982,
+      "samplesMs": [
+        18.5679,
+        18.9916,
+        19.5982,
+        19.593101,
+        18.181701
+      ],
+      "stdout": "246639936"
+    },
+    {
+      "case": "aritmetica",
+      "variant": "Python",
+      "medianMs": 3678.520112,
+      "minMs": 3440.11449,
+      "maxMs": 3755.061753,
+      "samplesMs": [
+        3693.991515,
+        3755.061753,
+        3440.11449,
+        3464.036853,
+        3678.520112
+      ],
+      "stdout": "246639936"
+    },
+    {
+      "case": "aritmetica",
+      "variant": "AssisScript",
+      "medianMs": 19.8483,
+      "minMs": 19.316802,
+      "maxMs": 24.775201,
+      "samplesMs": [
+        19.8483,
+        24.775201,
+        19.855301,
+        19.457202,
+        19.316802
+      ],
+      "stdout": "246639936"
+    },
+    {
+      "case": "aritmetica",
+      "variant": "AssisScript --no-opt",
+      "medianMs": 86.046307,
+      "minMs": 83.129502,
+      "maxMs": 90.958303,
+      "samplesMs": [
+        87.1917,
+        85.650802,
+        83.129502,
+        90.958303,
+        86.046307
+      ],
+      "stdout": "246639936"
+    },
+    {
+      "case": "aritmetica",
+      "variant": "AssisScript anterior",
+      "medianMs": 20.182802,
+      "minMs": 19.577901,
+      "maxMs": 26.1229,
+      "samplesMs": [
+        23.123101,
+        19.577901,
+        19.661801,
+        26.1229,
+        20.182802
+      ],
+      "stdout": "246639936"
+    },
+    {
+      "case": "collatz",
+      "variant": "C -O2",
+      "medianMs": 58.357201,
+      "minMs": 52.967783,
+      "maxMs": 64.463501,
+      "samplesMs": [
+        61.277109,
+        52.967783,
+        54.848383,
+        64.463501,
+        58.357201
+      ],
+      "stdout": "22938602"
+    },
+    {
+      "case": "collatz",
+      "variant": "Python",
+      "medianMs": 5626.742621,
+      "minMs": 4528.63015,
+      "maxMs": 7274.601801,
+      "samplesMs": [
+        4528.63015,
+        4676.828093,
+        5626.742621,
+        5913.560251,
+        7274.601801
+      ],
+      "stdout": "22938602"
+    },
+    {
+      "case": "collatz",
+      "variant": "AssisScript",
+      "medianMs": 82.214912,
+      "minMs": 79.534574,
+      "maxMs": 113.747903,
+      "samplesMs": [
+        82.214912,
+        80.419174,
+        79.534574,
+        86.3483,
+        113.747903
+      ],
+      "stdout": "22938602"
+    },
+    {
+      "case": "collatz",
+      "variant": "AssisScript --no-opt",
+      "medianMs": 616.211833,
+      "minMs": 601.946906,
+      "maxMs": 710.619821,
+      "samplesMs": [
+        616.211833,
+        601.946906,
+        605.431005,
+        656.99031,
+        710.619821
+      ],
+      "stdout": "22938602"
+    },
+    {
+      "case": "collatz",
+      "variant": "AssisScript anterior",
+      "medianMs": 80.703074,
+      "minMs": 78.961575,
+      "maxMs": 114.442702,
+      "samplesMs": [
+        80.617274,
+        78.961575,
+        80.703074,
+        114.442702,
+        83.5866
+      ],
+      "stdout": "22938602"
+    },
+    {
+      "case": "divisao-constante",
+      "variant": "C -O2",
+      "medianMs": 34.8761,
+      "minMs": 32.291301,
+      "maxMs": 37.568,
+      "samplesMs": [
+        33.529501,
+        36.296301,
+        37.568,
+        34.8761,
+        32.291301
+      ],
+      "stdout": "351367573"
+    },
+    {
+      "case": "divisao-constante",
+      "variant": "Python",
+      "medianMs": 6817.392621,
+      "minMs": 6270.541538,
+      "maxMs": 7338.583333,
+      "samplesMs": [
+        7196.402515,
+        7338.583333,
+        6817.392621,
+        6291.345487,
+        6270.541538
+      ],
+      "stdout": "351367573"
+    },
+    {
+      "case": "divisao-constante",
+      "variant": "AssisScript",
+      "medianMs": 61.725604,
+      "minMs": 54.409903,
+      "maxMs": 62.557801,
+      "samplesMs": [
+        61.725604,
+        62.557801,
+        59.412501,
+        62.357402,
+        54.409903
+      ],
+      "stdout": "351367573"
+    },
+    {
+      "case": "divisao-constante",
+      "variant": "AssisScript --no-opt",
+      "medianMs": 300.981829,
+      "minMs": 292.682306,
+      "maxMs": 327.118907,
+      "samplesMs": [
+        315.302618,
+        292.682306,
+        327.118907,
+        294.543603,
+        300.981829
+      ],
+      "stdout": "351367573"
+    },
+    {
+      "case": "divisao-constante",
+      "variant": "AssisScript anterior",
+      "medianMs": 221.726005,
+      "minMs": 198.667903,
+      "maxMs": 242.352605,
+      "samplesMs": [
+        217.122613,
+        223.247805,
+        221.726005,
+        198.667903,
+        242.352605
+      ],
+      "stdout": "351367573"
+    },
+    {
+      "case": "alocacao",
+      "variant": "C -O2",
+      "medianMs": 15.725502,
+      "minMs": 13.810501,
+      "maxMs": 18.810402,
+      "samplesMs": [
+        14.320801,
+        17.252302,
+        18.810402,
+        13.810501,
+        15.725502
+      ],
+      "stdout": "499999500000"
+    },
+    {
+      "case": "alocacao",
+      "variant": "Python",
+      "medianMs": 411.54304,
+      "minMs": 404.021539,
+      "maxMs": 430.762541,
+      "samplesMs": [
+        415.32914,
+        430.762541,
+        404.021539,
+        411.54304,
+        404.157439
+      ],
+      "stdout": "499999500000"
+    },
+    {
+      "case": "alocacao",
+      "variant": "AssisScript",
+      "medianMs": 21.999402,
+      "minMs": 21.421502,
+      "maxMs": 30.987703,
+      "samplesMs": [
+        21.421502,
+        29.228603,
+        30.987703,
+        21.999402,
+        21.960402
+      ],
+      "stdout": "499999500000"
+    },
+    {
+      "case": "alocacao",
+      "variant": "AssisScript --no-opt",
+      "medianMs": 23.012102,
+      "minMs": 22.783503,
+      "maxMs": 23.489002,
+      "samplesMs": [
+        22.783503,
+        23.012102,
+        23.489002,
+        23.125902,
+        22.862402
+      ],
+      "stdout": "499999500000"
+    },
+    {
+      "case": "alocacao",
+      "variant": "AssisScript anterior",
+      "medianMs": 20.922402,
+      "minMs": 19.781602,
+      "maxMs": 28.307903,
+      "samplesMs": [
+        20.979202,
+        20.922402,
+        28.307903,
+        19.781602,
+        20.735402
+      ],
+      "stdout": "499999500000"
+    },
+    {
+      "case": "strings-indice",
+      "variant": "C -O2",
+      "medianMs": 1.0186,
+      "minMs": 0.8118,
+      "maxMs": 1.069901,
+      "samplesMs": [
+        1.0186,
+        1.069901,
+        1.035001,
+        0.966001,
+        0.8118
+      ],
+      "stdout": "2910000"
+    },
+    {
+      "case": "strings-indice",
+      "variant": "Python",
+      "medianMs": 19.269502,
+      "minMs": 19.224801,
+      "maxMs": 20.453901,
+      "samplesMs": [
+        19.269502,
+        19.224801,
+        19.678701,
+        20.453901,
+        19.243301
+      ],
+      "stdout": "2910000"
+    },
+    {
+      "case": "strings-indice",
+      "variant": "AssisScript",
+      "medianMs": 0.9319,
+      "minMs": 0.7329,
+      "maxMs": 1.0548,
+      "samplesMs": [
+        1.0548,
+        1.030701,
+        0.7329,
+        0.8665,
+        0.9319
+      ],
+      "stdout": "2910000"
+    },
+    {
+      "case": "strings-indice",
+      "variant": "AssisScript --no-opt",
+      "medianMs": 773.405974,
+      "minMs": 751.564972,
+      "maxMs": 788.068977,
+      "samplesMs": [
+        788.068977,
+        773.405974,
+        751.564972,
+        774.880475,
+        759.767766
+      ],
+      "stdout": "2910000"
+    },
+    {
+      "case": "strings-indice",
+      "variant": "AssisScript anterior",
+      "medianMs": 0.8526,
+      "minMs": 0.663201,
+      "maxMs": 1.1122,
+      "samplesMs": [
+        0.8526,
+        1.1122,
+        0.9669,
+        0.834,
+        0.663201
+      ],
+      "stdout": "2910000"
+    }
+  ],
+  "baseline": "AssisScript 3.3.0-alpha.15 (nativo, Linux x86_64)",
+  "baselineSha256": "e61a804b1239c913d99b2026f1233f98038c8ffc6531d2394cfbfb478c7204a0",
+  "assisFlags": {
+    "AssisScript": [
+      "--legacy"
+    ],
+    "AssisScript --no-opt": [
+      "--legacy",
+      "--no-opt"
+    ],
+    "AssisScript anterior": [
+      "--legacy"
+    ]
+  }
+}

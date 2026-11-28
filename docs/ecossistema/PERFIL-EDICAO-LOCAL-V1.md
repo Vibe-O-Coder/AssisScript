@@ -17,9 +17,10 @@ horizontal pelo cursor. A demo usa foco, placeholder e zoom de texto.
 
 Arrastar horizontalmente a partir de um campo seleciona o intervalo entre
 os grafemas nas duas extremidades. Soltar fora do campo limita a seleção
-às extremidades do texto. O intervalo é publicado ao soltar, e a perda de
-captura ou foco cancela a seleção em andamento. Shift+arraste no campo
-já focado estende a seleção existente.
+às extremidades do texto. Durante o gesto a janela exibe uma prévia
+recortada ao campo. A seleção e o valor assistivo são publicados ao soltar.
+Perder a captura ou o foco descarta a prévia. Shift+arraste no campo já
+focado estende a seleção existente.
 
 `Session.dispatch` devolve mudança 12 para uma edição. O host chama
 `edit_field(projection,request,node,width,height,scroll,scale,policy,metric)`
@@ -41,7 +42,7 @@ revisão, a sequência e o nó da ação. A colagem substitui a seleção em
 uma transação, valida UTF-8 de linha única e preserva o valor anterior
 se a entrada exceder a cota ou contiver um controle.
 
-Composição IME, realce durante o arraste, bidi, acesso de
+Composição IME, bidi, acesso de
 escrita por tecnologias assistivas e eventos autorais de página seguem
 na fila. O [exemplo 74](../../exemplos/74_editable_forms_window.assis)
 abre a demo Windows. `--smoke` exercita edição e submissão a 200%.

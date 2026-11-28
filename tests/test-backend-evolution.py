@@ -113,6 +113,30 @@ class BackendEvolution(base.Evolution):
                 checks.append(f'{{let a:int={a};let b:int={b};assert((a{op}b)=={expected});}}')
         self.accepted(main(''.join(checks)))
 
+    def test_signed_constant_quotient_and_remainder(self):
+        rng = random.Random(20261127)
+        divisors = [3, 7, 10, 97, 1009, 2**30 + 1, 2**31-1, 2**31+1]
+        divisors += [rng.randrange(3, 2**31) for _ in range(16)]
+        divisors += [-d for d in divisors]
+        functions, checks = [], []
+        for index, divisor in enumerate(divisors):
+            functions.append(f'pure fn check{index}(x:int,q:int,r:int):bool{{'
+                             f'return x/({divisor})==q&&x%({divisor})==r;}}')
+            d = abs(divisor)
+            around_multiple = (2**63-1)//d*d
+            values = [-2**63, -around_multiple, -d-1, -d, -d+1, -1,
+                      0, 1, d-1, d, d+1, around_multiple, 2**63-1]
+            values += [rng.randrange(-2**63, 2**63) for _ in range(8)]
+            for value in values:
+                quotient = abs(value)//d
+                if (value < 0) != (divisor < 0):
+                    quotient = -quotient
+                remainder = value - quotient*divisor
+                checks.append(f'assert(check{index}({value},{quotient},{remainder}));')
+        self.accepted(''.join(functions) + main(''.join(checks)))
+        self.accepted('fn mark(x:int):int{print(1);return x;}' +
+                      main('print(mark(-97)/10,mark(-97)%(-10));'), '1\n1\n-9 -7\n')
+
     def test_short_circuit_call_order_and_traps_remain_observable(self):
         helper = 'fn effect(n:int):int{print(n);return n;}pure fn div(a:int,b:int):int{return a/b;}'
         self.accepted(helper + main('let no:bool=false;let yes:bool=true;'

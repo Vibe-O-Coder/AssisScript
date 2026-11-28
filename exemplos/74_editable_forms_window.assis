@@ -77,6 +77,10 @@ safe fn main():int{
         val projection:int=session.snapshot().frame.version();
         if(visible){
             action=session.dispatch(projection,event);
+            if(action.kind==14){
+                if(session.preview_drag(window,projection,event.request_id,action.node,policy)==0 && window.present()!=0){return 4;}
+                continue;
+            }
             if(action.kind==1){repaint=true;}
             if(action.kind==4){session.copy(window);}
             if(action.kind==5){scale=131072;repaint=true;}

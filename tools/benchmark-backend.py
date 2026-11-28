@@ -15,11 +15,13 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--compiler', type=Path, default=ROOT/'bin'/('assis.exe' if os.name == 'nt' else 'assis'))
 parser.add_argument('--baseline', type=Path, help='Preserved compiler; otherwise compare the current AST --no-opt emitter')
 parser.add_argument('--samples', type=int, default=7)
+parser.add_argument('--compile-samples', type=int, default=1,
+                    help='builds per workload and compiler for the compilation median')
 parser.add_argument('--iterations', type=int, default=2000000)
 parser.add_argument('--output', type=Path, required=True)
 args = parser.parse_args()
-if args.samples < 3 or args.iterations < 100000:
-    parser.error('At least three samples and 100000 iterations are required')
+if args.samples < 3 or args.iterations < 100000 or args.compile_samples < 1:
+    parser.error('At least three runtime samples, one build and 100000 iterations are required')
 n = args.iterations
 main = lambda body: 'safe fn main():int{'+body+'return 0;}'
 scopes = 'let total:int=0;'
@@ -41,9 +43,15 @@ programs = {
         sum(i-((i^123)+((i+7)*8-(i+3))) for i in range(n))),
     'float_values': (main(f'let sum:f64=0.0;for(let i:int=0;i<{n*8};i+=1){{sum+=0.5;}}print(int(sum));'), n*4),
 }
+fanout = 1024
+leaves = ''.join(f'pure fn helper{index}(n:int):int{{return n+{index};}}' for index in range(256))
+calls = ''.join(f'sum+=helper255({index});' for index in range(fanout))
+programs['inline_fanout'] = (leaves+main('let sum:int=0;'+calls+'print(sum);'),
+                             fanout*(fanout-1)//2+255*fanout)
 compilers = {'candidate': args.compiler.resolve(), 'baseline': (args.baseline or args.compiler).resolve()}
 report = dict(format='AssisScript-backend-v1', host=dict(system=platform.platform(), machine=platform.machine(),
     processor=platform.processor(), logicalCpus=os.cpu_count()), samples=args.samples, iterations=n,
+    compileSamples=args.compile_samples,
     reference='Python integer formulas; both compilers checked before and during measurement', compilers={}, workloads={})
 for name, compiler in compilers.items():
     report['compilers'][name] = dict(sha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),
@@ -52,16 +60,24 @@ with tempfile.TemporaryDirectory(prefix='assis-backend-perf-') as temp:
     folder = Path(temp)
     for name, (source, expected) in programs.items():
         path = folder/(name+'.assis');path.write_text(source, encoding='utf-8')
-        metrics = {};binaries = {}
+        metrics = {};binaries = {};commands = {}
         for label, compiler in compilers.items():
             binary = folder/(name+'-'+label+('.exe' if os.name == 'nt' else ''))
-            start = time.perf_counter_ns()
             flags=['--no-opt'] if label == 'baseline' and args.baseline is None else []
-            result = subprocess.run([compiler, 'build', path, '--safe', *flags, '-o', binary], capture_output=True, text=True, timeout=60)
-            assert result.returncode == 0, result.stderr
-            metrics[label] = dict(compileMs=(time.perf_counter_ns()-start)/1e6, bytes=binary.stat().st_size,
-                binarySha256=hashlib.sha256(binary.read_bytes()).hexdigest(), runMs=[])
+            commands[label] = [compiler, 'build', path, '--safe', *flags, '-o', binary]
+            metrics[label] = dict(compileSamplesMs=[], runMs=[])
             binaries[label] = binary
+        for sample in range(args.compile_samples):
+            labels = list(compilers) if sample % 2 == 0 else list(reversed(compilers))
+            for label in labels:
+                start = time.perf_counter_ns()
+                result = subprocess.run(commands[label], capture_output=True, text=True, timeout=60)
+                metrics[label]['compileSamplesMs'].append((time.perf_counter_ns()-start)/1e6)
+                assert result.returncode == 0, result.stderr
+        for label, binary in binaries.items():
+            metrics[label].update(compileMs=statistics.median(metrics[label]['compileSamplesMs']),
+                                  bytes=binary.stat().st_size,
+                                  binarySha256=hashlib.sha256(binary.read_bytes()).hexdigest())
             result = subprocess.run([binary], capture_output=True, text=True, timeout=60)
             assert (result.returncode, result.stdout, result.stderr) == (0, str(expected)+'\n', ''), (name, label, result)
         for sample in range(args.samples):
@@ -80,8 +96,8 @@ with tempfile.TemporaryDirectory(prefix='assis-backend-perf-') as temp:
         print(f'{name}: {speedup:.3f}x', flush=True)
 args.output.parent.mkdir(parents=True, exist_ok=True)
 args.output.write_text(json.dumps(report, indent=2)+'\n', encoding='utf-8', newline='\n')
-lines = ['# Backend comparison — alpha.15', '',
-    f'{args.samples} interleaved samples, one warmup, {n} base iterations. Times include process startup.', '',
+lines = ['# Backend comparison', '',
+    f'{args.samples} interleaved runtime samples, one warmup, {args.compile_samples} build samples, {n} base iterations. Times include process startup.', '',
     '| Workload | Candidate median (ms) | Reference median (ms) | Speedup |', '| --- | ---: | ---: | ---: |']
 for name, record in report['workloads'].items():
     m = record['measurements']

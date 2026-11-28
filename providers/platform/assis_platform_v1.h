@@ -70,6 +70,12 @@ ASSISP_API int32_t assisp_clipboard_read_utf8(int64_t window, int64_t document, 
 ASSISP_API int32_t assisp_frame_editing_commit(int64_t window, int64_t projection, int64_t instance, uint32_t background,
     const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
     const int64_t *access, int64_t items, const uint8_t *names, int64_t names_length);
+/* Temporary raster for the current editing projection. The right/bottom edges
+   are exclusive. It never changes the committed surface or MSAA projection. */
+ASSISP_API int32_t assisp_editing_preview(int64_t window, int64_t projection, int64_t instance, uint32_t background,
+    const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
+    int32_t left, int32_t top, int32_t right, int32_t bottom);
+ASSISP_API int32_t assisp_editing_preview_clear(int64_t window);
 /* Catalog-reading extension 1: same records and limits, additional roles 12..19. */
 ASSISP_API int64_t assisp_frame_catalog_version(void);
 ASSISP_API int32_t assisp_frame_catalog_commit(int64_t window, int64_t projection, uint32_t background,

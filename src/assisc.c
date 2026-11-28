@@ -397,6 +397,39 @@ static void gen_operation(int op,Type left,Type right,Token *t){
     }
     }
 }
+/* For a non-power-of-two d, m = ceil(2^(64+shift)/d), with shift =
+ * floor(log2(d)). On |x| <= 2^63 the approximation error is less than
+ * 1/d, so the high product gives the exact quotient after truncation.
+ * m has its high bit set: signed multiply by m-2^64 and add x to the
+ * high half. A negative dividend needs one extra unit for truncation. */
+static void emit_division_reciprocal(int op,uint64_t divisor,bool negative){
+    uint64_t reciprocal=UINT64_MAX/divisor;
+    uint64_t residue=UINT64_MAX%divisor+1;
+    unsigned shift=0;
+    for(uint64_t bits=divisor;bits>1;bits>>=1){
+        residue*=2;
+        reciprocal*=2;
+        if(residue>=divisor){residue-=divisor;reciprocal++;}
+        shift++;
+    }
+    reciprocal++;
+
+    movreg(RCX,RAX);
+    immediate(RDX,reciprocal);
+    INS(0x48,0xf7,0xea);             /* imul rdx */
+    INS(0x48,0x01,0xca);             /* add rdx, rcx */
+    INS(0x48,0xc1,0xfa);u8(&code,shift);
+    movreg(RAX,RCX);
+    INS(0x48,0xc1,0xe8,0x3f);        /* extract dividend sign */
+    INS(0x48,0x01,0xd0);             /* add rax, rdx */
+    if(op=='%'){
+        INS(0x48,0x69,0xc0);u32(&code,(uint32_t)divisor);
+        INS(0x48,0x29,0xc1);
+        movreg(RAX,RCX);
+    }else if(negative){
+        INS(0x48,0xf7,0xd8);
+    }
+}
 /* Signed division truncates toward zero. The bias preserves that contract for
  * negative operands, including INT64_MIN, without a hardware idiv. */
 static bool immediate_operation(int op,uint64_t value){
@@ -418,6 +451,10 @@ static bool immediate_operation(int op,uint64_t value){
         INS(0x48,0x01,0xd0,0x48,0xc1,0xf8);u8(&code,shift);
         if(op=='%'){INS(0x48,0xc1,0xe0);u8(&code,shift);INS(0x48,0x29,0xc1);movreg(RAX,RCX);}
         else if((int64_t)value<0){INS(0x48,0xf7,0xd8);}return true;
+    }
+    if(magnitude<=INT32_MAX){
+        emit_division_reciprocal(op,magnitude,(int64_t)value<0);
+        return true;
     }
     /* Nonzero literals other than -1 cannot trigger either division trap. */
     immediate(RCX,value);INS(0x48,0x99,0x48,0xf7,0xf9);if(op=='%')movreg(RAX,RDX);return true;

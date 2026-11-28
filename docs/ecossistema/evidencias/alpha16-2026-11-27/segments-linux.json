@@ -1,0 +1,27 @@
+{
+  "command": "python tests/test-searchsegments.py",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "compilerSha256": "a935b33e9cbfb61a80214ffb3ec2b4d40f554ebfed1c46a42c993939589d9501",
+  "executed": 13,
+  "skipped": 0,
+  "optimized": {
+    "binarySha256": "da932aa55eb8e6e34981d76e4a44dfbf0cb7a51acf7769d927edac5a91a2b808",
+    "boundedRun": {
+      "addressSpaceLimit": 33554432,
+      "documents": 3200,
+      "snapshotBytes": 42963592,
+      "updatedSnapshotSha256": "8b2f930f8b1b8dca7044964686cdd53afbb2e1be3bede12b5e815a933e12a636",
+      "buildSeconds": 19.679,
+      "querySeconds": 7.751,
+      "updateSeconds": 16.064
+    },
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927
+  },
+  "reference": {
+    "binarySha256": "d24e33867dec6bbc2951b11078238dfda8f33761579869ed4c042267ad78bd92",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927
+  }
+}

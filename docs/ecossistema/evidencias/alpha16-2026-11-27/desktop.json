@@ -1,0 +1,23 @@
+{
+  "date": "2026-11-27",
+  "platform": "Windows 10 x64 19045",
+  "tool": "Computer Use / Windows.Graphics.Capture and accessibility tree",
+  "monitors": 1,
+  "systemDpi": 96,
+  "capturesObserved": [
+    "form initial title, two fields and submit button",
+    "form Tab focus and Unicode value Júlia",
+    "form pointer selection of Júlia and replacement with Ana",
+    "form integer value -3 and submit focus",
+    "form local validation success and 200 percent text zoom",
+    "SSC panels initial and left panel moved after click",
+    "reading frame initial, Ctrl+A selection and preserved selection at 200 percent text zoom",
+    "Windows Narrator startup notice and focus outline in screenshot sessions"
+  ],
+  "readerSpeech": "not-verified",
+  "imeComposition": "not-verified",
+  "systemDpiTransition": "not-run",
+  "multiMonitorTransition": "not-run",
+  "perceivedSscSmoothness": "not-certified",
+  "rasterEvidence": "visual.json"
+}

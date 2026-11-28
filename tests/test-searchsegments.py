@@ -161,6 +161,35 @@ class Acceptance:
         self.bundle.write_bytes(saved)
         self.assertEqual(self.execute("query-segmented", "and", "lua"), b"1 1 0\n4097 1 0\n65535 1 0\n")
 
+    def test_backup_and_restore_validate_the_whole_snapshot(self):
+        for suffix, name in (("", "webassis.asix"), ("-segmented", "webassis.asis")):
+            with self.subTest(format=name):
+                current = self.folder / name
+                backup = self.folder / (name + ".bak")
+                pending = self.folder / (name + ".bak.pending")
+                self.execute("build" + suffix, data=b"1\tlua eco\n4097\tlua\n65535\teco\n")
+                original = current.read_bytes()
+                pending.write_bytes(b"partial backup from a stopped writer")
+                self.execute("backup" + suffix)
+                self.assertEqual(backup.read_bytes(), original)
+                self.assertFalse(pending.exists())
+                self.execute("apply" + suffix, data=b"1\tnova\n4097\n")
+                modified = current.read_bytes()
+                self.assertNotEqual(modified, original)
+                backup.write_bytes(original[:-1])
+                self.execute("restore" + suffix, code=3)
+                self.assertEqual(current.read_bytes(), modified)
+                self.assertFalse((self.folder / (name + ".pending")).exists())
+                backup.write_bytes(original)
+                current.write_bytes(modified + b"outside snapshot")
+                self.execute("backup" + suffix, code=3)
+                self.assertEqual(backup.read_bytes(), original)
+                self.assertFalse(pending.exists())
+                self.execute("restore" + suffix)
+                self.assertEqual(current.read_bytes(), original)
+                self.assertEqual(backup.read_bytes(), original)
+                self.assertEqual(self.execute("query" + suffix, "phrase", "lua eco"), b"1 1 0\n")
+
     def test_kill_after_writing_segment_and_recover(self):
         self.execute("build-segmented", data=b"1\tlua\n4097\tlua\n")
         before = self.bundle.read_bytes()
@@ -179,6 +208,8 @@ class Acceptance:
                     self.fail("writer did not finish a candidate segment")
                 self.assertEqual(self.execute("query-segmented", "and", "lua"), b"1 1 0\n4097 1 0\n")
                 self.execute("apply-segmented", data=b"1\tconcurrent\n", code=8)
+                self.execute("backup-segmented", code=8)
+                self.execute("restore-segmented", code=8)
             finally:
                 writer.kill()
                 writer.communicate(timeout=8)
@@ -223,6 +254,9 @@ class Optimized(Acceptance, unittest.TestCase):
         updated = time.perf_counter()
         self.assertEqual(self.execute("query-segmented", "and", "updated", preexec_fn=limit),
                          b"1 1 0\n65535 1 0\n")
+        self.execute("backup-segmented", preexec_fn=limit)
+        self.execute("restore-segmented", preexec_fn=limit)
+        self.assertEqual(digest(self.bundle.read_bytes()), digest((self.folder / "webassis.asis.bak").read_bytes()))
         self.evidence["boundedRun"] = {
             "addressSpaceLimit": cap, "documents": 3200, "snapshotBytes": size,
             "updatedSnapshotSha256": digest(self.bundle.read_bytes()),

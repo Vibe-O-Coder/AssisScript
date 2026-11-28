@@ -1,3 +1,10 @@
+> **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
+> Consulte o [relatório alpha.16](../relatorios/2026-11-27-ecossistema-alpha16.md)
+> e a [fila operacional](FILA-M0-M1.md) da branch
+> `work/ecosystem-2026-11-27`. Verifique o SHA público, o estado do
+> checkout e o adendo de publicação antes de iniciar a próxima unidade.
+> A meta de 70% continua aberta. Easy permanece por último.
+
 > **Continuação em 14/11/2026 | 58,80%, 0/5 gates.**
 > Cópia `work/eco-70-20261112`, branch `work/ecosystem-2026-11-12`.
 > Seleção por arraste nos campos, fila persistente do crawler e regras

@@ -25,6 +25,13 @@ próxima escrita o descarta. `apply-segmented` recompõe um segmento por vez
 e remove ocorrências obsoletas ao publicar. Um erro em uma faixa posterior
 preserva o arquivo anterior.
 
+`backup-segmented` publica `webassis.asis.bak` depois de validar o final do
+arquivo e todos os 16 frames. `restore-segmented` aplica a mesma validação
+antes de substituir o índice ativo. Os dois comandos processam uma faixa
+por vez, usando o lock do corpus. `copy_snapshot(source, target)` oferece
+essa cópia com os mesmos limites ao chamador que gerencia o destino
+temporário e sua publicação.
+
 O formato separado permite manter arquivos ASIX 1 existentes ao lado da
 variante segmentada. Para gerar ASIS a partir do corpus de origem, envie
 os lotes novamente em ordem de faixa. A operação reescreve o arquivo

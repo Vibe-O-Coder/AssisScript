@@ -460,6 +460,11 @@ public final class Frame{
         val index:int=self.find(node);
         return self.eligible(document,index) && editable(self.data[index*46+4]) && contains(self.accessible_bounds(index),x,y);
     }
+    fn edit_clip(borrow self,borrow document:documents::Document,node:doctree::NodeId):Rect{
+        val index:int=self.find(node);
+        if(!self.eligible(document,index) || !editable(self.data[index*46+4])){return new Rect();}
+        return intersect(self.accessible_bounds(index),self.viewport());
+    }
     fn edit_point(borrow self,borrow fields:pageedit::Fields,node:doctree::NodeId,x:int,focused:bool,
             metric:safe fn(borrow slice<byte>,int,int):int):int{
         val index:int=self.find(node);if(index<0 || !fields.has(node)){return -1;}

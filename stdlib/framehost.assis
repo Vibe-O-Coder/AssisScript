@@ -61,6 +61,22 @@ safe fn build_drawing(borrow document:documents::Document,borrow styles:flowpage
     if(!motion.prepared(document,styles)){return 204;}
     drawing.frame=move(frame);drawing.reading=move(reading);drawing.packet=move(packet);drawing.metric=metric;return 0;
 }
+safe fn paint_edit_preview(borrow mut frame:pageframe::Frame,borrow reading:framereader::Reader,
+        borrow fields:pageedit::Fields,borrow document:documents::Document,borrow window:window::Window,
+        request:int,node:doctree::NodeId,policy:reader::Preferences,metric:safe fn(borrow slice<byte>,int,int):int):int{
+    val clip:pageframe::Rect=frame.edit_clip(document,node);
+    if(clip.width<=0 || clip.height<=0){return 204;}
+    val selected:pageedit::Selection=reading.preview_selection(frame,fields,request,node,metric);
+    if(selected.anchor<0 || selected.caret<0){return 204;}
+    val focus:doctree::NodeId=reading.focus_node();
+    own packet:pagepresent::Packet=try_new pagepresent::Packet(frame,focus,policy,10000000);
+    if(packet==null){return 401;}
+    let code:int=packet.draw_fields(frame,fields,focus,policy,metric,node,selected);
+    if(code!=0){return code;}
+    code=packet.highlight(frame,document,reading,policy);
+    if(code!=0){return code;}
+    return packet.publish_preview(window,frame,document,clip);
+}
 /// Local bundle made only from caller-granted bytes. No path, URL, resource,
 /// script or code execution is inferred from HTDL. Each bundle owns its graphs.
 public final class Page{
@@ -89,6 +105,14 @@ public final class Page{
         self.editing=true;return true;
     }
     fn cancel_gesture(borrow mut self):void{if(self.current!=null){self.current.reading.cancel_gesture();}}
+    fn preview_drag(borrow mut self,borrow document:documents::Document,borrow window:window::Window,
+            projection:int,request:int,node:doctree::NodeId,policy:reader::Preferences):int{
+        if(self.current==null || self.pending!=null || self.current.fields==null ||
+           projection!=self.current.frame.version()){return 204;}
+        own frame:pageframe::Frame=move(self.current.frame);
+        val code:int=paint_edit_preview(frame,self.current.reading,self.current.fields,document,window,request,node,policy,self.current.metric);
+        self.current.frame=move(frame);return code;
+    }
     fn prepare(borrow mut self,borrow document:documents::Document,revision:int,width:int,height:int,scroll:int,scale:int,
             elapsed:int,visible:bool,policy:reader::Preferences,metric:safe fn(borrow slice<byte>,int,int):int):int{
         return self.prepare_drawing(document,revision,width,height,scroll,scale,elapsed,visible,policy,metric,new doctree::NodeId(),new doctree::NodeId(),utf8(""));
@@ -247,6 +271,13 @@ public final class Session{
         if(self.current==null || self.pending!=null){return new viewer::Change();}
         own page:Page=move(self.current);own store:documents::Store=move(self.store);
         val change:viewer::Change=page.dispatch(store.active_document(),projection,event);self.current=move(page);self.store=move(store);return change;
+    }
+    fn preview_drag(borrow mut self,borrow window:window::Window,projection:int,request:int,
+            node:doctree::NodeId,policy:reader::Preferences):int{
+        if(self.current==null || self.pending!=null || projection!=self.revision){return 204;}
+        own page:Page=move(self.current);
+        val code:int=page.preview_drag(self.store.active_document(),window,projection,request,node,policy);
+        self.current=move(page);return code;
     }
     fn reflow(borrow mut self,width:int,height:int,scroll:int,scale:int,elapsed:int,visible:bool,policy:reader::Preferences,
             metric:safe fn(borrow slice<byte>,int,int):int):int{

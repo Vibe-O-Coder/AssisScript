@@ -16,6 +16,7 @@ public final class Reader{
     private let editing:pageedit::Edit;
     private let edit_request:int;
     private let field_pointer:bool;private let field_x:int;
+    private let preview_request:int;private let preview_x:int;
     private let edit_anchor:int;
     private let scroll:int;private let active:bool;private let code:int;
     fn init(borrow mut self,borrow mut frame:pageframe::Frame,borrow document:documents::Document,
@@ -88,6 +89,20 @@ public final class Reader{
     fn pending_anchor(borrow self):int{return self.edit_anchor;}
     fn edit_ready(borrow self,request:int,node:doctree::NodeId):bool{
         return request>0 && self.edit_request==request && self.request==request && pageframe::same(self.focus,node);
+    }
+    fn preview_selection(borrow self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,
+            request:int,node:doctree::NodeId,metric:safe fn(borrow slice<byte>,int,int):int):pageedit::Selection{
+        if(!self.field_pointer || request<1 || request!=self.preview_request || request!=self.request ||
+           !pageframe::same(self.pressed,node)){return new pageedit::Selection(-1,-1);}
+        return self.pointer_selection(frame,fields,node,self.preview_x,metric);
+    }
+    private fn pointer_selection(borrow self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,
+            node:doctree::NodeId,x:int,metric:safe fn(borrow slice<byte>,int,int):int):pageedit::Selection{
+        val focused:bool=pageframe::same(self.focus,node);
+        let anchor:int=fields.selection(node).anchor;
+        if(!self.shift || !focused){anchor=frame.edit_point(fields,node,self.field_x,focused,metric);}
+        val caret:int=frame.edit_point(fields,node,x,focused,metric);
+        return new pageedit::Selection(anchor,caret);
     }
     fn gesture_active(borrow self):bool{return self.dragging || !doctree::absent(self.pressed) || !doctree::absent(self.keyboard);}
     fn scroll_target(borrow self):int{return self.scroll;}
@@ -241,6 +256,11 @@ public final class Reader{
             self.field_x=event.arg0;
             return change;
         }
+        if(event.kind==4 && self.field_pointer && fields.has(self.pressed)){
+            if(!self.accept(frame,document,projection,event)){return none;}
+            self.preview_x=event.arg0;self.preview_request=event.request_id;
+            return new viewer::Change(14,self.pressed);
+        }
         if(event.kind==14){
             if(event.arg1!=0 && event.arg1!=frame.instance()){return none;}
             if(!self.accept(frame,document,projection,event) || !focused || self.dragging ||
@@ -289,13 +309,13 @@ public final class Reader{
                 let point:int=len(fields.value(target));
                 let anchor:int=-1;
                 val same_focus:bool=pageframe::same(target,self.focus);
-                if(range || frame.edit_hit(document,target,event.arg0,event.arg1)){
+                if(range){
+                    val selection:pageedit::Selection=self.pointer_selection(frame,fields,target,event.arg0,metric);
+                    if(selection.anchor<0 || selection.caret<0){return none;}
+                    point=selection.caret;anchor=selection.anchor;
+                }else if(frame.edit_hit(document,target,event.arg0,event.arg1)){
                     point=frame.edit_point(fields,target,event.arg0,same_focus,metric);
                     if(point<0){return none;}
-                }
-                if(range && !(self.shift && same_focus)){
-                    anchor=frame.edit_point(fields,target,self.field_x,same_focus,metric);
-                    if(anchor<0){return none;}
                 }
                 self.focus=target;
                 self.edit_anchor=anchor;

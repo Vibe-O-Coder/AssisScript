@@ -38,7 +38,7 @@ typedef struct {
     int64_t surrogate_document;
     uint64_t generation;
     HWND hwnd;
-    Surface surface;
+    Surface surface, preview;
     Event events[EVENTS];
     unsigned count;
     Access *access;
@@ -86,6 +86,15 @@ static void free_surface(Surface *s) {
     if (s->dc) DeleteDC(s->dc);
     if (s->mask_dc) DeleteDC(s->mask_dc);
     memset(s, 0, sizeof(*s));
+}
+static void discard_preview(Window *w) {
+    if (!w->preview.dc) return;
+    total_pixels -= (size_t)w->preview.width * w->preview.height;
+    free_surface(&w->preview);
+    if (w->hwnd) InvalidateRect(w->hwnd, NULL, FALSE);
+}
+static Surface *visible_surface(Window *w) {
+    return w->preview.dc ? &w->preview : &w->surface;
 }
 /* Construct before replacing: OOM leaves the old surface intact. */
 static int make_surface(Surface *out, int width, int height, size_t replaced) {
@@ -175,6 +184,7 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
     case WM_CLOSE: enqueue(w, 1, 0, 0); return 0;
     case WM_SIZE: {
         int width = LOWORD(lp), height = HIWORD(lp);
+        discard_preview(w);
         visibility(w, wp != SIZE_MINIMIZED);
         if (wp == SIZE_MINIMIZED || !width || !height) return 0;
         if (width != w->surface.width || height != w->surface.height) {
@@ -216,14 +226,15 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
         if (GetCapture() == hwnd) ReleaseCapture();
         return 0;
     case WM_MOUSEWHEEL: enqueue(w, 9, GET_WHEEL_DELTA_WPARAM(wp), 0); return 0;
-    case WM_CAPTURECHANGED: enqueue(w, 10, 0, 0); return 0;
+    case WM_CAPTURECHANGED: discard_preview(w); enqueue(w, 10, 0, 0); return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
-        w->high_surrogate = 0; enqueue(w, 5, message == WM_SETFOCUS, 0); return 0;
+        discard_preview(w); w->high_surrogate = 0; enqueue(w, 5, message == WM_SETFOCUS, 0); return 0;
     case WM_DPICHANGED: frame_metrics_reset(); enqueue(w, 6, ((int64_t)HIWORD(wp) * 1000 + 48) / 96, 0); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
         PAINTSTRUCT paint; HDC dc = BeginPaint(hwnd, &paint);
-        if (dc && w->surface.dc) BitBlt(dc, 0, 0, w->surface.width, w->surface.height, w->surface.dc, 0, 0, SRCCOPY);
+        Surface *surface = visible_surface(w);
+        if (dc && surface->dc) BitBlt(dc, 0, 0, surface->width, surface->height, surface->dc, 0, 0, SRCCOPY);
         EndPaint(hwnd, &paint); return 0;
     }
     case WM_NCDESTROY: SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0); w->hwnd = NULL; break;
@@ -460,6 +471,7 @@ int32_t assisp_close(int64_t token) {
         if (!destroyed) {w->active = 1; w->failure = -6; return -6;}
     }
     accessibility_close(w);
+    discard_preview(w);
     total_pixels -= (size_t)w->surface.width * w->surface.height;
     free_surface(&w->surface); w->failure = 0; w->token = 0; unregister_if_idle(); return 0;
 }
@@ -496,6 +508,6 @@ ASSISP_API int64_t assisp_test_snapshot(int64_t token, uint8_t *bytes, int64_t c
     Window *w = NULL; int code = access_window(token, &w); if (code) return code;
     int64_t size = (int64_t)w->surface.width * w->surface.height * 4;
     if (!bytes || capacity < size) return -1;
-    GdiFlush(); memcpy(bytes, w->surface.pixels, (size_t)size); return size;
+    GdiFlush(); memcpy(bytes, visible_surface(w)->pixels, (size_t)size); return size;
 }
 #endif

@@ -8,7 +8,7 @@ enum { IO_AST,IO_STORE_LOCAL,IO_EVAL };
  * Scalar instruction emission reads only kind, local and value. */
 struct IROperation {Node *node;Type type;unsigned effects;IRExpr *value;int kind;Var *local;};
 typedef struct {int id;Vec operations,successors;const char *terminator;Node *condition;} IRBlock;
-typedef struct {Function *source;Vec blocks;IRExpr *single_return;int register_variables,register_reuses;bool liveness;} IRFunction;
+typedef struct {Function *source;Vec blocks;int register_variables,register_reuses;bool liveness;} IRFunction;
 static Vec ir_functions;
 static IRBlock *ir_block(IRFunction *f){
     if(f->blocks.n>=65536)error(f->source->t,"IR excede 65536 blocos por função");
@@ -85,7 +85,7 @@ static IRBlock *ir_lower(IRFunction *f,Node *n,IRBlock *b,IRBlock *again,IRBlock
 static void prepare_ir(void){
     for(int i=0;i<all_functions.n;i++){
         Function *source=all_functions.v[i];ir_expressions(source->body);IRFunction *f=mem(sizeof(*f));f->source=source;IRBlock *entry=ir_block(f),*last=ir_lower(f,source->body,entry,NULL,NULL);
-        if(source->body&&source->body->kind==N_BLOCK&&source->body->items.n==1){Node *ret=source->body->items.v[0];if(ret->kind==N_RETURN&&ret->a)f->single_return=ret->a->ir;}
+        if(source->body&&source->body->kind==N_BLOCK&&source->body->items.n==1){Node *ret=source->body->items.v[0];if(ret->kind==N_RETURN&&ret->a)source->single_return_ir=ret->a->ir;}
         if(last)last->terminator=source->foreign?"external":isvoid(source->result)?"return":"trap";
         for(int j=0;j<f->blocks.n;j++){IRBlock *b=f->blocks.v[j];if(!b->terminator)b->terminator="unreachable";for(int k=0;k<b->successors.n;k++){int id=(int)(intptr_t)b->successors.v[k]-1;if(id<0||id>=f->blocks.n)fatal("IR contém sucessor inválido");}}
         push(&ir_functions,f);

@@ -1,9 +1,9 @@
 {
   "schema": "assisscript-ecosystem-progress-v1",
   "rubric_version": 1,
-  "date": "2026-11-14",
+  "date": "2026-11-27",
   "scope": "Capacidade do AssisScript nativo, runtime, bibliotecas e ferramentas para implementar Browser, buscador e ecossistema HTDL/FS/SSC, comprovada por integrações de referência.",
-  "assessment": "persistent-crawl-frontier-and-edit-field-selection",
+  "assessment": "alpha16-static-html-visual-snapshot-backup-x86",
   "formula": "sum(group.weight * sum(item.level) / (4 * len(group.items)))",
   "base_commit": "e9183e7f98447e97feb2f2e7f1953c035e24f7e6",
   "groups": [
@@ -204,7 +204,12 @@
             "docs/VALIDACAO-TARGETS-V1.json",
             "docs/relatorios/2026-10-29-m0-incremento.md",
             "docs/ecossistema/evidencias/m0-incremento-2026-10-29/windows-x64.json",
-            "docs/ecossistema/evidencias/m0-incremento-2026-10-29/linux-x64.json"
+            "docs/ecossistema/evidencias/m0-incremento-2026-10-29/linux-x64.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/bench-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/bench-linux.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/backend-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/backend-linux.json"
           ]
         }
       ]
@@ -513,7 +518,10 @@
             "docs/relatorios/2026-11-13-m3-colagem.md",
             "docs/ecossistema/evidencias/frame-paste-2026-11-13/summary.json",
             "docs/relatorios/2026-11-14-crawler-e-selecao.md",
-            "docs/ecossistema/evidencias/frontier-2026-11-14/visual.json"
+            "docs/ecossistema/evidencias/frontier-2026-11-14/visual.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/desktop.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
           ]
         },
         {
@@ -543,7 +551,10 @@
             "docs/relatorios/2026-11-13-m3-campos-editaveis.md",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/summary.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
-            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json"
+            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/desktop.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
           ]
         }
       ]
@@ -858,7 +869,9 @@
             "docs/relatorios/2026-11-04-m3-recursos-responsividade.md",
             "tests/test-page-resources.py",
             "docs/relatorios/2026-11-11-m3-loader-confinado.md",
-            "docs/ecossistema/evidencias/loader-http-2026-11-11/visual.json"
+            "docs/ecossistema/evidencias/loader-http-2026-11-11/visual.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
           ]
         }
       ]
@@ -927,7 +940,9 @@
             "docs/relatorios/2026-11-13-m3-campos-editaveis.md",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/summary.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
-            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json"
+            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
           ]
         },
         {
@@ -1000,7 +1015,10 @@
             "docs/relatorios/2026-11-13-m3-campos-editaveis.md",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/summary.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
-            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json"
+            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/desktop.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
           ]
         }
       ]
@@ -1029,7 +1047,10 @@
             "docs/ecossistema/evidencias/ecosystem-2026-11-12/search-linux.json",
             "docs/relatorios/2026-11-12-m7-indice-segmentado.md",
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-windows.json",
-            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json"
+            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-linux.json"
           ]
         },
         {
@@ -1062,7 +1083,10 @@
             "docs/ecossistema/evidencias/ecosystem-2026-11-12/search-linux.json",
             "docs/relatorios/2026-11-12-m7-indice-segmentado.md",
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-windows.json",
-            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json"
+            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-linux.json"
           ]
         },
         {
@@ -1091,7 +1115,10 @@
             "docs/ecossistema/evidencias/ecosystem-2026-11-12/search-linux.json",
             "docs/relatorios/2026-11-12-m7-indice-segmentado.md",
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-windows.json",
-            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json"
+            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-linux.json"
           ]
         }
       ]
@@ -1258,7 +1285,8 @@
             "docs/ecossistema/evidencias/typed-input-2026-11-11/summary.json",
             "docs/relatorios/2026-11-13-compilador-vsix.md",
             "docs/ecossistema/evidencias/toolchain-update-2026-11-13/vsix-extracted-linux.json",
-            "docs/ecossistema/evidencias/toolchain-update-2026-11-13/vsix-installed-windows.json"
+            "docs/ecossistema/evidencias/toolchain-update-2026-11-13/vsix-installed-windows.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md"
           ]
         },
         {
@@ -1284,7 +1312,12 @@
             "docs/relatorios/2026-11-12-m7-indice-segmentado.md",
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-windows.json",
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json",
-            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/summary.json"
+            "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/summary.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/ports-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/ports-linux.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/native-windows.json",
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/native-linux.json"
           ]
         },
         {
@@ -1300,7 +1333,8 @@
             "docs/ecossistema/evidencias/m0-page-integration-2026-11-02/summary.json",
             "docs/relatorios/2026-11-12-m3-formularios-visuais.md",
             "docs/relatorios/2026-11-12-m7-busca-local.md",
-            "docs/ecossistema/evidencias/ecosystem-2026-11-12/summary.json"
+            "docs/ecossistema/evidencias/ecosystem-2026-11-12/summary.json",
+            "docs/relatorios/2026-11-27-ecossistema-alpha16.md"
           ]
         },
         {
@@ -4569,7 +4603,81 @@
         "G4": false,
         "G5": false
       }
+    },
+    {
+      "date": "2026-11-27",
+      "label": "alpha.16: visual Windows, importação HTML estática, backup ASIX/ASIS e emissão x86_64",
+      "rubric_version": 1,
+      "levels": {
+        "E00-01": 2,
+        "E00-02": 2,
+        "E00-03": 3,
+        "E00-04": 3,
+        "E00-05": 2,
+        "E01-01": 2,
+        "E01-02": 3,
+        "E01-03": 2,
+        "E01-04": 2,
+        "E01-05": 3,
+        "E02-01": 2,
+        "E02-02": 2,
+        "E02-03": 2,
+        "E02-04": 2,
+        "E02-05": 2,
+        "E03-01": 2,
+        "E03-02": 2,
+        "E03-03": 3,
+        "E03-04": 3,
+        "E03-05": 3,
+        "E04-01": 2,
+        "E04-02": 2,
+        "E04-03": 2,
+        "E04-04": 3,
+        "E04-05": 2,
+        "E05-01": 2,
+        "E05-02": 1,
+        "E05-03": 2,
+        "E05-04": 1,
+        "E05-05": 2,
+        "E06-01": 3,
+        "E06-02": 3,
+        "E06-03": 3,
+        "E06-04": 3,
+        "E06-05": 3,
+        "E07-01": 3,
+        "E07-02": 3,
+        "E07-03": 2,
+        "E07-04": 3,
+        "E07-05": 3,
+        "E08-01": 3,
+        "E08-02": 3,
+        "E08-03": 3,
+        "E08-04": 3,
+        "E08-05": 2,
+        "E09-01": 2,
+        "E09-02": 3,
+        "E09-03": 3,
+        "E09-04": 1,
+        "E09-05": 2,
+        "E10-01": 2,
+        "E10-02": 1,
+        "E10-03": 3,
+        "E10-04": 2,
+        "E10-05": 2,
+        "E11-01": 2,
+        "E11-02": 2,
+        "E11-03": 2,
+        "E11-04": 2,
+        "E11-05": 1
+      },
+      "gates": {
+        "G1": false,
+        "G2": false,
+        "G3": false,
+        "G4": false,
+        "G5": false
+      }
     }
   ],
-  "assessment_note": "58,80%, 0/5 gates. Seleção por arraste em campos HTDL e primeira fila persistente com política robots. A sessão verificou raster GDI e foco MSAA no desktop. Broker, captura de desktop, leitor real, DPI, monitores, IME e os demais aceites seguem na fila."
+  "assessment_note": "58,80%, 0/5 gates. Prévia de arraste, importação HTML local, backup ASIX/ASIS e otimização x86_64 com comparação contra C e Python. Há captura do desktop Windows e raster GDI nos dois modos. Os critérios e gates seguem parciais."
 }

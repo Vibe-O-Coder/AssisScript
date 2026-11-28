@@ -43,6 +43,24 @@ public safe fn check_end(borrow mut source:File):int {
     return 0;
 }
 
+/// Copy a validated snapshot while retaining at most one partition. The caller
+/// owns the temporary destination and publishes it only after this returns 0.
+public safe fn copy_snapshot(borrow mut source:File,borrow mut target:File):int {
+    val header:int=read_header(source);
+    if(header!=0){return header;}
+    val started:int=write_header(target);
+    if(started!=0){return started;}
+    for(let part:int=1;part<=count();part++){
+        own index:searchindex::Index=new_part(part);
+        if(index==null || !index.is_open()){return 4;}
+        val loaded:int=index.read_part(source,part);
+        if(loaded!=0){return loaded;}
+        val written:int=index.write_part(target,part);
+        if(written!=0){return written;}
+    }
+    return check_end(source);
+}
+
 safe fn merge(borrow mut ranked:*searchindex::Hit,used:int,borrow rows:*searchindex::Hit,size:int,base:int):int {
     let total:int=used;
     for(let i:int=0;i<size;i++){
