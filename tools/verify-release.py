@@ -46,6 +46,11 @@ for archive_path,prefix in [(ROOT/'dist'/f'assisscript-{version}.vsix','extensio
             assert archive.read(prefix+'stdlib/'+library['name']+'.assis')==(ROOT/'stdlib'/(library['name']+'.assis')).read_bytes()
             assert prefix+'docs/'+library['doc'] in names
         if prefix=='AssisScript/':
+            vsix = f'assisscript-{version}.vsix'
+            bundled = prefix + 'dist/' + vsix
+            assert {name for name in names if name.endswith('.vsix')} == {bundled}
+            assert not any(name.startswith(prefix+'SHA256SUMS-') for name in names)
+            assert archive.read(bundled) == (ROOT/'dist'/vsix).read_bytes()
             for line in archive.read(prefix+'SHA256SUMS').decode().splitlines():
                 expected,name=line.split('  ',1);assert digest(archive.read(prefix+name))==expected,name
         with tempfile.TemporaryDirectory(prefix='assis-package-') as temp:

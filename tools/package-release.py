@@ -18,9 +18,11 @@ def included(file):
         return file.name == f"assisscript-{version}.vsix"
     # Archive files in a working copy are never source inputs. A previous
     # package accidentally included AssisScript.7z and grew to 30 MB.
-    if file.suffix.lower() in {'.zip','.7z','.tar','.gz','.log','.tmp','.pyc'}:
+    if file.suffix.lower() in {'.zip','.7z','.tar','.gz','.vsix','.log','.tmp','.pyc'}:
         return False
-    return file.name != "SHA256SUMS"
+    return file.name != "SHA256SUMS" and not (
+        len(relative.parts) == 1 and file.match("SHA256SUMS-*.txt")
+    )
 
 files = sorted(file for file in root.rglob("*") if included(file))
 sums = "".join(f"{hashlib.sha256(file.read_bytes()).hexdigest()}  {file.relative_to(root).as_posix()}\n" for file in files)
