@@ -1,0 +1,33 @@
+{
+  "command": "python tests/test-searchsegments.py",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+  "python": "3.12.3",
+  "compilerSha256": "45e36bfa93ddec11f65e5ce274046161a72e8e964cad445ba3d08bffecb5a543",
+  "executed": 19,
+  "skipped": 0,
+  "optimized": {
+    "binarySha256": "b1db2b0abf4881c403696d311d37900e277cea965bca3dd4d5f290e665087ebb",
+    "boundedRun": {
+      "addressSpaceLimit": 33554432,
+      "documents": 3200,
+      "snapshotBytes": 42963592,
+      "updatedSnapshotSha256": "8b2f930f8b1b8dca7044964686cdd53afbb2e1be3bede12b5e815a933e12a636",
+      "buildSeconds": 28.403,
+      "querySeconds": 8.412,
+      "updateSeconds": 20.388
+    },
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927,
+    "killedMigrationCandidateSha256": "9e83809142c422b81ab85a8c13986f00e77e23eaa94af94f0b5bef18c7f5459c",
+    "migrationAsixSha256": "ab75fb6fd2cded56f39729e139d42b6de9f71d3806c078e5fc1c6e7df6fc53d0",
+    "migrationAsisSha256": "54657b9dce7352bc82df4b61ed9bd29026af2db452bb05522524220376affae9"
+  },
+  "reference": {
+    "binarySha256": "d8dec5bb7a9c14801cf8c8fb56d42e7a91b81c8f6e3d97c7156b15ab1cacc9f9",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927,
+    "killedMigrationCandidateSha256": "9e83809142c422b81ab85a8c13986f00e77e23eaa94af94f0b5bef18c7f5459c",
+    "migrationAsixSha256": "ab75fb6fd2cded56f39729e139d42b6de9f71d3806c078e5fc1c6e7df6fc53d0",
+    "migrationAsisSha256": "54657b9dce7352bc82df4b61ed9bd29026af2db452bb05522524220376affae9"
+  }
+}

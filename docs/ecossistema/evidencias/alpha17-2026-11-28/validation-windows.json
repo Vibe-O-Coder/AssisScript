@@ -1,0 +1,120 @@
+{
+  "host": "windows",
+  "compilerSha256": "3c6b7101851349e064a43459151d8e8f8e9737b32c2fc391b285570af278c703",
+  "executed": 163,
+  "skipped": 2,
+  "suites": [
+    {
+      "suite": "backend-evolution",
+      "exitCode": 0,
+      "cases": 17,
+      "skipped": 0,
+      "seconds": 17.378,
+      "logSha256": "914f5f5194d22557a37518b2989f03ae16a8b8d8c208e3d389c949aa4ac473fd"
+    },
+    {
+      "suite": "frame-editing",
+      "exitCode": 0,
+      "cases": 9,
+      "skipped": 0,
+      "seconds": 59.96,
+      "logSha256": "dc07dd60fe2510e6f6bbfeec8691e69094c53ef53869313eaf5f49dde89519e0"
+    },
+    {
+      "suite": "frame-forms",
+      "exitCode": 0,
+      "cases": 5,
+      "skipped": 0,
+      "seconds": 22.353,
+      "logSha256": "f35c69e9912c0e23ffbda0e7f7e36683854d38e9abf9d1f50c982ca5e93da184"
+    },
+    {
+      "suite": "catalog-frame",
+      "exitCode": 0,
+      "cases": 21,
+      "skipped": 0,
+      "seconds": 132.609,
+      "logSha256": "6c72c8558e76890c8209ae8b488b578a00e435fe5f3286202d98a693d7d5b40b"
+    },
+    {
+      "suite": "framehost",
+      "exitCode": 0,
+      "cases": 12,
+      "skipped": 0,
+      "seconds": 71.81,
+      "logSha256": "dd46060a3bf64a957d57ca12fde03d99399bc2c8de5384fe8fcfa07d06c6368c"
+    },
+    {
+      "suite": "frame-worker",
+      "exitCode": 0,
+      "cases": 15,
+      "skipped": 0,
+      "seconds": 129.341,
+      "logSha256": "061892385a5e724afaea9677bef11e86a4db9f15124fbafc79c3d12299e4efb9"
+    },
+    {
+      "suite": "htmlstatic",
+      "exitCode": 0,
+      "cases": 4,
+      "skipped": 0,
+      "seconds": 2.229,
+      "logSha256": "1c17b930f717bb2c6a972abbc242615928f65e99666406b057f754ba65475f3f"
+    },
+    {
+      "suite": "searchindex",
+      "exitCode": 0,
+      "cases": 7,
+      "skipped": 1,
+      "seconds": 20.349,
+      "logSha256": "a3e777b95da6af1cf35e27dfad2c713a492c39d7798b1cf570de898a6b13e83b"
+    },
+    {
+      "suite": "searchsegments",
+      "exitCode": 0,
+      "cases": 19,
+      "skipped": 1,
+      "seconds": 28.801,
+      "logSha256": "e7842bfaea0728eda962c8c4013add0dda8096806bc7445e336cb2027082ee4c"
+    },
+    {
+      "suite": "searchservice",
+      "exitCode": 0,
+      "cases": 16,
+      "skipped": 0,
+      "seconds": 14.041,
+      "logSha256": "db2ab29a200b6dbaf0c6f054880ee585d0c5368c71523125b2a480f84201c80f"
+    },
+    {
+      "suite": "cli",
+      "exitCode": 0,
+      "cases": 1,
+      "skipped": 0,
+      "seconds": 3.337,
+      "logSha256": "51f8eb38d165c90f659a698e6c233b5e9bcb67ea92e391fce0fcf62eeca81643"
+    },
+    {
+      "suite": "htdl-catalog",
+      "exitCode": 0,
+      "cases": 16,
+      "skipped": 0,
+      "seconds": 29.501,
+      "logSha256": "9e90e6d216446fff6318072814483065cc52eb9db423bfcce9286483c1f0f31d"
+    },
+    {
+      "suite": "platform-window",
+      "exitCode": 0,
+      "cases": 19,
+      "skipped": 0,
+      "seconds": 27.964,
+      "logSha256": "0f87dcc5497f9c1559347268f0bae0c09f50de94e33c3a339a12d6ca95e960da"
+    },
+    {
+      "suite": "installer-retry",
+      "exitCode": 0,
+      "cases": 4,
+      "skipped": 0,
+      "seconds": 3.209,
+      "logSha256": "7ef086a8a6babe2a8c624e51dfcdf9b61afaf40f94f8b1f25167c394351674ef"
+    }
+  ]
+}

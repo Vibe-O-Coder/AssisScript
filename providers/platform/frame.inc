@@ -161,6 +161,7 @@ static int32_t frame_commit(int64_t token, int64_t projection, uint32_t backgrou
     /* No fallible operation follows the accessible commit; physical presentation
        is separate. Calls run on one owner thread, without user callbacks. */
     Surface old = w->surface; w->surface = next; free_surface(&old);
+    if (w->ime_enabled) ime_invalidate(w);
     if (w->text_document != instance) w->high_surrogate = 0;
     w->text_document = instance;
     return 0;

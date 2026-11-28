@@ -214,23 +214,30 @@ safe fn copy_local_index(borrow mut source:File,borrow mut target:File):int {
     return index.write(target);
 }
 
-safe fn open_copy_source(segmented:bool,backup:bool):own File {
+safe fn open_copy_source(segmented:bool,backup:bool,migrate:bool):own File {
+    if(migrate){
+        if(segmented){return file_open("webassis.asix",0);}
+        return file_open("webassis.asis",0);
+    }
     if(segmented && backup){return file_open("webassis.asis",0);}
     if(segmented){return file_open("webassis.asis.bak",0);}
     if(backup){return file_open("webassis.asix",0);}
     return file_open("webassis.asix.bak",0);
 }
-safe fn copy_snapshot(segmented:bool,backup:bool):int {
+safe fn copy_snapshot(segmented:bool,backup:bool,migrate:bool):int {
     own path:*byte=lock_path();
     if(path==null){return 4;}
     own lock:process::Lock=process::lock(path);
     if(!lock.acquired()){return 8;}
-    own source:File=open_copy_source(segmented,backup);
+    own source:File=open_copy_source(segmented,backup,migrate);
     if(source==null){return 4;}
     own pending:File=open_staged(segmented,backup);
     if(pending==null){return 4;}
     let status:int=0;
-    if(segmented){status=searchsegments::copy_snapshot(source,pending);}
+    if(migrate){
+        if(segmented){status=searchsegments::from_local(source,pending);}
+        else{status=searchsegments::to_local(source,pending);}
+    }else if(segmented){status=searchsegments::copy_snapshot(source,pending);}
     else{status=copy_local_index(source,pending);}
     if(file_close(source)!=0 && status==0){status=4;}
     return publish(pending,segmented,backup,status);
@@ -276,10 +283,12 @@ safe fn search(segmented:bool):int {
 safe fn main():int {
     own command:cli::Argument=cli::argument(1);
     if(arg_count()==2){
-        if(argument_is(command,utf8("backup"))){return copy_snapshot(false,true);}
-        if(argument_is(command,utf8("restore"))){return copy_snapshot(false,false);}
-        if(argument_is(command,utf8("backup-segmented"))){return copy_snapshot(true,true);}
-        if(argument_is(command,utf8("restore-segmented"))){return copy_snapshot(true,false);}
+        if(argument_is(command,utf8("backup"))){return copy_snapshot(false,true,false);}
+        if(argument_is(command,utf8("restore"))){return copy_snapshot(false,false,false);}
+        if(argument_is(command,utf8("backup-segmented"))){return copy_snapshot(true,true,false);}
+        if(argument_is(command,utf8("restore-segmented"))){return copy_snapshot(true,false,false);}
+        if(argument_is(command,utf8("migrate-segmented"))){return copy_snapshot(true,false,true);}
+        if(argument_is(command,utf8("migrate-local"))){return copy_snapshot(false,false,true);}
     }
     if(arg_count()==2 && argument_is(command,utf8("build-segmented"))){return mutate_segments(true,false);}
     if(arg_count()==2 && argument_is(command,utf8("apply-segmented"))){return mutate_segments(false,false);}
@@ -298,5 +307,6 @@ safe fn main():int {
     print("Usage: build | apply | build-htdl | apply-htdl | query and|or|phrase TEXT [OFFSET]");
     print("Segmented: build-segmented[-htdl] | apply-segmented[-htdl] | query-segmented and|or|phrase TEXT [OFFSET]");
     print("Snapshots: backup | restore | backup-segmented | restore-segmented");
+    print("Migration: migrate-segmented | migrate-local");
     return 1;
 }

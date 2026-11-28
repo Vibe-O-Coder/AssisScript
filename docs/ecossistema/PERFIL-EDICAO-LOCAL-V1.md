@@ -42,7 +42,8 @@ revisão, a sequência e o nó da ação. A colagem substitui a seleção em
 uma transação, valida UTF-8 de linha única e preserva o valor anterior
 se a entrada exceder a cota ou contiver um controle.
 
-Composição IME, bidi, acesso de
-escrita por tecnologias assistivas e eventos autorais de página seguem
-na fila. O [exemplo 74](../../exemplos/74_editable_forms_window.assis)
+O [perfil IME opt-in](../BIBLIOTECA-pageime.md) recebe a confirmação
+do Windows em uma transação de substituição de seleção. Bidi, escrita
+assistiva, testes com IMEs instalados e eventos autorais de página
+seguem na fila. O [exemplo 74](../../exemplos/74_editable_forms_window.assis)
 abre a demo Windows. `--smoke` exercita edição e submissão a 200%.

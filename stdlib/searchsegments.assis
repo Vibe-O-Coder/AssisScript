@@ -61,6 +61,52 @@ public safe fn copy_snapshot(borrow mut source:File,borrow mut target:File):int 
     return check_end(source);
 }
 
+/// Convert legacy ASIX to ASIS. Both files belong to the caller, which
+/// publishes the staged destination only upon success.
+public safe fn from_local(borrow mut source:File,borrow mut target:File):int {
+    own local:searchindex::Index=searchindex::local_index();
+    if(local==null || !local.is_open()){return 4;}
+    val loaded:int=local.read(source);
+    if(loaded!=0){return loaded;}
+    val header:int=write_header(target);
+    if(header!=0){return header;}
+    for(let part:int=1;part<=count();part++){
+        own segment:searchindex::Index=new_part(part);
+        if(segment==null || !segment.is_open()){return 4;}
+        val first:int=(part-1)*4096+1;
+        let last:int=part*4096;
+        if(part==count()){last--;}
+        val copied:int=local.transfer_range(segment,first,last,1);
+        if(copied!=0){return copied;}
+        val written:int=segment.write_part(target,part);
+        if(written!=0){return written;}
+    }
+    return 0;
+}
+
+/// Convert ASIS to ASIX when the combined corpus fits the legacy limits.
+/// Reject the conversion before publication on any error.
+public safe fn to_local(borrow mut source:File,borrow mut target:File):int {
+    val header:int=read_header(source);
+    if(header!=0){return header;}
+    own local:searchindex::Index=searchindex::local_index();
+    if(local==null || !local.is_open()){return 4;}
+    for(let part:int=1;part<=count();part++){
+        own segment:searchindex::Index=new_part(part);
+        if(segment==null || !segment.is_open()){return 4;}
+        val loaded:int=segment.read_part(source,part);
+        if(loaded!=0){return loaded;}
+        let last:int=4096;
+        if(part==count()){last--;}
+        val copied:int=segment.transfer_range(local,1,last,(part-1)*4096+1);
+        if(copied!=0){return copied;}
+    }
+    val end:int=check_end(source);
+    if(end!=0){return end;}
+    if(!local.seal()){return 5;}
+    return local.write(target);
+}
+
 safe fn merge(borrow mut ranked:*searchindex::Hit,used:int,borrow rows:*searchindex::Hit,size:int,base:int):int {
     let total:int=used;
     for(let i:int=0;i<size;i++){

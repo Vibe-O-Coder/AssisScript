@@ -1,0 +1,48 @@
+{
+  "host": "Windows x64",
+  "method": "Computer Use, live window with production provider",
+  "compilerSha256": "3c6b7101851349e064a43459151d8e8f8e9737b32c2fc391b285570af278c703",
+  "programSha256": "9ba18c66b0d532aada9d8ab6619a30f696045140287b1223a88e13fbc18ccdc7",
+  "providerSha256": "dcd2fec442a89dd94c934e89bf1483e4ee8f40fa77edea6d77dc1d983409307b",
+  "windowCapturePx": [
+    514,
+    351
+  ],
+  "captureSha256": "26d993ac88b0d6e816c7a41f4c6b54bbf1fce774be138019dfaed00118d85a7f",
+  "observedActions": [
+    "Tab to Quantidade inteira",
+    "Shift+Tab to Nome",
+    "literal Unicode typing",
+    "text zoom by keyboard",
+    "Alt+F4"
+  ],
+  "focusedControl": "Nome",
+  "accessibleValue": "東京🙂",
+  "textZoomPercent": 200,
+  "observedWindowClosed": true,
+  "monitorsObserved": 1,
+  "displayDpiChange": {
+    "operation": "Windows display setting, verified with GetDpiForWindow",
+    "scalePercent": [
+      125,
+      100,
+      125
+    ],
+    "windowDpi": [
+      120,
+      96,
+      120
+    ],
+    "sameWindow": true,
+    "accessibleValueAtDpi96": "-3",
+    "accessibleValueAfterRestore": "-3",
+    "focusedControlAfterRestore": "Quantidade inteira",
+    "captureSha256": {
+      "scale-original-125.jpg": "2bad630c5b26182288459f17f5d75d37bd1c558910f6dfacaa9806888daacf18",
+      "scale-temporary-100.jpg": "bd33975fe0fbabac3c45e844c26d4b96211052a8b8ad9a0b05169b26bf296323",
+      "scale-restored-125.jpg": "2ff41460f58405f35c1950a1d19c9d768f9e037a22cdc17554a589f53914ccd2"
+    }
+  },
+  "interactiveImeComposition": "not-run: no East Asian IME in active keyboard layouts",
+  "spokenScreenReaderOutput": "not-run"
+}

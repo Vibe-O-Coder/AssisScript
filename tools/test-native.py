@@ -12,6 +12,7 @@ import time
 ROOT=Path(__file__).resolve().parent.parent
 parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
 suites=['evolution','generics','functions','generic-classes','collections-ast','ownership-functions','values','files','text-bytes','cli','typed-input','numbers','packages','json','system','tooling','slices','managed-classes','backend-alpha9','optimization','english-api','release-policy','ffi','http','process','applications-bc','safe-default','net','move-enums','closures','usability','backend-evolution','complete-ir','increment','owned-mutation','htdl-readiness','arena','fallible-allocation','fallible-slots','arena-removal','shared-buffer-budget','buffer-preallocation','document-tree','document-memory','htdl-parser','htdl-viewer','htdl-reader','reader-transactions','graphemes','pagevm','page-backend','page-host','page-worker','wasm-spike','wasm-candidate','page-reader','page-compiler','windows-isolation','frame-worker','page-resources','frame-responsiveness']
+suites += ['frame-editing', 'searchsegments']
 records=[];args.output.parent.mkdir(parents=True,exist_ok=True)
 environment=os.environ.copy();environment['PYTHONIOENCODING']='utf-8'
 for suite in suites:
@@ -27,6 +28,8 @@ for suite in suites:
         status='SKIP'
     skip_note=f' ({skipped} skipped)' if skipped else ''
     print(f'{suite} {status}{skip_note}',flush=True)
+    if result.returncode:
+        print('\n'.join(result.stderr.splitlines()[-32:]), flush=True)
 compiler=Path(os.environ.get('ASSIS_BIN',ROOT/'bin'/('assis.exe' if os.name=='nt' else 'assis')))
 report=dict(platform=sys.platform,compilerSha256=hashlib.sha256(compiler.read_bytes()).hexdigest(),testEnvironment=dict(tlsTimeoutMilliseconds=os.environ.get('ASSIS_TLS_TEST_TIMEOUT_MS','native defaults')),passed=all(r['returnCode']==0 for r in records),suites=records)
 args.output.write_text(json.dumps(report,indent=2)+'\n',encoding='utf-8',newline='\n')

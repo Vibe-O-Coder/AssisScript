@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix='assis-response-comparison-') as tempora
             for name in ('windows.c','frame.inc','reader.inc','assis_platform_v1.h'):
                 target=native/name;target.write_bytes(base_file('providers/platform/'+name));sources['providers/platform/'+name]=sha(target)
         else:native=ROOT/'providers/platform'
-        command=[cc,'-O2','-std=c11','-Wall','-Wextra','-Wpedantic','-Werror','-shared','-static-libgcc','-Wl,--no-insert-timestamp',native/'windows.c','-o',folder/'assis_platform_v1.dll','-luser32','-lgdi32','-loleacc','-loleaut32','-lole32','-luuid']
+        command=[cc,'-O2','-std=c11','-Wall','-Wextra','-Wpedantic','-Werror','-shared','-static-libgcc','-Wl,--no-insert-timestamp',native/'windows.c','-o',folder/'assis_platform_v1.dll','-luser32','-lgdi32','-loleacc','-loleaut32','-lole32','-luuid','-limm32']
         run(command,ROOT)
         for name in ('page-worker.exe','assis_worker_v1.dll'):shutil.copyfile(temporary/'runtime'/name,folder/name)
         readings={}

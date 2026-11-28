@@ -5,6 +5,7 @@
 #define COBJMACROS
 #include <windows.h>
 #include <windowsx.h>
+#include <imm.h>
 #include <oleacc.h>
 #include <limits.h>
 #include <stddef.h>
@@ -15,10 +16,17 @@ static void frame_metrics_reset(void);
 
 #define WINDOWS 32
 #define EVENTS 256
+#define IME_RESULTS 8
+#define IME_BYTES 1024
 #define PIXELS_PER_WINDOW (4u * 1024u * 1024u)
 #define PIXELS_TOTAL (16u * 1024u * 1024u)
 #define GENERATIONS UINT64_C(0x0000ffffffffffff)
 typedef struct {int64_t kind, a, b, request;} Event;
+typedef struct {
+    int64_t request, projection;
+    int size;
+    uint8_t text[IME_BYTES];
+} ImeResult;
 typedef struct Access Access;
 typedef struct {
     HDC dc, mask_dc;
@@ -32,14 +40,17 @@ typedef struct {
     int preferences;
     int visibility_known, visible;
     int text_input;
+    int ime_enabled;
     WCHAR high_surrogate;
     int64_t token, instance, request;
     int64_t text_document;
     int64_t surrogate_document;
+    int64_t ime_projection, ime_delivered;
     uint64_t generation;
     HWND hwnd;
     Surface surface, preview;
     Event events[EVENTS];
+    ImeResult ime_results[IME_RESULTS];
     unsigned count;
     Access *access;
 } Window;
@@ -52,6 +63,9 @@ static HINSTANCE module;
 static const wchar_t class_name[] = L"AssisPlatformV1";
 static LRESULT accessible_object(Window *w, WPARAM wp);
 static void accessibility_close(Window *w);
+static void ime_start(Window *w);
+static void ime_receive(Window *w);
+static void ime_invalidate(Window *w);
 #ifdef ASSISP_TESTING
 static int64_t fail_after = -1;
 static int checkpoints;
@@ -218,6 +232,25 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
             return 0;
         }
         break;
+    case WM_IME_STARTCOMPOSITION:
+        if (w->ime_enabled) ime_start(w);
+        break;
+    case WM_IME_COMPOSITION:
+        if (w->ime_enabled && (lp & GCS_RESULTSTR)) {
+            ime_receive(w);
+            const LPARAM preedit = lp & (GCS_COMPSTR | GCS_COMPATTR | GCS_COMPCLAUSE | GCS_CURSORPOS | GCS_DELTASTART);
+            if (preedit) return DefWindowProcW(hwnd, message, wp, preedit);
+            return 0;
+        }
+        if (!lp && w->ime_projection > 0) w->ime_projection = 0;
+        break;
+    case WM_IME_ENDCOMPOSITION:
+        w->ime_projection = 0;
+        break;
+    case WM_IME_CHAR:
+        /* Opt-in delivery uses the complete GCS_RESULTSTR transaction. */
+        if (w->ime_enabled) return 0;
+        break;
     case WM_MOUSEMOVE: enqueue(w, 4, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
     case WM_LBUTTONDOWN:
         SetCapture(hwnd); enqueue(w, 7, GET_X_LPARAM(lp), GET_Y_LPARAM(lp)); return 0;
@@ -228,7 +261,9 @@ static LRESULT CALLBACK procedure(HWND hwnd, UINT message, WPARAM wp, LPARAM lp)
     case WM_MOUSEWHEEL: enqueue(w, 9, GET_WHEEL_DELTA_WPARAM(wp), 0); return 0;
     case WM_CAPTURECHANGED: discard_preview(w); enqueue(w, 10, 0, 0); return 0;
     case WM_SETFOCUS: case WM_KILLFOCUS:
-        discard_preview(w); w->high_surrogate = 0; enqueue(w, 5, message == WM_SETFOCUS, 0); return 0;
+        discard_preview(w); w->high_surrogate = 0;
+        if (message == WM_KILLFOCUS && w->ime_enabled) ime_invalidate(w);
+        enqueue(w, 5, message == WM_SETFOCUS, 0); return 0;
     case WM_DPICHANGED: frame_metrics_reset(); enqueue(w, 6, ((int64_t)HIWORD(wp) * 1000 + 48) / 96, 0); return 0;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: {
@@ -311,6 +346,8 @@ int32_t assisp_text_events(int64_t token, int32_t enabled) {
     w->text_input = enabled;
     w->high_surrogate = 0;
     if (!enabled) {
+        ime_invalidate(w);
+        w->ime_enabled = 0;
         unsigned kept = 0;
         for (unsigned i = 0; i < w->count; i++) if (w->events[i].kind != 14) w->events[kept++] = w->events[i];
         w->count = kept;
@@ -346,6 +383,12 @@ int32_t assisp_poll(int64_t token, int32_t timeout_ms, int64_t *words, int64_t c
     if (!on_owner()) return -5;
     if (!words || capacity < 8 || timeout_ms < 0 || timeout_ms > 50) return -1;
     Window *w = lookup(token); if (!w) return -2;
+    if (w->ime_delivered) {
+        for (unsigned i = 0; i < IME_RESULTS; i++)
+            if (w->ime_results[i].request == w->ime_delivered)
+                SecureZeroMemory(&w->ime_results[i], sizeof(w->ime_results[i]));
+        w->ime_delivered = 0;
+    }
     ULONGLONG deadline = GetTickCount64() + (unsigned)timeout_ms;
     for (;;) {
         /* A finite batch prevents a native message flood starving the caller. */
@@ -358,6 +401,7 @@ int32_t assisp_poll(int64_t token, int32_t timeout_ms, int64_t *words, int64_t c
         if (w->count) {
             Event e = w->events[0]; w->count--;
             memmove(w->events, w->events + 1, w->count * sizeof(Event));
+            if (e.kind == 15) w->ime_delivered = e.request;
             int64_t event[8] = {ASSISP_ABI, e.kind, token, w->instance, (int64_t)w->generation, e.a, e.b, e.request};
             memcpy(words, event, sizeof(event)); return 0;
         }
@@ -461,6 +505,7 @@ int32_t assisp_close(int64_t token) {
     Window *w = lookup(token); if (!w) return -2;
     /* Revoke before DestroyWindow can send any synchronous native message. */
     w->active = 0; w->count = 0;
+    if (w->ime_enabled) ime_invalidate(w);
     if (w->hwnd) {
         int destroyed;
 #ifdef ASSISP_TESTING
@@ -476,6 +521,7 @@ int32_t assisp_close(int64_t token) {
     free_surface(&w->surface); w->failure = 0; w->token = 0; unregister_if_idle(); return 0;
 }
 #include "reader.inc"
+#include "ime.inc"
 #include "frame.inc"
 #ifdef ASSISP_TESTING
 ASSISP_API int64_t assisp_test_control(int64_t operation, int64_t value) {

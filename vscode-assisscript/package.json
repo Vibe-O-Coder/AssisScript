@@ -2,7 +2,7 @@
   "name": "assisscript",
   "displayName": "AssisScript",
   "description": "IntelliSense, diagnósticos do compilador nativo e tarefas para AssisScript.",
-  "version": "3.3.0-alpha.16",
+  "version": "3.3.0-alpha.17",
   "publisher": "assisscript-local",
   "engines": {
     "vscode": "^1.85.0"

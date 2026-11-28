@@ -73,7 +73,7 @@ def main():
         raise SystemExit('Rebuilt sources differ from the tested compiler; run the native matrix before packaging')
     provider=[str(cc),'-O2','-std=c11','-Wall','-Wextra','-Wpedantic','-Werror','-shared','-static-libgcc',
         '-Wl,--no-insert-timestamp',str(ROOT/'providers/platform/windows.c'),'-o',str(stage/'bin/assis_platform_v1.dll'),
-        '-luser32','-lgdi32','-loleacc','-loleaut32','-lole32','-luuid']
+        '-luser32','-lgdi32','-loleacc','-loleaut32','-lole32','-luuid','-limm32']
     subprocess.run(provider,cwd=ROOT,env=environment,check=True)
     if worker_reading:
         import importlib.util

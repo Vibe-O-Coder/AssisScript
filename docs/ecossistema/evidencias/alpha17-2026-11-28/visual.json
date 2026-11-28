@@ -1,0 +1,250 @@
+{
+  "source": "native GDI client raster from test-only provider",
+  "desktop_capture": false,
+  "compiler_sha256": "3c6b7101851349e064a43459151d8e8f8e9737b32c2fc391b285570af278c703",
+  "provider_sha256": "40e13babf6a3d5d93b8d4e46501fdb5932e5b7d76cc6e49cf8941ce4a383211a",
+  "worker_sha256": "db33e186eba2905383b207b752625e6fd22169752f2a94a93a306dfb25199f97",
+  "skipped": [],
+  "native_runs": {
+    "optimized": {
+      "reading": {
+        "stdout": "FRAME WORKER WINDOW 2 11",
+        "stderr": "",
+        "sha256": "47870f8ebac6397caaf5aef496cf902ec4fc390309f32cbbd722170350566aff"
+      },
+      "panels": {
+        "stdout": "MOTION FRAME 2 10",
+        "stderr": "",
+        "sha256": "3429b8e6562af440e38f75eadb6378a88d9a36a183a9e1a7335fb7a5282c671f"
+      },
+      "forms": {
+        "stdout": "FORMS WINDOW 3 1",
+        "stderr": "",
+        "sha256": "e1ff10e8782fd4eb4b4c84ab81be26517fda443284899e0931bbb68ba83736b3"
+      },
+      "editing": {
+        "stdout": "EDITABLE FORM 4",
+        "stderr": "",
+        "sha256": "d725e81ab1e5cd21af4d28ada864306797426c38908680db8f10e150b9decd3e"
+      },
+      "standalone": {
+        "stdout": "READING FRAME 2 6",
+        "stderr": "",
+        "sha256": "0f5069c50c144be0d52d7d42913cc809bda2cd01264de4756d70ea03cf28a86b"
+      },
+      "catalog": {
+        "stdout": "HTML WINDOW 2 9",
+        "stderr": "",
+        "sha256": "f8bc6148a640cf47e43663ff359b45259c0bc5c36d0ef220eaab2be0199296a7"
+      },
+      "ime": {
+        "stdout": "IME WINDOW 3 10",
+        "stderr": "",
+        "sha256": "719df65c5cfa13a3637587fae4e375295c06ecf091cd2cd8f01a1738a82747af"
+      }
+    },
+    "reference": {
+      "reading": {
+        "stdout": "FRAME WORKER WINDOW 2 11",
+        "stderr": "",
+        "sha256": "0289c990a5028d8714109c228d34a52249fe6532afa7ea4ef9a025502ddf37dc"
+      },
+      "panels": {
+        "stdout": "MOTION FRAME 2 10",
+        "stderr": "",
+        "sha256": "98fc48f0771ad7b94d2ab55956526217e5105fdb1349dd44b0521fe4e0801f14"
+      },
+      "forms": {
+        "stdout": "FORMS WINDOW 3 1",
+        "stderr": "",
+        "sha256": "a32346529b9290786cb50f107f8474356403310b709594c7765200ccd2da2817"
+      },
+      "editing": {
+        "stdout": "EDITABLE FORM 4",
+        "stderr": "",
+        "sha256": "b4edfeb894bd858461bea89aa1fbd235cb7749bb77614118883a1901f97878cd"
+      },
+      "standalone": {
+        "stdout": "READING FRAME 2 6",
+        "stderr": "",
+        "sha256": "f61d59ac57a26ad63db19874e8a6d3f39418c5f7419599468b06d97d38e61b09"
+      },
+      "catalog": {
+        "stdout": "HTML WINDOW 2 9",
+        "stderr": "",
+        "sha256": "c4fc5d3f1a9d51bcacf30e922070538cbd89f6f9690386073e3501705c41ea49"
+      },
+      "ime": {
+        "stdout": "IME WINDOW 3 10",
+        "stderr": "",
+        "sha256": "0fefd3231d66e58c83b69f29658bfe53b634f2faaac21a21160f3c1d8e83f546"
+      }
+    }
+  },
+  "artifacts": {
+    "reading-100.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "3cbd029d9dfee79d0843d2af62d97d9c20fc24df6dba80b3048d6b4c4306ccbc"
+    },
+    "reading-counter.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "b757fbab3f61925e0c8204a5f6cc49137dc5e3f4f74587ddbf04edca662b7f60"
+    },
+    "reading-200.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "efb754478e29cc5f0aa3f519ab08c5d0d479b382651642538b91ed84464f6353"
+    },
+    "panels-initial.png": {
+      "width": 600,
+      "height": 360,
+      "sha256": "c07a3fe01ae5eaa8bf1cfd153b12dce200c2390d987fa7931b1a0f88e2d8ee6a"
+    },
+    "panels-moved.png": {
+      "width": 600,
+      "height": 360,
+      "sha256": "54067ac128973a801afabfe93e6525c148e42df46f1fa5699fed5580dc4df024"
+    },
+    "forms-unchecked.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "a49e974efd115f57660cb4f024b0a7e340fb5e166d8eba680fefb2bc63360e30"
+    },
+    "forms-checked.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "7fbda097a331e142a21e86a06eeea494c73ca89331d91c907c226178ee060112"
+    },
+    "forms-200.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "833036b33afa3a580e5c50bac21b676b750bfdb116a2abe8d5e95ca7e11f2dc1"
+    },
+    "editing-initial.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "bd4fdb0d615b6dbcf614e95d40c45561018a1726f373eb9b03b529e83fe9f8bc"
+    },
+    "editing-200.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7d1bdc8d0e18c69083825d16c8c9b5d093e28aebcb3ec30821894780c2b43f78"
+    },
+    "editing-drag.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "5e5fc2124e236b4750d447a62552888c0499d0dba2cbc349c5534eb8c0f13283"
+    },
+    "editing-preview.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7a749ac0bef8437f5021ac394b415587bded174e2e5ede30a05bdb627b835632"
+    },
+    "editing-cancelled.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7d1bdc8d0e18c69083825d16c8c9b5d093e28aebcb3ec30821894780c2b43f78"
+    },
+    "standalone-100.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "700169bfbe951cda1ed1af3cc3da3a825ed253806619e4bc5f9815be9fcf755c"
+    },
+    "standalone-200.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "176b7265b6fb7d9e71cccffa1cf52aca29cbdef87148dfc613ae9d8adbab3afb"
+    },
+    "ime-before.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "ab9cbde5ff25febe1d5ec0b9b17c38d2742014bbec6e654d1013438ebeb8b132"
+    },
+    "ime-confirmed.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "8a16a2b3ec5ea673b511a325b0989a24992810f6a6f707ccdea18612ed592e12"
+    },
+    "html-imported.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "b81816bb70174dda1fb05ffd63c4cae72fb382fe85d325f615622dc5b61382c7"
+    },
+    "html-fragment.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "da482205e5ff9f532c71cc39f6a766300a33ef90e4ef3a257eb1aa5b85c1da40"
+    }
+  },
+  "difference_boxes": {
+    "panels": [
+      16,
+      16,
+      236,
+      209
+    ],
+    "checkbox": [
+      24,
+      105,
+      46,
+      127
+    ],
+    "form_zoom": [
+      0,
+      29,
+      620,
+      351
+    ],
+    "edit_zoom": [
+      0,
+      30,
+      640,
+      391
+    ],
+    "reading_zoom": [
+      0,
+      20,
+      640,
+      420
+    ],
+    "edit_drag": [
+      0,
+      140,
+      640,
+      391
+    ],
+    "edit_preview": [
+      24,
+      140,
+      616,
+      185
+    ],
+    "html_fragment": [
+      20,
+      0,
+      236,
+      396
+    ],
+    "ime_input": [
+      28,
+      144,
+      258,
+      181
+    ],
+    "counter": [
+      87,
+      398,
+      99,
+      409
+    ],
+    "zoom": [
+      20,
+      20,
+      620,
+      409
+    ]
+  },
+  "byte_identical_modes": true
+}

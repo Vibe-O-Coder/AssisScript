@@ -1,3 +1,10 @@
+> **Continuação de 28/11/2026 — 59,20%, 0/5 gates.**
+> Use a branch `work/ecosystem-2026-11-28`. O candidato alpha.17 tem
+> confirmação IME atômica no provider Windows e migração reversível
+> ASIX/ASIS. E09-05 atingiu o nível 3 no corpus local.
+> [Relatório e evidências](../relatorios/2026-11-28-ime-migracao-alpha17.md) ·
+> [Fila integral](FILA-M0-M1.md).
+
 > **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
 > Use a branch `work/ecosystem-2026-11-27`. O candidato alpha.16 tem
 > prévia de seleção durante arraste, importação HTML estática, backup e

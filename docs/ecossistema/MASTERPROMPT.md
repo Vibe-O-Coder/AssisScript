@@ -1,3 +1,10 @@
+> **Continuação de 28/11/2026 — 59,20%, 0/5 gates.**
+> Use a branch `work/ecosystem-2026-11-28`. Consulte o
+> [relatório alpha.17](../relatorios/2026-11-28-ime-migracao-alpha17.md)
+> e a [fila operacional](FILA-M0-M1.md). Confira o SHA público, os
+> artefatos e os testes disponíveis antes da próxima unidade.
+> A meta de 70% continua aberta. Easy permanece por último.
+
 > **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
 > Consulte o [relatório alpha.16](../relatorios/2026-11-27-ecossistema-alpha16.md)
 > e a [fila operacional](FILA-M0-M1.md) da branch

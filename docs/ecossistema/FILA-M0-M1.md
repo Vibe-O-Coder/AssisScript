@@ -1,3 +1,15 @@
+> **Continuação de 28/11/2026 — 59,20%, 0/5 gates.**
+> [Entrega alpha.17](../relatorios/2026-11-28-ime-migracao-alpha17.md).
+> M3 confirmou resultado IME injetado pela prova nativa e texto Unicode
+> no desktop. A mudança 125% → 100% → 125% preservou texto e foco
+> no monitor único. Restam a composição por teclado IME instalado, texto
+> bidirecional, imagens, regiões dinâmicas, identidade incremental,
+> fala do leitor de tela e DPI com múltiplos monitores.
+> M7 migra ASIX e ASIS nos dois sentidos. Restam revogação por origem,
+> compactação seletiva, perda física de energia e integração com Browser,
+> broker e crawler. A fila integral preserva os demais marcos e gates.
+> Easy permanece na última etapa.
+
 > **Continuação de 27/11/2026 — 58,80%, 0/5 gates.**
 > [Entrega alpha.16](../relatorios/2026-11-27-ecossistema-alpha16.md).
 > M3 tem prévia de arraste, HTML estático local e execução visual Windows.

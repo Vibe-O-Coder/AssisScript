@@ -8,7 +8,7 @@ AssisScript is an experimental native language and the foundation of a proposed 
 
 Development uses AI assistance (**GPT-6.1 Sol, Extra High reasoning / Extra Alto**). The concept, direction and structure were designed by humans, with AI assistance for suggestions. Humans remain responsible for reviewing and directing the implementation.
 
-Current development build **3.3.0-alpha.16**. See the [validation report](docs/relatorios/2026-11-27-ecossistema-alpha16.md) and [ecosystem roadmap](docs/ecossistema/PROGRESSO.md).
+Current development build **3.3.0-alpha.17**. See the [validation report](docs/relatorios/2026-11-28-ime-migracao-alpha17.md) and [ecosystem roadmap](docs/ecossistema/PROGRESSO.md).
 
 Testing snapshot: see the [Windows/Linux testing guide](docs/TESTES-GITHUB.md) for the `testing/alpha15` branch, download links and how to report results. This snapshot retains the experimental status and documented outstanding gates.
 

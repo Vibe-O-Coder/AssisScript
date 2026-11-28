@@ -1,9 +1,9 @@
 {
   "schema": "assisscript-ecosystem-progress-v1",
   "rubric_version": 1,
-  "date": "2026-11-27",
+  "date": "2026-11-28",
   "scope": "Capacidade do AssisScript nativo, runtime, bibliotecas e ferramentas para implementar Browser, buscador e ecossistema HTDL/FS/SSC, comprovada por integrações de referência.",
-  "assessment": "alpha16-static-html-visual-snapshot-backup-x86",
+  "assessment": "alpha17-ime-local-index-migration",
   "formula": "sum(group.weight * sum(item.level) / (4 * len(group.items)))",
   "base_commit": "e9183e7f98447e97feb2f2e7f1953c035e24f7e6",
   "groups": [
@@ -497,7 +497,7 @@
           "name": "Fontes, edição e entrada de texto",
           "level": 3,
           "acceptance": "Integrar shaping/fallback/bidi, medição e quebra, seleção, clipboard e IME; validar edição com graphemes, escala 200%, RTL e navegação por teclado em providers de cada OS.",
-          "baseline": "Edição local de texto e int64 com valor/seleção por nó, grafemas, zoom 200%, entrada Win32 e confirmação nativa. Colagem de linha única em transação validada no Windows e em testes headless Linux. Composição IME, bidi, outros providers e DPI do OS seguem abertos.",
+          "baseline": "Edição local de texto e int64 com valor/seleção por nó, grafemas, zoom 200%, entrada Win32 e confirmação nativa. Colagem de linha única em transação validada no Windows e em testes headless Linux. Composição IME, bidi, outros providers e DPI do OS seguem abertos. O resultado IME Windows substitui a seleção numa única transação; a composição interativa com teclado IME e o bidi seguem abertos.",
           "evidence": [
             "docs/BIBLIOTECA-unicode.md",
             "docs/relatorios/2026-11-01-m2-visualizador-htdl.md",
@@ -521,7 +521,10 @@
             "docs/ecossistema/evidencias/frontier-2026-11-14/visual.json",
             "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
             "docs/ecossistema/evidencias/alpha16-2026-11-27/desktop.json",
-            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json",
+            "docs/relatorios/2026-11-28-ime-migracao-alpha17.md",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/visual.json",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/desktop.json"
           ]
         },
         {
@@ -826,7 +829,7 @@
           "name": "Estado, eventos e transações",
           "level": 3,
           "acceptance": "Implementar células por página/nó, inscrição/desinscrição, snapshot e fila determinística; cobrir teclado/ponteiro, disabled/hidden, remoção e falhas sem handlers tardios.",
-          "baseline": "Células por página e handlers ASV2 agora integrados ao Frame HTDL/FS/SSC: ações de teclado/ponteiro/MSAA chegam ao preorder semântico completo; FIFO/ACK/backpressure, revisão visual separada, navegação/abort/close e falhas preservam ou revogam juntos o estado. Windows/Linux x64 e ambos modos executados. Células por nó, inscrições, valores gerais e mutação pelo SDK permanecem abertos. O perfil local 3 acrescenta checkbox por nó, alternância transacional, rótulo e validação; SDK geral e inscrição continuam abertos. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows.",
+          "baseline": "Células por página e handlers ASV2 agora integrados ao Frame HTDL/FS/SSC: ações de teclado/ponteiro/MSAA chegam ao preorder semântico completo; FIFO/ACK/backpressure, revisão visual separada, navegação/abort/close e falhas preservam ou revogam juntos o estado. Windows/Linux x64 e ambos modos executados. Células por nó, inscrições, valores gerais e mutação pelo SDK permanecem abertos. O perfil local 3 acrescenta checkbox por nó, alternância transacional, rótulo e validação; SDK geral e inscrição continuam abertos. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows. O resultado IME usa versão e pedido da projeção. Cancelamento, troca de foco e reflow revogam o payload.",
           "evidence": [
             "local:htdl/docs/17-execucao-transacoes-e-layout.md",
             "docs/relatorios/2026-11-01-m2-visualizador-htdl.md",
@@ -841,7 +844,10 @@
             "docs/relatorios/2026-11-13-m3-campos-editaveis.md",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/summary.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
-            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json"
+            "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
+            "docs/relatorios/2026-11-28-ime-migracao-alpha17.md",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/visual.json",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/validation-windows.json"
           ]
         },
         {
@@ -909,7 +915,7 @@
           "name": "Layout e snapshots coerentes",
           "level": 3,
           "acceptance": "Definir constraints, distribuição row/column, texto, overflow/scroll e invalidações; provar ausência de ciclo geométrico e uso do mesmo snapshot por desenho, hit test e acessibilidade.",
-          "baseline": "Regiões/listas/itens/link usam o Frame comum; marcador medido antes dos filhos, reserva horizontal, listas aninhadas, hidden, clip e zoom têm modelos independentes. Artefatos e seleção conservam ordem semântica. Layout integral e aceite visual permanecem abertos. Reexecução Windows confirmou oito rasters GDI e o foco por teclado no formulário e catálogo. As capturas de desktop expiraram. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows.",
+          "baseline": "Regiões/listas/itens/link usam o Frame comum; marcador medido antes dos filhos, reserva horizontal, listas aninhadas, hidden, clip e zoom têm modelos independentes. Artefatos e seleção conservam ordem semântica. Layout integral e aceite visual permanecem abertos. Reexecução Windows confirmou oito rasters GDI e o foco por teclado no formulário e catálogo. As capturas de desktop expiraram. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows. O raster GDI delimita a alteração da confirmação IME à área do campo e coincide entre os dois backends.",
           "evidence": [
             "local:htdl/docs/17-execucao-transacoes-e-layout.md",
             "local:htdl/docs/19-conformidade-e-cenarios.md",
@@ -942,7 +948,9 @@
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/desktop.json",
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
             "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
-            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json",
+            "docs/relatorios/2026-11-28-ime-migracao-alpha17.md",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/visual.json"
           ]
         },
         {
@@ -993,7 +1001,7 @@
           "name": "Corpus visual e inspeção",
           "level": 2,
           "acceptance": "Executar contador, leitura e dois painéis com screenshots controladas, árvores/eventos e leitor de tela; inspecionar grafo, custos e versões com diagnóstico de origem.",
-          "baseline": "Oito rasters nativos GDI de leitura, contador, painéis e formulário com zoom de texto a 200% foram inspecionados nos dois modos. Foco, geometria e mudança de estado têm oráculos nativos. Computer Use expirou; fluidez percebida, desktop, leitor real, DPI, monitores, IME e inspetor completo aguardam aceite. Reexecução Windows confirmou oito rasters GDI e o foco por teclado no formulário e catálogo. As capturas de desktop expiraram. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows.",
+          "baseline": "Oito rasters nativos GDI de leitura, contador, painéis e formulário com zoom de texto a 200% foram inspecionados nos dois modos. Foco, geometria e mudança de estado têm oráculos nativos. Computer Use expirou; fluidez percebida, desktop, leitor real, DPI, monitores, IME e inspetor completo aguardam aceite. Reexecução Windows confirmou oito rasters GDI e o foco por teclado no formulário e catálogo. As capturas de desktop expiraram. Campos editáveis têm valor e seleção publicados com o Frame, testados em raster e na árvore acessível Windows. As 19 superfícies GDI coincidem nos dois modos. A janela real confirmou teclado, valor Unicode e zoom de texto. No monitor único, escala do Windows de 125% a 100% e de volta a 125% preservou valor e foco.",
           "evidence": [
             "local:htdl/docs/19-conformidade-e-cenarios.md",
             "docs/relatorios/2026-11-01-m2-visualizador-htdl.md",
@@ -1018,7 +1026,10 @@
             "docs/ecossistema/evidencias/frame-editing-2026-11-13/visual.json",
             "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
             "docs/ecossistema/evidencias/alpha16-2026-11-27/desktop.json",
-            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json"
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/visual.json",
+            "docs/relatorios/2026-11-28-ime-migracao-alpha17.md",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/visual.json",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/desktop.json"
           ]
         }
       ]
@@ -1105,9 +1116,9 @@
         {
           "id": "E09-05",
           "name": "Quotas, migração e concorrência",
-          "level": 2,
+          "level": 3,
           "acceptance": "Definir locks, ownership de arquivo, tamanho máximo, backup/restore e migração reversível; testar dois processos, crash durante upgrade e revogação de armazenamento de origem.",
-          "baseline": "CLI com cota de IDs, ocorrências e bytes, lock por corpus, publicação atômica, leitor da versão anterior, concorrente recusado e retomada após kill. Backup, migração e revogação por origem continuam abertos. ASIS 1 acrescenta evidência de limites, recuperação e ordenação global entre segmentos.",
+          "baseline": "O corpus local aplica cotas e lock por corpus, com backup, restauração e migração reversível ASIX/ASIS sem reler a origem. Windows e Linux comprovam destino preservado após corrupção, excesso de cota, concorrência e interrupção antes da publicação. Revogação por origem no Browser e verificação após perda física de energia seguem abertas.",
           "evidence": [
             "docs/BIBLIOTECA-process.md",
             "docs/relatorios/2026-11-12-m7-busca-local.md",
@@ -1118,7 +1129,10 @@
             "docs/ecossistema/evidencias/search-transport-segments-2026-11-12/segments-linux.json",
             "docs/relatorios/2026-11-27-ecossistema-alpha16.md",
             "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-windows.json",
-            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-linux.json"
+            "docs/ecossistema/evidencias/alpha16-2026-11-27/segments-linux.json",
+            "docs/relatorios/2026-11-28-ime-migracao-alpha17.md",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/segments-windows.json",
+            "docs/ecossistema/evidencias/alpha17-2026-11-28/segments-linux.json"
           ]
         }
       ]
@@ -4677,7 +4691,81 @@
         "G4": false,
         "G5": false
       }
+    },
+    {
+      "date": "2026-11-28",
+      "label": "alpha.17: confirmação IME e migração reversível ASIX/ASIS",
+      "rubric_version": 1,
+      "levels": {
+        "E00-01": 2,
+        "E00-02": 2,
+        "E00-03": 3,
+        "E00-04": 3,
+        "E00-05": 2,
+        "E01-01": 2,
+        "E01-02": 3,
+        "E01-03": 2,
+        "E01-04": 2,
+        "E01-05": 3,
+        "E02-01": 2,
+        "E02-02": 2,
+        "E02-03": 2,
+        "E02-04": 2,
+        "E02-05": 2,
+        "E03-01": 2,
+        "E03-02": 2,
+        "E03-03": 3,
+        "E03-04": 3,
+        "E03-05": 3,
+        "E04-01": 2,
+        "E04-02": 2,
+        "E04-03": 2,
+        "E04-04": 3,
+        "E04-05": 2,
+        "E05-01": 2,
+        "E05-02": 1,
+        "E05-03": 2,
+        "E05-04": 1,
+        "E05-05": 2,
+        "E06-01": 3,
+        "E06-02": 3,
+        "E06-03": 3,
+        "E06-04": 3,
+        "E06-05": 3,
+        "E07-01": 3,
+        "E07-02": 3,
+        "E07-03": 2,
+        "E07-04": 3,
+        "E07-05": 3,
+        "E08-01": 3,
+        "E08-02": 3,
+        "E08-03": 3,
+        "E08-04": 3,
+        "E08-05": 2,
+        "E09-01": 2,
+        "E09-02": 3,
+        "E09-03": 3,
+        "E09-04": 1,
+        "E09-05": 3,
+        "E10-01": 2,
+        "E10-02": 1,
+        "E10-03": 3,
+        "E10-04": 2,
+        "E10-05": 2,
+        "E11-01": 2,
+        "E11-02": 2,
+        "E11-03": 2,
+        "E11-04": 2,
+        "E11-05": 1
+      },
+      "gates": {
+        "G1": false,
+        "G2": false,
+        "G3": false,
+        "G4": false,
+        "G5": false
+      }
     }
   ],
-  "assessment_note": "58,80%, 0/5 gates. Prévia de arraste, importação HTML local, backup ASIX/ASIS e otimização x86_64 com comparação contra C e Python. Há captura do desktop Windows e raster GDI nos dois modos. Os critérios e gates seguem parciais."
+  "assessment_note": "59,20%, 0/5 gates. E09-05 passa de 2 para 3 com migração reversível no corpus local. A confirmação IME e o oráculo visual acrescentam evidência de Windows. A meta de 70% do ecossistema segue aberta."
 }

@@ -88,6 +88,31 @@ class FrameEditing(unittest.TestCase):
             assert(pageedit::valid_number(utf8("-9223372036854775808")));
         """)
 
+    def test_ime_commit_replaces_selection_and_revokes_old_requests(self):
+        self.execute(start() + f"""
+            val entry:doctree::NodeId=htdl::find_id(s.document().nodes(),utf8("entry"));
+            assert(s.dispatch(1,ev(15,6,1,1)).kind==0);
+            assert(s.dispatch(1,ev(3,9,1,2)).kind==1);
+            s.dispatch(1,ev(3,17,1,3));
+            assert(s.dispatch(1,ev(3,65,1,4)).kind==12);
+            assert(s.edit_field(1,4,entry,320,200,0,65536,{PREFS})==0 && s.commit_reflow());
+            s.dispatch(2,ev(3,17,0,5));
+            assert(s.dispatch(2,ev(15,6,2,6)).kind==0);
+            assert(s.dispatch(2,ev(15,1025,1,7)).kind==0);
+            val compose:viewer::Change=s.dispatch(2,ev(15,6,1,8));
+            assert(compose.kind==15 && pageframe::same(compose.node,entry));
+            assert(s.paste_field(2,8,entry,320,200,0,65536,{PREFS},utf8("東京"))==0);
+            assert(len(s.snapshot().fields.value(entry))==7);
+            s.abort_reflow();
+            assert(len(s.snapshot().fields.value(entry))==7);
+            assert(s.paste_field(2,8,entry,320,200,0,65536,{PREFS},utf8("東京"))==0 && s.commit_reflow());
+            assert(len(s.snapshot().fields.value(entry))==6 && s.snapshot().fields.selection(entry).caret==6);
+            assert(s.paste_field(3,8,entry,320,200,0,65536,{PREFS},utf8("再入力"))==204);
+            assert(s.dispatch(3,ev(15,2,1,9)).kind==15);
+            assert(s.paste_field(3,9,entry,320,200,0,65536,{PREFS},utf8("a\\n"))==206);
+            assert(len(s.snapshot().fields.value(entry))==6);
+        """)
+
     def test_unrelated_input_cancels_edit_and_capacity_failures_are_atomic(self):
         full = '<div type=input id=entry a11y-label=Long value="' + "x" * 1024 + '"></div>'
         self.execute(start(full) + f"""
@@ -188,7 +213,7 @@ class FrameEditing(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "Windows text provider required")
 class NativeInput(unittest.TestCase):
     def test_utf16_pairs_subscription_and_failed_commit(self):
-        from ctypes import c_int32, c_int64, c_size_t, c_ssize_t, c_uint, c_void_p, POINTER
+        from ctypes import c_int32, c_int64, c_size_t, c_ssize_t, c_uint, c_uint16, c_void_p, POINTER
         import _ctypes
         import tempfile
 
@@ -203,6 +228,10 @@ class NativeInput(unittest.TestCase):
                 "poll": (c_int32, [c_int64, c_int32, integer, c_int64]),
                 "close": (c_int32, [c_int64]),
                 "text_events": (c_int32, [c_int64, c_int32]),
+                "ime_events": (c_int32, [c_int64, c_int32]),
+                "test_ime_start": (c_int32, [c_int64]),
+                "test_ime_submit": (c_int32, [c_int64, POINTER(c_uint16), c_int64]),
+                "ime_result": (c_int32, [c_int64, c_int64, c_int64, c_void_p, c_int64]),
                 "test_control": (c_int64, [c_int64, c_int64]),
                 "frame_editing_commit": (c_int32, [c_int64, c_int64, c_int64, c_uint, integer,
                     c_int64, ctypes.c_char_p, c_int64, integer, c_int64, ctypes.c_char_p, c_int64]),
@@ -236,6 +265,14 @@ class NativeInput(unittest.TestCase):
                         seen.append((words[5], words[6]))
                 self.fail("native events failed to drain")
 
+            def ime_poll():
+                for _ in range(80):
+                    result = dll.assisp_poll(token, 0, words, 8)
+                    self.assertEqual(result, 0)
+                    if words[1] == 15:
+                        return tuple(words)
+                self.fail("native IME result did not arrive")
+
             try:
                 self.assertGreater(hwnd, 0)
                 self.assertEqual(commit(1, 71), 0)
@@ -267,6 +304,51 @@ class NativeInput(unittest.TestCase):
                 self.assertEqual(dll.assisp_text_events(token, 0), 0)
                 native(hwnd, 0x0102, ord("D"), 0)
                 self.assertEqual(text_events(), [])
+                self.assertEqual(dll.assisp_ime_events(token, 1), -2)
+                self.assertEqual(dll.assisp_text_events(token, 1), 0)
+                self.assertEqual(dll.assisp_ime_events(token, 1), 0)
+                utf16 = (c_uint16 * 4)(0x6771, 0x4eac, 0xd83d, 0xde42)
+                data = ctypes.create_string_buffer(1024)
+                self.assertEqual(dll.assisp_test_ime_submit(token, utf16, len(utf16)), -2)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, (c_uint16 * 1)(0xd83d), 1), -1)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, (c_uint16 * 400)(*[0x6771]*400), 400), -4)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(commit(3, 72, b"RN\x04\x00z"), -1)
+                self.assertEqual(dll.assisp_test_ime_submit(token, utf16, len(utf16)), 0)
+                event = ime_poll()
+                self.assertEqual(event[5:7], (10, 72))
+                self.assertEqual(dll.assisp_ime_result(token, 71, event[7], data, 1024), -2)
+                self.assertEqual(dll.assisp_ime_result(token, 72, event[7], data, 9), -4)
+                self.assertEqual(dll.assisp_ime_result(token, 72, event[7], data, 1024), 10)
+                self.assertEqual(data.raw[:10], "東京🙂".encode())
+                self.assertEqual(dll.assisp_ime_result(token, 72, event[7], data, 1024), -2)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, utf16, len(utf16)), 0)
+                event = ime_poll()
+                dll.assisp_poll(token, 0, words, 8)
+                self.assertEqual(dll.assisp_ime_result(token, 72, event[7], data, 1024), -2)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(commit(3, 73), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, utf16, len(utf16)), -2)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, utf16, len(utf16)), 0)
+                self.assertEqual(commit(4, 74), 0)
+                self.assertEqual(dll.assisp_poll(token, 0, words, 8), 1)
+                native(hwnd, 0x0286, ord("Z"), 0)  # An IME character cannot duplicate a result.
+                self.assertEqual(text_events(), [])
+                for cp in range(65, 73):
+                    self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                    self.assertEqual(dll.assisp_test_ime_submit(token, (c_uint16 * 1)(cp), 1), 0)
+                self.assertEqual(dll.assisp_test_ime_start(token), 0)
+                self.assertEqual(dll.assisp_test_ime_submit(token, (c_uint16 * 1)(73), 1), -4)
+                for cp in range(65, 73):
+                    event = ime_poll()
+                    self.assertEqual(event[5:7], (1, 74))
+                    self.assertEqual(dll.assisp_ime_result(token, 74, event[7], data, 1024), 1)
+                    self.assertEqual(data.raw[0], cp)
+                self.assertEqual(dll.assisp_poll(token, 0, words, 8), 1)
             finally:
                 self.assertEqual(dll.assisp_close(token), 0)
                 _ctypes.FreeLibrary(dll._handle)

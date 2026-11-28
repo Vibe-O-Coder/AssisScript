@@ -32,15 +32,24 @@ por vez, usando o lock do corpus. `copy_snapshot(source, target)` oferece
 essa cópia com os mesmos limites ao chamador que gerencia o destino
 temporário e sua publicação.
 
-O formato separado permite manter arquivos ASIX 1 existentes ao lado da
-variante segmentada. Para gerar ASIS a partir do corpus de origem, envie
-os lotes novamente em ordem de faixa. A operação reescreve o arquivo
-completo e pode exigir espaço para os dois arquivos. Segmentos imutáveis
-com merge seletivo, compressão, migração automática e testes de perda
-física de energia permanecem pendentes.
+O formato separado permite manter o ASIX 1 e o ASIS lado a lado.
+`migrate-segmented` lê `webassis.asix` e publica `webassis.asis`.
+`migrate-local` lê `webassis.asis` e publica `webassis.asix`.
+As duas direções preservam o arquivo de origem, os IDs, os termos
+normalizados, os ordinais e os offsets. Usam o mesmo lock do corpus
+e validam o formato antes da troca. O código 2 indica cota do destino
+excedida e conserva o índice anteriormente publicado.
+
+A conversão mantém em memória um índice ASIX e uma faixa ASIS
+por vez, além dos buffers do formato. Um ASIS pode exceder a
+capacidade do destino ASIX. Reserve espaço em disco para a origem,
+o destino anterior e o candidato enquanto durar a conversão.
+Merge seletivo, compressão e perda física de energia continuam
+pendentes.
 
 `std/searchsegments.assis` oferece `part_of`, `local_id`, `new_part`,
-`write_header`, `read_header`, `check_end` e `query`.
+`write_header`, `read_header`, `check_end`, `query`, `from_local`
+e `to_local`.
 `query` recebe um `File` posicionado no início, termos UTF-8, modo 1 a 3,
 offset e buffer de `searchindex::Hit`. Um retorno negativo indica falha.
 O [serviço HTTP local](BIBLIOTECA-searchservice.md) usa esse caminho

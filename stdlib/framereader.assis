@@ -270,6 +270,15 @@ public final class Reader{
             self.edit_request=event.request_id;
             return new viewer::Change(12,self.focus);
         }
+        if(event.kind==15){
+            if(event.arg1!=frame.instance() || event.arg0<1 || event.arg0>1024){return none;}
+            if(!self.accept(frame,document,projection,event) || !focused || self.dragging ||
+               !doctree::absent(self.pressed)){return none;}
+            self.editing=new pageedit::Edit(10,0,false);
+            self.edit_anchor=-1;
+            self.edit_request=event.request_id;
+            return new viewer::Change(15,self.focus);
+        }
         if(focused && event.kind==3 && (event.arg1==0 || event.arg1==1)){
             let command:int=0;
             if(event.arg0==8){command=2;}

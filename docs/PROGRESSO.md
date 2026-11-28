@@ -1,6 +1,6 @@
-# Estimativa de conclusão — 3.3.0-alpha.15
+# Estimativa de conclusão — 3.3.0-alpha.17
 
-Data: 29/10/2026. **Conclusão estimada: 100%** (100 pontos de 100).
+Data: 28/11/2026. **Conclusão estimada: 100%** (100 pontos de 100).
 
 Escopo: Conclusão do plano de evolução das fases 0–6, incluindo a trilha funcional e as aplicações A/B/C. Não inclui construir o navegador, HTDL, estilos ou motor de busca.
 
@@ -43,6 +43,7 @@ As etapas F0–F4 estão incorporadas aos critérios: efeitos/ordem superior na 
 | 3.3.0-alpha.15 — IR integral e aceite independente confirmados | 97% (97,0 pontos) | Avaliação desta entrega |
 | 3.3.0-alpha.15 — ARM64 nativo implementado e identidade v1 aplicada; CI nativa pendente | 99% (99,0 pontos) | Avaliação desta entrega |
 | 3.3.0-alpha.15 — Destinos ARM64/macOS e pacote aprovados nativamente â€” plano concluÃ­do | 100% (100 pontos) | Avaliação desta entrega |
+| 3.3.0-alpha.17 — Continuidade alpha.17 das fases 0-6 | 100% (100 pontos) | Avaliação desta entrega |
 
 Cada registro histórico congela seus 35 estados; atualizações futuras não alteram retroativamente esses estados.
 

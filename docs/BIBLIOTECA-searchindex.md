@@ -81,6 +81,9 @@ por HTTP em loopback. O snapshot ASIX é carregado inteiro. Use o
 por vez. A aplicação de lotes exige espaço para a versão antiga e a candidata
 durante a troca. A liberação do lock após kill
 e a preservação do arquivo anterior sob falha de gravação têm testes nativos.
-Migração entre versões, ranking por relevância, crawler, serviço
+A CLI converte entre ASIX 1 e a variante ASIS sob as cotas dos dois
+formatos. [Migração e limites](BIBLIOTECA-searchsegments.md)
+
+Migração para futuras versões, ranking por relevância, crawler, serviço
 remoto, integração no Browser e teste de perda
 física de energia continuam abertos.

@@ -76,6 +76,11 @@ ASSISP_API int32_t assisp_editing_preview(int64_t window, int64_t projection, in
     const int64_t *commands, int64_t count, const uint8_t *text, int64_t length,
     int32_t left, int32_t top, int32_t right, int32_t bottom);
 ASSISP_API int32_t assisp_editing_preview_clear(int64_t window);
+/* Optional IME results. Event 15 has (UTF-8 byte count, document instance).
+   Copy the matching request once, before polling or replacing the projection. */
+ASSISP_API int32_t assisp_ime_events(int64_t window, int32_t enabled);
+ASSISP_API int32_t assisp_ime_result(int64_t window, int64_t document,
+    int64_t request, uint8_t *output, int64_t capacity);
 /* Catalog-reading extension 1: same records and limits, additional roles 12..19. */
 ASSISP_API int64_t assisp_frame_catalog_version(void);
 ASSISP_API int32_t assisp_frame_catalog_commit(int64_t window, int64_t projection, uint32_t background,

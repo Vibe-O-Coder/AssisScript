@@ -133,6 +133,39 @@ public final class Index {
     fn contains(borrow self,doc:int):bool {
         return self.ready && doc>0 && doc<len(self.documents) && self.documents[doc]>0;
     }
+    /// Transfer live rows from a sealed index into an empty destination range.
+    /// Document IDs are shifted together. Quota or state rejection preserves
+    /// every destination document, posting and byte.
+    fn transfer_range(borrow self,borrow mut target:Index,first:int,last:int,destination:int):int {
+        if(!self.ready || !self.sorted || !target.ready){return 5;}
+        if(first<1 || last<first || last>=len(self.documents) || destination<1 ||
+           destination>=len(target.documents) || last-first>=len(target.documents)-destination){return 1;}
+        for(let i:int=destination;i<=destination+last-first;i++){
+            if(target.documents[i]!=0){return 5;}
+        }
+        let rows:int=0;
+        let size:int=0;
+        for(let i:int=0;i<self.count;i++){
+            val row:Posting=self.postings[i];
+            if(row.doc>=first && row.doc<=last){rows++;size+=row.size;}
+        }
+        if(rows>len(target.postings)-target.count || size>len(target.terms)-target.used){return 2;}
+        for(let i:int=first;i<=last;i++){
+            if(self.documents[i]>0){target.documents[destination+i-first]=1;}
+        }
+        if(rows>0 && target.count>0){target.sorted=false;}
+        for(let i:int=0;i<self.count;i++){
+            val row:Posting=self.postings[i];
+            if(row.doc>=first && row.doc<=last){
+                target.postings[target.count]=new Posting(row.hash,destination+row.doc-first,
+                    row.ordinal,row.position,target.used,row.size,1);
+                target.count++;
+                for(let j:int=0;j<row.size;j++){target.terms[target.used+j]=self.terms[row.start+j];}
+                target.used+=row.size;
+            }
+        }
+        return 0;
+    }
     /// Status: 0 success, 1 invalid argument/UTF-8, 2 quota, 3 bad snapshot,
     /// 4 IO or allocation, 5 invalid state. Input is limited to 16 KiB.
     fn upsert(borrow mut self,doc:int,borrow source:slice<byte>):int {

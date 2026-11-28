@@ -42,6 +42,7 @@ def build_sources(output):
     panels = (ROOT/'exemplos/59_page_motion_window.assis').read_text(encoding='utf-8')
     forms = (ROOT/'exemplos/72_local_forms_window.assis').read_text(encoding='utf-8')
     editing = (ROOT/'exemplos/74_editable_forms_window.assis').read_text(encoding='utf-8')
+    ime = editing
     catalog = (ROOT/'exemplos/63_catalog_reader_window.assis').read_text(encoding='utf-8')
     standalone = (ROOT/'exemplos/61_frame_reader_window.assis').read_text(encoding='utf-8')
     reading = replace_once(reading, '\nsafe fn main():int{', CAPTURE+'\nsafe fn main():int{')
@@ -141,9 +142,61 @@ def build_sources(output):
             visual_capture(picture,640,420);assert(file_close(picture)==0);
         }
         print("HTML WINDOW",''')
+    ime = replace_once(ime, '\nsafe fn smoke(', CAPTURE+'''
+platform("windows-x64"){
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_test_control")
+fn test_control(operation:int,value:int):int;
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_test_ime_start")
+fn test_ime_start(window:int):i32;
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_test_ime_submit")
+fn test_ime_submit(window:int,borrow units:*u16,count:int):i32;
+extern("user32.dll","user32.dll","SendMessageW")
+fn test_send(hwnd:int,message:u32,key:u64,flags:int):int;
+}
+safe fn wait_kind(borrow mut window:window::Window,kind:int):window::Event{
+    for(let i:int=0;i<64;i++){
+        val event:window::Event=window.poll(0);
+        if(event.status!=0 || event.kind==kind){return event;}
+    }
+    return new window::Event(-6,0,0,0,0,0,0);
+}
+safe fn verify_ime(borrow mut session:framehost::Session,borrow mut window:window::Window,
+        policy:reader::Preferences):int{
+    val token:int=window.platform_token();
+    unsafe{val hwnd:int=test_control(4,token);assert(hwnd!=0);test_send(hwnd,u32(256),u64(9),1);}
+    val key:window::Event=wait_kind(window,3);
+    assert(key.status==0 && key.arg0==9 && session.dispatch(1,key).kind==1);
+    assert(session.reflow(640,400,0,131072,0,true,policy,pagepresent::measure)==0);
+    assert(session.publish_reflow(window)==0 && window.present()==0);
+    {own picture:File=file_open("ime-before.raw",1);assert(picture!=null);
+     visual_capture(picture,640,400);assert(file_close(picture)==0);}
+    own units:*u16=alloc<u16>(4);
+    units[0]=u16(26481);units[1]=u16(20140);units[2]=u16(55357);units[3]=u16(56898);
+    unsafe{assert(test_ime_start(token)==i32(0) && test_ime_submit(token,units,4)==i32(0));}
+    val event:window::Event=wait_kind(window,15);
+    assert(event.status==0 && event.arg1==1);
+    val commit:viewer::Change=session.dispatch(2,event);
+    assert(commit.kind==15 && len(session.snapshot().fields.value(commit.node))==0);
+    own result:pageime::Result=try_new pageime::Result(window,event);
+    assert(result!=null && result.status()==10);
+    assert(session.paste_field(2,event.request_id,commit.node,640,400,0,131072,policy,pagepresent::measure,result.data())==0);
+    assert(len(session.snapshot().fields.value(commit.node))==0);
+    assert(session.publish_reflow(window)==0 && window.present()==0);
+    borrow displayed:slice<byte>=session.snapshot().fields.value(commit.node);
+    borrow expected:slice<byte>=utf8("東京🙂");
+    assert(len(displayed)==len(expected));
+    for(let i:int=0;i<len(expected);i++){assert(displayed[i]==expected[i]);}
+    {own picture:File=file_open("ime-confirmed.raw",1);assert(picture!=null);
+     visual_capture(picture,640,400);assert(file_close(picture)==0);}
+    print("IME WINDOW",session.snapshot().frame.version(),len(displayed));
+    return 0;
+}
+safe fn smoke(''')
+    ime = replace_once(ime, 'val code:int=smoke(session,window,policy);',
+                       'val code:int=verify_ime(session,window,policy);')
     paths = []
     for name, source in [('reading', reading), ('panels', panels), ('forms', forms), ('editing', editing),
-                         ('standalone', standalone), ('catalog', catalog)]:
+                         ('standalone', standalone), ('catalog', catalog), ('ime', ime)]:
         path = output/f'{name}.assis'
         path.write_text(source, encoding='utf-8', newline='\n')
         paths.append(path)
@@ -177,6 +230,7 @@ def main():
              'editing-initial': (640,400), 'editing-200': (640,400),
              'editing-drag': (640,400), 'editing-preview': (640,400), 'editing-cancelled': (640,400),
              'standalone-100': (640,420), 'standalone-200': (640,420),
+             'ime-before': (640,400), 'ime-confirmed': (640,400),
              'html-imported': (640,420), 'html-fragment': (640,420)}
     if not worker:
         paths = [path for path in paths if path.stem != 'reading']
@@ -201,7 +255,8 @@ def main():
                                  capture_output=True, text=True, timeout=30)
             expected = {'reading': 'FRAME WORKER WINDOW 2 11', 'panels': 'MOTION FRAME 2 10',
                         'forms': 'FORMS WINDOW 3 1', 'editing': 'EDITABLE FORM 4',
-                        'standalone': 'READING FRAME 2 6', 'catalog': 'HTML WINDOW 2 9'}[path.stem]
+                        'standalone': 'READING FRAME 2 6', 'catalog': 'HTML WINDOW 2 9',
+                        'ime': 'IME WINDOW 3 10'}[path.stem]
             assert (run.returncode, run.stdout.strip(), run.stderr) == (0, expected, ''), (
                 path.stem, run.returncode, run.stdout, run.stderr)
             runs[mode][path.stem] = dict(stdout=run.stdout.strip(), stderr=run.stderr, sha256=sha(binary))
@@ -220,6 +275,7 @@ def main():
     edit_drag = ImageChops.difference(images['editing-200'], images['editing-drag']).getbbox()
     edit_preview = ImageChops.difference(images['editing-200'], images['editing-preview']).getbbox()
     html_fragment = ImageChops.difference(images['html-imported'], images['html-fragment']).getbbox()
+    ime_input = ImageChops.difference(images['ime-before'], images['ime-confirmed']).getbbox()
     assert panels and panels[2] <= 240
     assert checkbox and checkbox[0] >= 24 and checkbox[2] <= 64 and checkbox[3] < 180
     assert form_zoom and form_zoom[1] < 100 and form_zoom[3] >= 339
@@ -228,10 +284,11 @@ def main():
     assert edit_drag and edit_drag[1] > 50
     assert edit_preview and 100 < edit_preview[1] < edit_preview[3] < 200
     assert html_fragment and html_fragment[1] < 100
+    assert ime_input and 100 < ime_input[1] < ime_input[3] < 200
     assert modes['optimized']['editing-200'] == modes['optimized']['editing-cancelled']
     difference_boxes = dict(panels=panels, checkbox=checkbox, form_zoom=form_zoom, edit_zoom=edit_zoom,
                             reading_zoom=reading_zoom, edit_drag=edit_drag,
-                            edit_preview=edit_preview, html_fragment=html_fragment)
+                            edit_preview=edit_preview, html_fragment=html_fragment, ime_input=ime_input)
     if worker:
         counter = ImageChops.difference(images['reading-100'], images['reading-counter']).getbbox()
         zoom = ImageChops.difference(images['reading-100'], images['reading-200']).getbbox()

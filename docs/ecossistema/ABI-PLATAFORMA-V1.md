@@ -187,3 +187,16 @@ a prévia. A pintura a exibe enquanto a superfície e a projeção MSAA
 publicadas continuam disponíveis para recuperação. `assisp_editing_preview_clear`,
 perda de foco, perda de captura, resize, publicação seguinte e fechamento
 encerram a prévia. Executáveis que usarem a função exigem a DLL atualizada.
+
+## Extensão de confirmação IME
+
+`assisp_ime_events` ativa o evento 15 para janelas que já solicitaram
+eventos de texto. O evento transporta tamanho UTF-8 e instância. O
+shell lê até 1.024 bytes com `assisp_ime_result`, usando a instância
+e o identificador do evento. A função copia para o buffer emprestado
+e consome a entrega. Uma próxima consulta de evento, mudança de
+projeção, perda de foco ou fechamento revoga a entrega em aberto.
+A fila possui oito resultados por janela. Erros de comprimento,
+UTF-16 inválido ou falta de espaço recusam o lote completo. A DLL
+usa Imm32 do Windows para posição do pré-edit e leitura do resultado.
+[Perfil e uso](../BIBLIOTECA-pageime.md)

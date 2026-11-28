@@ -8,7 +8,7 @@ AssisScript es un lenguaje nativo experimental y la base de un proyecto de **nue
 
 La implementación usa asistencia de IA (**GPT-6.1 Sol, razonamiento Extra Alto**). La idea, dirección y estructura fueron concebidas por humanos, con ayuda de IA para sugerencias. La revisión y las decisiones permanecen bajo dirección humana.
 
-Versión de desarrollo **3.3.0-alpha.16**. Consulte el [informe de validación](docs/relatorios/2026-11-27-ecossistema-alpha16.md) y el [progreso del ecosistema](docs/ecossistema/PROGRESSO.md).
+Versión de desarrollo **3.3.0-alpha.17**. Consulte el [informe de validación](docs/relatorios/2026-11-28-ime-migracao-alpha17.md) y el [progreso del ecosistema](docs/ecossistema/PROGRESSO.md).
 
 Versión para pruebas: consulte la [guía Windows/Linux](docs/TESTES-GITHUB.md) para descargar la rama `testing/alpha15` y registrar resultados. La publicación conserva el estado experimental y las limitaciones documentadas.
 

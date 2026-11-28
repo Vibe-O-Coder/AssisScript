@@ -403,8 +403,9 @@ class PlatformWindow(base.Evolution):
         binary = self.temp/'absent.exe'
         result = self.invoke('build',source,'-o',binary)
         self.assertEqual(result.returncode,0,result.stderr)
-        environment = dict(os.environ, PATH=self.saved_path)
-        result = subprocess.run([str(binary)],env=environment,capture_output=True,timeout=10)
+        system = Path(os.environ['SystemRoot']) / 'System32'
+        environment = dict(os.environ, PATH=str(system))
+        result = subprocess.run([str(binary)],cwd=self.temp,env=environment,capture_output=True,timeout=10)
         self.assertEqual((result.returncode,result.stdout,result.stderr),(0xc0000135,b'',b''))
 
     def test_wrapper_negotiates_abi_before_open_and_reports_optional_unavailable(self):

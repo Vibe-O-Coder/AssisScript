@@ -1,5 +1,5 @@
 {
-  "version": "3.3.0-alpha.16",
+  "version": "3.3.0-alpha.17",
   "libraries": [
     {
       "name": "math",
@@ -536,6 +536,15 @@
       "dependencies": [
         "htdl",
         "parse"
+      ]
+    },
+    {
+      "name": "pageime",
+      "required": false,
+      "doc": "BIBLIOTECA-pageime.md",
+      "description": "Confirmação limitada de composição IME em formulários locais.",
+      "dependencies": [
+        "window"
       ]
     }
   ]

@@ -200,10 +200,12 @@ jobs:
           name: link-audit-windows
           path: docs/build-audit-windows.json
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: windows-validation
           path: |
             build/review-tests/windows-release.json
+            build/review-tests/windows-release-*.log
             build/review-tests/examples-windows.json
             build/review-tests/native-windows.log
             build/review-tests/node-windows.log

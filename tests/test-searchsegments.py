@@ -210,6 +210,8 @@ class Acceptance:
                 self.execute("apply-segmented", data=b"1\tconcurrent\n", code=8)
                 self.execute("backup-segmented", code=8)
                 self.execute("restore-segmented", code=8)
+                self.execute("migrate-segmented", code=8)
+                self.execute("migrate-local", code=8)
             finally:
                 writer.kill()
                 writer.communicate(timeout=8)
@@ -218,6 +220,111 @@ class Acceptance:
         self.execute("apply-segmented", data=b"1\tfinal\n4097\n")
         self.assertEqual(self.execute("query-segmented", "and", "final"), b"1 1 0\n")
         self.assertFalse(pending.exists())
+
+    def test_migration_roundtrip_preserves_postings_offsets_and_empty_documents(self):
+        corpus = "1\tlua eco\n4096\tCafé lua eco\n4097\t-- lua eco\n65535\t---\n".encode()
+        legacy = self.folder / "webassis.asix"
+        self.execute("build", data=corpus)
+        original = legacy.read_bytes()
+        self.execute("build-segmented", data=corpus)
+        model = self.bundle.read_bytes()
+        self.execute("build-segmented", data=b"1\tprevious\n")
+        (self.folder / "webassis.asis.pending").write_bytes(b"stopped migration")
+        self.execute("migrate-segmented")
+        self.assertEqual(self.bundle.read_bytes(), model)
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(model_parts(model)[-1][:2], ((4095,), []))
+        expected = b"1 1 0\n4096 1 6\n4097 1 3\n"
+        self.assertEqual(self.execute("query-segmented", "phrase", "lua eco"), expected)
+        self.execute("build", data=b"1\treplace destination\n")
+        self.execute("migrate-local")
+        self.assertEqual(legacy.read_bytes(), original)
+        self.assertEqual(self.bundle.read_bytes(), model)
+        self.assertEqual(self.execute("query", "phrase", "lua eco"), expected)
+        self.evidence["migrationAsixSha256"] = digest(original)
+        self.evidence["migrationAsisSha256"] = digest(model)
+
+    def test_killed_migration_preserves_destination_and_releases_lock(self):
+        source = ROOT / "exemplos/71_search_index.assis"
+        program = source.read_text(encoding="utf-8")
+        commit = "    return publish(pending,segmented,backup,status);"
+        self.assertEqual(program.count(commit), 1)
+        # Pause after flushing the converted bytes, before replacing the live file.
+        pause = """
+    if(migrate && status==0){
+        if(file_sync(pending)!=0){return 4;}
+        own barrier:cli::Stdin=try_new cli::Stdin(8);
+        if(barrier==null){return 4;}
+        barrier.readln();
+    }
+"""
+        fixture = self.folder / "pause-before-publish.assis"
+        fixture.write_text(program.replace(commit, pause + commit), encoding="utf-8")
+        binary = self.folder / f"pause-before-publish{SUFFIX}"
+        built = subprocess.run([COMPILER, "build", fixture, "--safe", *self.flags,
+                                "-o", binary], cwd=ROOT, capture_output=True, timeout=60)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        legacy = self.folder / "webassis.asix"
+        self.execute("build", data=b"1\tlua eco\n4097\tlua\n")
+        original = legacy.read_bytes()
+        self.execute("build-segmented", data=b"3\tantiga\n")
+        previous = self.bundle.read_bytes()
+        self.execute("migrate-segmented")
+        expected = self.bundle.read_bytes()
+        self.bundle.write_bytes(previous)
+        pending = self.folder / "webassis.asis.pending"
+        with subprocess.Popen([binary, "migrate-segmented"], cwd=self.folder,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE) as process:
+            try:
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline and process.poll() is None:
+                    if pending.exists() and pending.stat().st_size == len(expected):
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("migration did not stage the complete snapshot")
+                self.assertEqual(self.execute("query-segmented", "and", "antiga"), b"3 1 0\n")
+                self.execute("migrate-segmented", code=8)
+            finally:
+                process.kill()
+                process.communicate(timeout=8)
+        self.assertEqual(pending.read_bytes(), expected)
+        self.assertEqual((legacy.read_bytes(), self.bundle.read_bytes()), (original, previous))
+        self.execute("migrate-segmented")
+        self.assertEqual((legacy.read_bytes(), self.bundle.read_bytes()), (original, expected))
+        self.assertFalse(pending.exists())
+        self.evidence["killedMigrationCandidateSha256"] = digest(expected)
+
+    def test_migration_corruption_and_quotas_preserve_destination(self):
+        legacy = self.folder / "webassis.asix"
+        self.execute("build", data=b"9\tkeep legacy\n")
+        self.execute("build-segmented", data=b"4097\tkeep segments\n")
+        original = legacy.read_bytes()
+        saved = self.bundle.read_bytes()
+        legacy.write_bytes(original + b"trailing bytes")
+        self.execute("migrate-segmented", code=3)
+        self.assertEqual(self.bundle.read_bytes(), saved)
+        legacy.write_bytes(original)
+        self.bundle.write_bytes(saved[:-1])
+        self.execute("migrate-local", code=3)
+        self.assertEqual(legacy.read_bytes(), original)
+        self.bundle.write_bytes(saved)
+
+        payload = b" ".join([b"t" * 120] * 100)
+        corpus = lambda ids: b"".join(str(doc).encode() + b"\t" + payload + b"\n" for doc in ids)
+        self.execute("build", data=corpus(range(1, 352)))
+        too_dense = legacy.read_bytes()
+        self.execute("migrate-segmented", code=2)
+        self.assertEqual((legacy.read_bytes(), self.bundle.read_bytes()), (too_dense, saved))
+        legacy.write_bytes(original)
+        self.execute("build-segmented", data=corpus(
+            part*4096 + i for part in range(3) for i in range(1, 251)))
+        too_large = self.bundle.read_bytes()
+        self.execute("migrate-local", code=2)
+        self.assertEqual((legacy.read_bytes(), self.bundle.read_bytes()), (original, too_large))
+        for suffix in ("asix", "asis"):
+            self.assertFalse((self.folder / f"webassis.{suffix}.pending").exists())
 
     def test_htdl_source_within_a_segment(self):
         htdl = (b"<div type=document version=0.1 lang=en><div type=head>"
