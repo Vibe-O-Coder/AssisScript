@@ -134,13 +134,44 @@ class StdlibCore(unittest.TestCase):
         self.assertEqual(built.returncode, 0, built.stderr)
         result = subprocess.run([str(program), 'primeiro', 'segundo'], input='um\r\ndois\n\ntres', capture_output=True, text=True,
                                 encoding='utf-8', env={**os.environ, 'ASSIS_IO_TESTE': 'olá mundo'}, timeout=30)
-        import sys
-        environment = 'false \n' if sys.platform == 'darwin' else 'true olá mundo\n'  # env ainda não existe no macOS
         self.assertEqual((result.returncode, result.stdout),
-                         (0, '3\narg primeiro\nfalse\n' + environment + 'false\nfalse\n1 um\n2 dois\n3 \n4 tres\n'))
+                         (0, '3\narg primeiro\nfalse\ntrue olá mundo\nfalse\nfalse\n1 um\n2 dois\n3 \n4 tres\n'))
         for target in ('windows-x64', 'linux-arm64', 'macos-arm64'):
             with self.subTest(target=target):
                 cross = self.invoke('build', file, '--target', target, '-o', self.temp / f'io-{target}')
+                self.assertEqual(cross.returncode, 0, cross.stderr)
+
+    def test_io_exit_code(self):
+        file = self.source('import "std/io.assis";\n'
+                           'fn sair(codigo: int) { print("antes"); io::exit(codigo); print("depois"); }\n'
+                           'fn main() { sair(7); print("nunca"); }')
+        program = self.temp / 'exit-program'
+        built = self.invoke('build', file, '-o', program)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        result = subprocess.run([str(program)], capture_output=True, text=True, timeout=30)
+        self.assertEqual((result.returncode, result.stdout), (7, 'antes\n'))
+        for target in ('windows-x64', 'linux-arm64', 'macos-arm64', 'macos-x64'):
+            with self.subTest(target=target):
+                cross = self.invoke('build', file, '--target', target, '-o', self.temp / f'exit-{target}')
+                self.assertEqual(cross.returncode, 0, cross.stderr)
+
+    def test_system_random(self):
+        file = self.source('import "std/random.assis";\n'
+                           'fn main() { own a: *byte = alloc<byte>(4096); print(random::system_fill(a, 4096), random::system_fill(a, -1));'
+                           ' let seen = new Array<int>(); for (i in 0..256) { seen.push(0); }'
+                           ' for (i in 0..4096) { seen[int(a[i])] = seen[int(a[i])] + 1; }'
+                           ' let distinct = 0; for (i in 0..256) { if (seen[i] > 0) { distinct++; } }'
+                           ' print(distinct > 240, random::system_u64() != random::system_u64());'
+                           ' let ok = true; for (i in 0..2000) { val r = random::system_range(-3, 4); if (r < -3 || r >= 4) { ok = false; } } print(ok); }',
+                           'system-random.assis')
+        program = self.temp / 'system-random'
+        built = self.invoke('build', file, '-o', program)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        first = subprocess.run([str(program)], capture_output=True, text=True, timeout=30)
+        self.assertEqual((first.returncode, first.stdout), (0, 'true false\ntrue true\ntrue\n'))
+        for target in ('windows-x64', 'linux-arm64', 'macos-arm64', 'macos-x64'):
+            with self.subTest(target=target):
+                cross = self.invoke('build', file, '--target', target, '-o', self.temp / f'system-random-{target}')
                 self.assertEqual(cross.returncode, 0, cross.stderr)
 
     def test_list_operations(self):

@@ -40,6 +40,34 @@ fn main() {
 ```
 
 `clock_seed()` é previsível para quem sabe a hora em que o programa rodou:
-serve para jogos e simulações, nunca para senhas, tokens ou chaves. Ainda não
-há fonte de aleatoriedade do sistema operacional (`getrandom`/`BCryptGenRandom`);
-ela exige um intrínseco novo no runtime.
+serve para jogos e simulações, nunca para senhas, tokens ou chaves.
+
+## Aleatoriedade do sistema
+
+Para segredos (senhas, tokens, chaves, identificadores de sessão), use o
+gerador seguro do sistema operacional: `getrandom` no Linux,
+`BCryptGenRandom` no Windows e `arc4random_buf` no macOS.
+
+| Função | Resultado |
+|---|---|
+| `system_fill(out, n)` | Preenche `out[0..n)`; `false` se `n < 0` ou se o sistema falhou. |
+| `system_u64()` | 64 bits seguros. Interrompe o programa se o sistema não tiver aleatoriedade, em vez de devolver um valor previsível. |
+| `system_range(low, high)` | Inteiro uniforme em `[low, high)`, sem viés de módulo. |
+
+```assis
+import "std/random.assis";
+import "std/codec.assis";
+import "std/unicode.assis";
+
+fn main() {
+    own dados: *byte = alloc<byte>(16);
+    if (!random::system_fill(dados, 16)) { return; }
+    own token = codec::hex_encode(slice_of(dados, 0, 16));
+    print(token);
+    own rng = new random::Random(random::system_u64());   // semente imprevisível
+    print(rng.range(1, 7));
+}
+```
+
+Essas funções chamam a biblioteca C do sistema; programas que importam
+`std/random` mas usam só `Random` e `clock_seed` continuam sem libc no Linux.

@@ -5,6 +5,31 @@ static int native_import(char *library,char *symbol){
     if(native_imports.n>=1024)fatal("limite de 1024 imports C excedido");
     NativeImport *p=mem(sizeof(*p));p->library=library;p->symbol=symbol;p->label=new_label();push(&native_imports,p);return p->label;
 }
+/* Externs are imported only when some code reachable from main can call them,
+ * so importing a module whose unused functions wrap libc (std/io, std/entropy)
+ * keeps the program freestanding. Conservative roots: main, every method
+ * (dispatch, drop, closures) and every C callback; tests and page builds keep
+ * every extern. An unreached extern stub traps if ever entered. */
+static void reach_function(Function *f,Vec *work){if(f&&!f->reached){f->reached=true;push(work,f);}}
+static void reach_node(Node *n,Vec *work){
+    if(!n)return;if(n->fn)reach_function(n->fn,work);
+    reach_node(n->a,work);reach_node(n->b,work);reach_node(n->c,work);reach_node(n->step,work);
+    for(int i=0;i<n->items.n;i++)reach_node(n->items.v[i],work);
+}
+static void prepare_foreign_reach(void){
+    bool every=test_driver||target_page||!main_function;Vec work={0};
+    /* Ambiguity is a declaration error, reached or not. */
+    if(!target_windows)for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(!f->foreign)continue;
+        for(int j=i+1;j<all_functions.n;j++){Function *g=all_functions.v[j];if(g->foreign&&same(f->foreign_symbol,g->foreign_symbol)&&!same(f->foreign_library[0],g->foreign_library[0]))fatal("ELF: símbolo C ambíguo em bibliotecas diferentes: %s",f->foreign_symbol);}}
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->reached=false;}
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(every||f==main_function||f->owner||f->callback)reach_function(f,&work);}
+    while(work.n){
+        Function *f=work.v[--work.n];reach_node(f->body,&work);reach_function(f->generic,&work);
+        for(int i=0;i<all_functions.n;i++){Function *g=all_functions.v[i];if(g->generic==f)reach_function(g,&work);}
+    }
+    free(work.v);
+}
+static int foreign_import(Function *f,char *library){return f->reached?native_import(library,f->foreign_symbol):-1;}
 static void import_slot(int label,size_t offset){Label *l=labels.v[label];l->defined=true;l->section=2;l->position=offset;}
 static void c_reg_from_rax(unsigned reg){u8(&code,reg>=8?0x49:0x48);u8(&code,0x89);u8(&code,0xc0+(reg&7));}
 static void c_rax_from_reg(unsigned reg){u8(&code,reg>=8?0x4c:0x48);u8(&code,0x89);u8(&code,0xc0+(reg&7)*8);}
@@ -21,6 +46,7 @@ static int c_locations(Function *f,int *locations){
     }return stack;
 }
 static void emit_c_import(Function *f){
+    if(f->import_label<0){INS(0x0f,0x0b);return;}
     int locations[64],stack=c_locations(f,locations);unsigned reserve=(unsigned)((target_windows?32:0)+stack*8);reserve=(reserve+15)&~15u;
     INS(0x55,0x48,0x89,0xe5,0x48,0x83,0xe4,0xf0,0x48,0x81,0xec);u32(&code,reserve);
     for(int i=0;i<f->params.n;i++){
