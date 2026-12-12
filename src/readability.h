@@ -37,7 +37,7 @@ static bool readability_legacy(Node *n){
     if(n->kind==N_FREE||n->kind==N_DEFER||n->kind==N_UNSAFE)return true;
     if(n->kind==N_UNARY&&(n->op=='&'||n->op=='*'))return true;
     if(n->kind==N_BUILTIN&&(n->op==T_TEXT||n->op==T_BYTES||n->op==T_C_CALLBACK))return true;
-    if(n->kind==N_LET&&!n->ownership&&!n->inferred_type&&n->op!=T_CONST&&(n->decl.depth||readability_resource(n->decl)||(equal_type(n->decl,type_str)&&!n->immutable)))return true;
+    if(n->kind==N_LET&&!n->ownership&&!n->inferred_type&&n->op!=T_CONST&&!string_type(n->decl)&&!owned_array_type(n->decl)&&(n->decl.depth||readability_resource(n->decl)||(equal_type(n->decl,type_str)&&!n->immutable)))return true;
     if(readability_legacy(n->a)||readability_legacy(n->b)||readability_legacy(n->c)||readability_legacy(n->step))return true;
     for(int i=0;i<n->items.n;i++)if(readability_legacy(n->items.v[i]))return true;
     return false;

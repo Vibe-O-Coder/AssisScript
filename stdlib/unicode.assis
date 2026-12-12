@@ -113,6 +113,68 @@ public final class String {
 
     fn as_slice(borrow self):borrow(self) slice<byte>{return slice_of(self.data,0,self.count);}
 
+    // Métodos usados por `+`, `+=`, `==` e "${...}" (o compilador gera as
+    // chamadas). Também servem para montar texto à mão.
+
+    /// Acrescenta texto UTF-8 válido; texto inválido encerra com erro.
+    fn push(borrow mut self, borrow data: slice<byte>): void { assert(self.append(data)); }
+    /// Acrescenta o inteiro em decimal.
+    fn push_int(borrow mut self, value: int): void { self.append_int(value); }
+    /// Acrescenta "true" ou "false".
+    fn push_bool(borrow mut self, value: bool): void { if (value) { self.push("true"); } else { self.push("false"); } }
+    /// Cópia independente do texto.
+    fn copy(borrow self): String {
+        let out = new String();
+        out.push(self.as_slice());
+        return out;
+    }
+    /// true se os bytes são iguais aos de other.
+    fn equals(borrow self, borrow other: slice<byte>): bool {
+        if (self.count != len(other)) { return false; }
+        for (i in 0..self.count) { if (self.data[i] != other[i]) { return false; } }
+        return true;
+    }
+    /// Ordem byte a byte (igual à ordem de code points): -1, 0 ou 1.
+    fn compare(borrow self, borrow other: slice<byte>): int {
+        let n = self.count; if (len(other) < n) { n = len(other); }
+        for (i in 0..n) {
+            if (self.data[i] < other[i]) { return -1; }
+            if (self.data[i] > other[i]) { return 1; }
+        }
+        if (self.count < len(other)) { return -1; }
+        if (self.count > len(other)) { return 1; }
+        return 0;
+    }
+    /// Primeiro offset de part, ou -1.
+    fn find(borrow self, borrow part: slice<byte>): int {
+        if (len(part) == 0) { return 0; }
+        let i = 0;
+        while (i + len(part) <= self.count) {
+            let same = true;
+            for (j in 0..len(part)) { if (self.data[i + j] != part[j]) { same = false; break; } }
+            if (same) { return i; }
+            i++;
+        }
+        return -1;
+    }
+    /// true se part aparece no texto.
+    fn contains(borrow self, borrow part: slice<byte>): bool { return self.find(part) >= 0; }
+    /// true se o texto começa com prefix.
+    fn starts_with(borrow self, borrow prefix: slice<byte>): bool {
+        if (len(prefix) > self.count) { return false; }
+        for (i in 0..len(prefix)) { if (self.data[i] != prefix[i]) { return false; } }
+        return true;
+    }
+    /// true se o texto termina com suffix.
+    fn ends_with(borrow self, borrow suffix: slice<byte>): bool {
+        if (len(suffix) > self.count) { return false; }
+        val start = self.count - len(suffix);
+        for (i in 0..len(suffix)) { if (self.data[start + i] != suffix[i]) { return false; } }
+        return true;
+    }
+    /// true se o texto está vazio.
+    fn is_empty(borrow self): bool { return self.count == 0; }
+
     /// Recorte por offset de bytes; exige fronteiras UTF-8. Empréstimo conserva
     /// a origem, bloqueia mutação/liberação do texto até o fim de seu escopo.
     fn slice_range(borrow self,start:int,count:int):borrow(self) slice<byte> {

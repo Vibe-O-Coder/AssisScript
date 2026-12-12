@@ -6,7 +6,7 @@ enum {
     T_BREAK,T_CONTINUE,T_ALLOC,T_LEN,T_EQ,T_NE,T_LE,T_GE,T_AND,T_OR,T_SHL,T_SHR,
     T_ADDSET,T_SUBSET,T_MULSET,T_DIVSET,T_MODSET,T_ANDSET,T_ORSET,T_XORSET,T_SHLSET,T_SHRSET,T_IMPORT,T_FILE_END,
     T_INC,T_DEC,T_YURI,T_BODY,T_STRUCT,T_BUFFER,T_TRY_BUFFER,T_ASSERT,T_BYTES,T_OWN,T_BORROW,T_MUT,T_MOVE,T_DEFER,T_DIV,T_FOR,T_READ,T_NOW,T_SAFE,T_UNSAFE,
-    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT
+    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT,T_INTERP
 };
 typedef struct { const char *name; int kind; } Word;
 static const Word words[]={
@@ -41,7 +41,7 @@ static bool diagnostic_has(const char *message,const char *const *words){
     return false;
 }
 static const char *diagnostic_code(const char *message){
-    static const char *const syntax[]={"caractere inesperado","no topo use","aninhad","literal de texto não terminad","comentário não terminad",NULL};
+    static const char *const syntax[]={"caractere inesperado","no topo use","aninhad","literal de texto não terminad","comentário não terminad","interpolação",NULL};
     static const char *const safety[]={"safe","pure","unsafe","efeito",NULL};
     static const char *const ownership[]={"borrow","own ","own,","own)","empréstimo","emprestad","movid","liberad","exclusiv","escapar","captura","proprietário",NULL};
     static const char *const names[]={"desconhecid","não declarad","inexistente","módulo não encontrado","importação","duplicad","privad","alias de pacote",NULL};
@@ -56,6 +56,8 @@ static const char *diagnostic_code(const char *message){
 static const char *diagnostic_hint(const char *message){
     const char *code=diagnostic_code(message);
     if(strstr(message,"módulo não encontrado"))return "Confira o caminho relativo ao arquivo importador e as bibliotecas instaladas. Use -I pasta para bibliotecas externas.";
+    if(strstr(message,"texto montado"))return "Declare antes: val texto = \"...${x}...\"; e use texto na condição. Assim o texto é montado uma vez, na ordem certa.";
+    if(strstr(message,"interpolação"))return "Cada ${ precisa de um } na mesma linha, com uma expressão dentro: \"total: ${n}\". Para escrever ${ literal use \\${.";
     if(strstr(message,"não declarada")||strstr(message,"desconhecida"))return "Confira a grafia e importe a biblioteca com import \"std/nome.assis\";. Declare variáveis antes do uso.";
     if(strcmp(code,"A100")==0){
         if(strstr(message,"esperado ;"))return "Termine a instrução anterior com ponto e vírgula (;).";
@@ -65,7 +67,7 @@ static const char *diagnostic_hint(const char *message){
         return "Confira a sintaxe perto do ponto indicado: parênteses, chaves, vírgulas e ponto e vírgula. Veja docs/guia/REFERENCIA-RAPIDA.md.";
     }
     if(strcmp(code,"A300")==0){
-        if(strstr(message,"text"))return "Em código safe, text ainda não entra em assinaturas, campos nem coleções. Use slice<byte> em parâmetros, unicode::String como dono, ou isole o trecho em unsafe { ... }.";
+        if(strstr(message,"text"))return "Em código safe, text ainda não entra em assinaturas, campos nem coleções. Use String (texto com dono, sem import) ou slice<byte> em parâmetros, ou isole o trecho em unsafe { ... }.";
         return "Código safe só chama funções safe ou pure. Corrija a causa indicada, isole a chamada em unsafe { ... } ou declare a função como unsafe fn.";
     }
     if(strcmp(code,"A400")==0){
@@ -120,9 +122,20 @@ static int digit(unsigned char c) {
     if(c>='0'&&c<='9')return c-'0'; if(c>='a'&&c<='f')return c-'a'+10;
     if(c>='A'&&c<='F')return c-'A'+10; return -1;
 }
-static void lex(void) {
-    char *p=source;int line=1,col=1;
+/* "a ${x} b" becomes T_INTERP ( "a " , x , " b" ): the parser builds one
+ * interpolation node and the checker lowers it to String pushes. Nested lexing
+ * stops at the `}` that closes the `${`. `\$` writes a literal dollar sign. */
+static Token *lex_token(Token *origin,int kind,const char *text){Token *t=mem(sizeof(*t));*t=*origin;t->kind=kind;t->text=(char*)text;t->str=NULL;t->len=0;return t;}
+static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested);
+static void lex(void){char *p=source;int line=1,col=1;lex_tokens(&p,&line,&col,false);
+    Token *t=mem(sizeof(*t));t->kind=T_EOF;t->text="fim do arquivo";t->line=line;t->col=col;t->at=p;t->file=current_source;push(&tokens,t);}
+static int lex_nesting;
+static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
+    char *p=*pp;int line=*line_io,col=*col_io,braces=0;
     while(*p) {
+        if(nested&&*p=='}'&&!braces){p++;col++;*pp=p;*line_io=line;*col_io=col;return;}
+        if(nested&&*p=='{')braces++;
+        if(nested&&*p=='}')braces--;
         if(isspace((unsigned char)*p)){if(*p=='\n'){line++;col=1;}else col++;p++;continue;}
         if((p[0]=='/'&&p[1]=='/')){while(*p&&*p!='\n'){p++;col++;}continue;}
         Token *t=mem(sizeof(*t));t->line=line;t->col=col;t->at=p;t->file=current_source;
@@ -179,15 +192,24 @@ static void lex(void) {
             if(*p!='\'')error(t,"literal de caractere exige exatamente um byte; use texto UTF-8 para Unicode");p++;col++;
             t->kind=T_CHAR;t->number=value;t->text=copy(begin,(size_t)(p-begin));
         } else if(*p=='"') {
-            char *begin=p++;col++;size_t cap=64,n=0;char *str=mem(cap);
+            char *begin=p++;col++;size_t cap=64,n=0;char *str=mem(cap);bool interpolated=false;int parts=0;Token *piece=t;
             while(*p&&*p!='"') {
+                if((*p=='\n'||*p=='\r')&&lex_nesting)error(t,"interpolação ${ sem } de fechamento antes do fim da linha");
                 if(*p=='\n'||*p=='\r')error(t,"texto sem fechamento; use \\n");
+                if(p[0]=='$'&&p[1]=='{'){
+                    if(!interpolated){interpolated=true;push(&tokens,lex_token(t,T_INTERP,copy(begin,1)));push(&tokens,lex_token(t,'(',"("));}
+                    if(n){Token *lit=lex_token(piece,T_STR,NULL);str[n]=0;lit->str=str;lit->len=n;lit->text=copy("\"\"",2);if(parts++)push(&tokens,lex_token(t,',',","));push(&tokens,lit);str=mem(cap=64);n=0;}
+                    p+=2;col+=2;if(parts++)push(&tokens,lex_token(t,',',","));
+                    int before=tokens.n;lex_nesting++;lex_tokens(&p,&line,&col,true);lex_nesting--;
+                    if(tokens.n==before)error(t,"interpolação ${} vazia");
+                    piece=mem(sizeof(*piece));*piece=*t;piece->line=line;piece->col=col;piece->at=p;continue;
+                }
                 unsigned char c=(unsigned char)*p++;col++;
                 unsigned char bytes[4];int count=1;bytes[0]=c;
                 if(c=='\\') {
                     if(!*p)error(t,"escape incompleto");c=(unsigned char)*p++;col++;
                     if(c=='n')bytes[0]='\n';else if(c=='r')bytes[0]='\r';else if(c=='t')bytes[0]='\t';
-                    else if(c=='0')bytes[0]=0;else if(c=='"'||c=='\\')bytes[0]=c;
+                    else if(c=='0')bytes[0]=0;else if(c=='"'||c=='\\'||c=='$')bytes[0]=c;
                     else if(c=='x'||c=='u') {
                         int len=c=='x'?2:4;unsigned cp=0;
                         for(int i=0;i<len;i++){if(!*p||digit((unsigned char)*p)<0)error(t,"escape hexadecimal inválido");cp=cp*16+(unsigned)digit((unsigned char)*p++);col++;}
@@ -201,6 +223,10 @@ static void lex(void) {
                 for(int i=0;i<count;i++)str[n++]=(char)bytes[i];
             }
             if(*p!='"')error(t,"texto sem aspas de fechamento");p++;col++;str[n]=0;
+            if(interpolated){
+                if(n){Token *lit=lex_token(piece,T_STR,NULL);lit->str=str;lit->len=n;lit->text=copy("\"\"",2);if(parts++)push(&tokens,lex_token(t,',',","));push(&tokens,lit);}
+                t->kind=')';t->text=copy(")",1);push(&tokens,t);continue;
+            }
             t->kind=T_STR;t->str=str;t->len=n;t->text=copy(begin,(size_t)(p-begin));
         } else {
             static const Word ops[]={{"<<=",T_SHLSET},{"..",T_DOTDOT},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
@@ -211,6 +237,7 @@ static void lex(void) {
         }
         push(&tokens,t);
     }
-    Token *t=mem(sizeof(*t));t->kind=T_EOF;t->text="fim do arquivo";t->line=line;t->col=col;t->at=p;t->file=current_source;push(&tokens,t);
+    if(nested){Token *t=mem(sizeof(*t));t->line=line;t->col=col;t->at=p;t->file=current_source;t->text="fim do arquivo";error(t,"interpolação ${ sem } de fechamento");}
+    *pp=p;*line_io=line;*col_io=col;
 }
 

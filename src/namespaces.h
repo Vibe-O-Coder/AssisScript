@@ -64,6 +64,8 @@ static char *module_name(const char *name,Token *where,bool type){
         free(local);
     }
     if(!found)for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type==type&&same(s->qualified,name)){found=s;break;}}
+    /* Prelude: a bare `String` is unicode::String unless a module declares one. */
+    if(!found&&type&&same(name,"String"))for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"unicode::String")){found=s;break;}}
     if(!found)return (char*)name;
     if(!found->exported&&found->token->file!=where->file)error(where,"símbolo privado do módulo: %s",found->qualified);
     return found->qualified;
@@ -73,6 +75,12 @@ static Type module_type(Type t,Token *where){
     if(t.kind==TY_APPLY||t.kind==TY_FN||t.kind==TY_SLICE){
         for(int i=0;i<t.ref->arguments.n;i++)*(Type*)t.ref->arguments.v[i]=module_type(*(Type*)t.ref->arguments.v[i],where);
         if(t.kind==TY_FN)*t.ref->result=module_type(*t.ref->result,where);
+    }
+    /* Prelude: Array<String> holds owned texts, so it is owned::OwnedArray. */
+    if(t.kind==TY_APPLY&&!t.depth&&same(t.name,"Array")&&t.ref->arguments.n==1){
+        Type element=*(Type*)t.ref->arguments.v[0];
+        if(element.kind==TY_OBJ&&!element.depth&&element.name&&same(element.name,"unicode::String"))
+            for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"owned::OwnedArray")){t.name=s->qualified;break;}}
     }
     return t;
 }
