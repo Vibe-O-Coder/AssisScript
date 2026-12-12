@@ -67,7 +67,11 @@ Fontes repetidos são incluídos uma única vez, inclusive se referenciados por 
 | `std/csv.assis` (opcional) | CSV com aspas, escapes, CRLF e erro recuperável |
 | `std/encoding.assis` (opcional) | Hexadecimal e Base64 estritos para dados binários |
 
-O instalador inclui as cinco obrigatórias em todos os perfis. Por padrão instala também as três opcionais. Use `bin/assis-setup.exe install --minimal` (Windows) ou `sh instalar.sh --minimal` (Linux) para o núcleo. `--with csv,algorithms` instala núcleo e apenas as opcionais selecionadas; `--with` pode ser repetido. Reinstalar acrescenta bibliotecas sem remover opções anteriormente instaladas. O VSIX contém o conjunto completo, independente do perfil do instalador.
+Desde dezembro de 2026 o núcleo obrigatório tem 13 bibliotecas: as cinco
+acima mais `unicode`, `parse`, `binary`, `collections`, `hash`, `codec`, `path`
+e `date`, a base safe que todo programa pode importar sem escolher perfil.
+
+O instalador inclui as obrigatórias em todos os perfis. Por padrão instala também as três opcionais. Use `bin/assis-setup.exe install --minimal` (Windows) ou `sh instalar.sh --minimal` (Linux) para o núcleo. `--with csv,algorithms` instala núcleo e apenas as opcionais selecionadas; `--with` pode ser repetido. Reinstalar acrescenta bibliotecas sem remover opções anteriormente instaladas. O VSIX contém o conjunto completo, independente do perfil do instalador.
 
 ### Manuais individuais
 
@@ -112,6 +116,12 @@ A sintaxe antiga `importa "std/math";` ainda funciona e permite omitir extensão
 - [io](BIBLIOTECA-io.md): read_line, argumentos e variáveis de ambiente.
 - [list](BIBLIOTECA-list.md): Ordenar, buscar, contar e somar em Array<T>.
 - [fs](BIBLIOTECA-fs.md): Ler, gravar, acrescentar, apagar e renomear arquivos.
+- [binary](BIBLIOTECA-binary.md): Bytes com dono (`Buffer`) e inteiros big/little endian.
+- [collections](BIBLIOTECA-collections.md): `StringMap`/`StringSet` com chave de texto, `Set`, `OrderedMap`, `Deque` e `Heap`.
+- [hash](BIBLIOTECA-hash.md): SHA-256, HMAC-SHA-256, SHA-1, CRC-32 e FNV-1a.
+- [codec](BIBLIOTECA-codec.md): Hexadecimal, Base64 (padrão e URL) e percent-encoding.
+- [path](BIBLIOTECA-path.md): Caminhos de arquivo como texto (`base_name`, `extension`, `join`, `normalize`).
+- [date](BIBLIOTECA-date.md): Data e hora civil UTC, ISO-8601 e data do HTTP.
 - [log](BIBLIOTECA-log.md): Log em stderr com timestamp civil, níveis e filtro.
 - [iteradores](BIBLIOTECA-iteradores.md): Intervalos e pipelines imutáveis sem alocações intermediárias.
 - [eventos](BIBLIOTECA-eventos.md): Fila limitada de uma thread com temporizadores e cancelamento.

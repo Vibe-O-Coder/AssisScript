@@ -15,4 +15,30 @@ public final class Random {
         let value:u64=self.next_u64();while(value<threshold){value=self.next_u64();}
         return int(u64(low)+value%span);
     }
+    /// Uniform f64 in [0, 1) with 53 random bits (every result is a multiple of 2^-53).
+    fn next_f64(borrow mut self):f64 { return f64(int(self.next_u64()>>u64(11)))*(1.0/9007199254740992.0); }
+    /// true or false with equal probability.
+    fn next_bool(borrow mut self):bool { return (self.next_u64()>>u64(63))==u64(1); }
+    /// true with probability p (p <= 0 never, p >= 1 always).
+    fn chance(borrow mut self,p:f64):bool { return self.next_f64()<p; }
+    /// Uniform f64 in [low, high).
+    fn range_f64(borrow mut self,low:f64,high:f64):f64 { return low+(high-low)*self.next_f64(); }
 }
+
+/// Seed from the civil and monotonic clocks, mixed with SplitMix64. Different
+/// on each run, but predictable by anyone who knows the time: fine for games
+/// and simulations, never for secrets.
+public safe fn clock_seed():u64 {
+    let z:u64=u64(civil_ms())*u64(0x9e3779b97f4a7c15)+u64(monotonic_ms());
+    z=(z^(z>>u64(30)))*u64(0xbf58476d1ce4e5b9);z=(z^(z>>u64(27)))*u64(0x94d049bb133111eb);
+    return z^(z>>u64(31));
+}
+
+/// Fisher-Yates shuffle: every permutation equally likely. O(n).
+public safe fn shuffle<T>(borrow mut rng:Random,borrow mut xs:Array<T>):void {
+    let i:int=len(xs)-1;
+    while(i>0){val j:int=rng.range(0,i+1);val tmp:T=xs[i];xs[i]=xs[j];xs[j]=tmp;i-=1;}
+}
+
+/// Random valid index of xs; xs must not be empty.
+public safe fn pick_index<T>(borrow mut rng:Random,borrow xs:Array<T>):int { assert(len(xs)>0);return rng.range(0,len(xs)); }

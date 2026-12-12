@@ -1,0 +1,133 @@
+namespace binary;
+
+// Dados binários em código safe. `Buffer` é dono de uma sequência de bytes
+// (qualquer valor, inclusive 0 e UTF-8 inválido); `as_slice()` empresta a
+// visão para as funções que recebem `slice<byte>` (str, hash, codec...).
+// As leituras/gravações de inteiros em big/little endian servem para
+// formatos de arquivo e protocolos de rede.
+
+/// Sequência de bytes com dono, crescimento geométrico e verificação de
+/// limites. Diferente de unicode::String, não exige UTF-8 válido.
+public final class Buffer {
+    private own data: *byte;
+    private let count: int;
+    private let capacity: int;
+
+    fn init(borrow mut self): void { self.data = alloc<byte>(0); }
+
+    /// Quantidade de bytes.
+    fn size(borrow self): int { return self.count; }
+    /// true se não há bytes.
+    fn is_empty(borrow self): bool { return self.count == 0; }
+
+    /// Garante capacidade para pelo menos `capacity` bytes. O(n) se realocar.
+    fn reserve(borrow mut self, capacity: int): void {
+        assert(capacity >= 0 && capacity <= 0x3fff_ffff_ffff_ffff);
+        if (capacity <= self.capacity) { return; }
+        let next = self.capacity * 2;
+        if (next < 32) { next = 32; }
+        if (next < capacity) { next = capacity; }
+        own data: *byte = alloc<byte>(next);
+        for (i in 0..self.count) { data[i] = self.data[i]; }
+        self.data = move(data); self.capacity = next;
+    }
+
+    /// Acrescenta um byte. O(1) amortizado.
+    fn push(borrow mut self, value: byte): void {
+        if (self.count == self.capacity) { self.reserve(self.count + 1); }
+        self.data[self.count] = value; self.count++;
+    }
+
+    /// Acrescenta todos os bytes de `data` (literal, String.as_slice(), outro Buffer...).
+    fn append(borrow mut self, borrow data: slice<byte>): void {
+        assert(len(data) <= 0x3fff_ffff_ffff_ffff - self.count);
+        self.reserve(self.count + len(data));
+        val base = self.count;
+        for (i in 0..len(data)) { self.data[base + i] = data[i]; }
+        self.count += len(data);
+    }
+
+    /// Acrescenta `count` cópias de `value`.
+    fn fill(borrow mut self, value: byte, count: int): void {
+        assert(count >= 0);
+        self.reserve(self.count + count);
+        for (i in 0..count) { self.data[self.count + i] = value; }
+        self.count += count;
+    }
+
+    /// Byte no índice; índice fora de [0, size) encerra com erro.
+    fn get(borrow self, index: int): byte { assert(index >= 0 && index < self.count); return self.data[index]; }
+    /// Troca o byte no índice.
+    fn set(borrow mut self, index: int, value: byte): void { assert(index >= 0 && index < self.count); self.data[index] = value; }
+    /// Remove e devolve o último byte.
+    fn pop(borrow mut self): byte { assert(self.count > 0); self.count--; return self.data[self.count]; }
+
+    /// Encurta para `size` bytes (não cresce). Capacidade é mantida.
+    fn truncate(borrow mut self, size: int): void { assert(size >= 0); if (size < self.count) { self.count = size; } }
+    /// Esvazia sem liberar a capacidade.
+    fn clear(borrow mut self): void { self.count = 0; }
+
+    /// Acrescenta inteiro sem sinal de 16/32/64 bits em big endian (ordem de rede).
+    fn push_u16_be(borrow mut self, value: int): void { self.push(byte((value >> 8) & 255)); self.push(byte(value & 255)); }
+    fn push_u32_be(borrow mut self, value: int): void { for (k in 0..4) { self.push(byte((value >> (24 - 8 * k)) & 255)); } }
+    fn push_u64_be(borrow mut self, value: u64): void { for (k in 0..8) { self.push(byte(int((value >> u64(56 - 8 * k)) & u64(255)))); } }
+    /// Mesmo em little endian (x86, ARM, maioria dos formatos de arquivo).
+    fn push_u16_le(borrow mut self, value: int): void { self.push(byte(value & 255)); self.push(byte((value >> 8) & 255)); }
+    fn push_u32_le(borrow mut self, value: int): void { for (k in 0..4) { self.push(byte((value >> (8 * k)) & 255)); } }
+    fn push_u64_le(borrow mut self, value: u64): void { for (k in 0..8) { self.push(byte(int((value >> u64(8 * k)) & u64(255)))); } }
+
+    /// Visão emprestada de todos os bytes; vale até a próxima alteração.
+    fn as_slice(borrow self): borrow(self) slice<byte> { return slice_of(self.data, 0, self.count); }
+    /// Visão de [start, start + count).
+    fn range(borrow self, start: int, count: int): borrow(self) slice<byte> {
+        assert(start >= 0 && count >= 0 && start <= self.count && count <= self.count - start);
+        return slice_of(self.data, start, count);
+    }
+}
+
+/// Cópia de `data` num Buffer novo.
+public safe fn from_slice(borrow data: slice<byte>): own Buffer {
+    own b = new Buffer();
+    b.append(data);
+    return b;
+}
+
+/// true se a e b têm os mesmos bytes. O tempo depende só do tamanho, não do
+/// conteúdo: use para comparar hashes, tokens e assinaturas.
+public safe fn equals_constant_time(borrow a: slice<byte>, borrow b: slice<byte>): bool {
+    if (len(a) != len(b)) { return false; }
+    let diff = 0;
+    for (i in 0..len(a)) { diff = diff | (int(a[i]) ^ int(b[i])); }
+    return diff == 0;
+}
+
+/// Inteiro sem sinal lido em `at`; exige `at + largura <= len(data)`.
+public safe fn u16_be(borrow data: slice<byte>, at: int): int {
+    assert(at >= 0 && at <= len(data) - 2);
+    return (int(data[at]) << 8) | int(data[at + 1]);
+}
+public safe fn u32_be(borrow data: slice<byte>, at: int): int {
+    assert(at >= 0 && at <= len(data) - 4);
+    return (int(data[at]) << 24) | (int(data[at + 1]) << 16) | (int(data[at + 2]) << 8) | int(data[at + 3]);
+}
+public safe fn u64_be(borrow data: slice<byte>, at: int): u64 {
+    assert(at >= 0 && at <= len(data) - 8);
+    let v: u64 = u64(0);
+    for (k in 0..8) { v = (v << u64(8)) | u64(data[at + k]); }
+    return v;
+}
+public safe fn u16_le(borrow data: slice<byte>, at: int): int {
+    assert(at >= 0 && at <= len(data) - 2);
+    return int(data[at]) | (int(data[at + 1]) << 8);
+}
+public safe fn u32_le(borrow data: slice<byte>, at: int): int {
+    assert(at >= 0 && at <= len(data) - 4);
+    return int(data[at]) | (int(data[at + 1]) << 8) | (int(data[at + 2]) << 16) | (int(data[at + 3]) << 24);
+}
+public safe fn u64_le(borrow data: slice<byte>, at: int): u64 {
+    assert(at >= 0 && at <= len(data) - 8);
+    let v: u64 = u64(0);
+    let k = 7;
+    while (k >= 0) { v = (v << u64(8)) | u64(data[at + k]); k--; }
+    return v;
+}

@@ -1,0 +1,116 @@
+import "std/unicode.assis";
+namespace path;
+
+// Caminhos de arquivo como texto, sem acessar o disco. Aceita '/' e '\' como
+// separadores (Linux, macOS e Windows); ao montar caminhos novos usa '/',
+// que o Windows também aceita. Recortes devolvidos emprestam da entrada.
+
+/// true para '/' ou '\'.
+public pure fn is_separator(c: byte): bool { return c == '/' || c == '\\'; }
+
+safe fn drive_prefix(borrow p: slice<byte>): int {
+    // "C:" no Windows.
+    if (len(p) >= 2 && p[1] == ':' && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z'))) { return 2; }
+    return 0;
+}
+
+/// true se o caminho começa na raiz: "/x", "\x", "C:\x" ou "C:/x".
+public safe fn is_absolute(borrow p: slice<byte>): bool {
+    val d = drive_prefix(p);
+    return len(p) > d && is_separator(p[d]);
+}
+
+safe fn end_without_separators(borrow p: slice<byte>): int {
+    let end = len(p);
+    val root = drive_prefix(p) + 1;
+    while (end > root && is_separator(p[end - 1])) { end--; }
+    if (end == 1 && is_separator(p[0])) { return 1; }
+    return end;
+}
+
+/// Último componente: "a/b/c.txt" → "c.txt"; "a/b/" → "b"; "/" → "".
+public safe fn base_name(borrow p: slice<byte>): borrow(p) slice<byte> {
+    val end = end_without_separators(p);
+    let start = end;
+    while (start > 0 && !is_separator(p[start - 1])) { start--; }
+    if (start < drive_prefix(p)) { start = drive_prefix(p); }
+    if (end == 1 && is_separator(p[0])) { return slice_of(p, 0, 0); }
+    return slice_of(p, start, end - start);
+}
+
+/// Tudo antes do último componente: "a/b/c" → "a/b"; "c" → ""; "/c" → "/".
+public safe fn dir_name(borrow p: slice<byte>): borrow(p) slice<byte> {
+    val end = end_without_separators(p);
+    let i = end;
+    while (i > 0 && !is_separator(p[i - 1])) { i--; }
+    if (i == 0) { return slice_of(p, 0, drive_prefix(p)); }
+    val d = drive_prefix(p);
+    while (i > d + 1 && is_separator(p[i - 1])) { i--; }
+    if (i == d + 1 && is_separator(p[d])) { return slice_of(p, 0, d + 1); }
+    return slice_of(p, 0, i);
+}
+
+/// Extensão do último componente, com o ponto: "foto.tar.gz" → ".gz".
+/// Arquivos ocultos como ".bashrc" não têm extensão.
+public safe fn extension(borrow p: slice<byte>): borrow(p) slice<byte> {
+    val name = base_name(p);
+    if (len(name) == 2 && name[0] == '.' && name[1] == '.') { return slice_of(name, 2, 0); }
+    let i = len(name) - 1;
+    while (i > 0) { if (name[i] == '.') { return slice_of(name, i, len(name) - i); } i--; }
+    return slice_of(name, len(name), 0);
+}
+
+/// Último componente sem a extensão: "a/foto.png" → "foto".
+public safe fn stem(borrow p: slice<byte>): borrow(p) slice<byte> {
+    val name = base_name(p);
+    val ext = extension(p);
+    return slice_of(name, 0, len(name) - len(ext));
+}
+
+/// Acrescenta `part` a `base` com um único separador entre os dois. Se `part`
+/// for absoluto, ele substitui `base`.
+public safe fn join(borrow base: slice<byte>, borrow part: slice<byte>): own unicode::String {
+    own out = new unicode::String();
+    if (is_absolute(part) || len(base) == 0) { assert(out.append(part)); return out; }
+    assert(out.append(base));
+    if (!is_separator(base[len(base) - 1]) && len(part) > 0) { assert(out.append("/")); }
+    let skip = 0;
+    while (skip < len(part) && is_separator(part[skip])) { skip++; }
+    assert(out.append(slice_of(part, skip, len(part) - skip)));
+    return out;
+}
+
+/// Forma canônica textual: separadores viram '/', "." some, "x/.." se
+/// cancela, barras repetidas se juntam. ".." no começo de caminho relativo é
+/// mantido; acima da raiz é descartado. Vazio vira ".". Não segue links.
+public safe fn normalize(borrow p: slice<byte>): own unicode::String {
+    val d = drive_prefix(p);
+    val absolute = is_absolute(p);
+    own starts = new Array<int>();
+    own sizes = new Array<int>();
+    let i = d;
+    while (i < len(p)) {
+        while (i < len(p) && is_separator(p[i])) { i++; }
+        val start = i;
+        while (i < len(p) && !is_separator(p[i])) { i++; }
+        val size = i - start;
+        if (size == 0 || (size == 1 && p[start] == '.')) { continue; }
+        if (size == 2 && p[start] == '.' && p[start + 1] == '.') {
+            val n = len(starts);
+            if (n > 0 && !(sizes[n - 1] == 2 && p[starts[n - 1]] == '.' && p[starts[n - 1] + 1] == '.')) {
+                starts.pop(); sizes.pop(); continue;
+            }
+            if (absolute) { continue; }
+        }
+        starts.push(start); sizes.push(size);
+    }
+    own out = new unicode::String();
+    if (d > 0) { assert(out.append(slice_of(p, 0, d))); }
+    if (absolute) { assert(out.append("/")); }
+    for (k in 0..len(starts)) {
+        if (k > 0) { assert(out.append("/")); }
+        assert(out.append(slice_of(p, starts[k], sizes[k])));
+    }
+    if (out.size() == 0) { assert(out.append(".")); }
+    return out;
+}

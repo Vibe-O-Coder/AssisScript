@@ -171,6 +171,12 @@ class StdlibCore(unittest.TestCase):
                       'true true true\ntrue 15\nolá\nmundo ✓\n\ntrue false true false\nfalse true\ntrue 300010 false\n')
 
 
+    def test_list_sort_patterns(self):
+        # Aleatório, crescente, decrescente, constante, "órgão" e poucos valores,
+        # em tamanhos em volta do corte de inserção (16): sort e sort_by concordam.
+        self.accepted('import "std/list.assis";\nfn fill(xs: Array<int>, n: int, kind: int, seed: int) {\n    let s = seed;\n    for (i in 0..n) {\n        s = (s * 6364136223846793005 + 1442695040888963407);\n        let v = (s >> 33) % 1000;\n        if (kind == 1) { v = i; }\n        if (kind == 2) { v = n - i; }\n        if (kind == 3) { v = 7; }\n        if (kind == 4) { if (i < n / 2) { v = i; } else { v = n - i; } }\n        if (kind == 5) { v = (s >> 33) % 3; }\n        xs.push(v);\n    }\n}\nfn main() {\n    let ok = true;\n    for (kind in 0..6) {\n        for (n in [0, 1, 2, 15, 16, 17, 100, 1000, 5000]) {\n            let xs = new Array<int>(); fill(xs, n, kind, n + kind);\n            let ys = new Array<int>(); fill(ys, n, kind, n + kind);\n            val a = list::sum(xs);\n            list::sort(xs);\n            if (!list::is_sorted(xs) || list::sum(xs) != a || len(xs) != n) { ok = false; print("falha sort", kind, n); }\n            list::sort_by(ys, (p, q) => p > q);\n            list::reverse(ys);\n            for (i in 0..n) { if (xs[i] != ys[i]) { ok = false; } }\n        }\n    }\n    print(ok);\n}\n', 'true\n')
+
+
 if __name__ == '__main__':
     program = unittest.main(exit=False, verbosity=2)
     print(f'ASSIS stdlib core: {base.INVOCATIONS} invocações; {base.COMPILER}')

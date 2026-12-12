@@ -1,0 +1,13 @@
+import "std/algorithms.assis";
+safe fn main(): int {
+    own xs = new Array<int>();
+    let x: u64 = u64(88172645463325252);
+    let check = 0;
+    for (round in 0..5) {
+        xs.clear();
+        for (i in 0..1000000) { x = x ^ (x << u64(13)); x = x ^ (x >> u64(7)); x = x ^ (x << u64(17)); xs.push(int(x >> u64(20))); }
+        sort(xs);
+        check += xs[0] + xs[500000] + xs[999999];
+    }
+    print(check); return 0;
+}

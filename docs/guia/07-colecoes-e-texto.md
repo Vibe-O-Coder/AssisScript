@@ -49,6 +49,9 @@ fn main() {
 - `get_or(chave, padrao)` devolve `padrao` quando a chave não existe.
 - `has(chave)`, `remove(chave)` e `keys()` completam o básico.
 
+Para chaves de **texto lido em tempo de execução** (uma palavra de um
+arquivo, um `unicode::String`), use `collections::StringMap`, mais abaixo.
+
 ## Texto
 
 Existem três formas de texto, cada uma para um uso:
@@ -217,6 +220,78 @@ Mais detalhes: [RECURSOS-E-FATIAS.md](../RECURSOS-E-FATIAS.md),
 [BIBLIOTECA-texto.md](../BIBLIOTECA-texto.md).
 
 Para definir comportamentos comuns a vários tipos (como "tudo que tem área"), veja [Traits](12-traits.md).
+
+## Outras coleções: std/collections
+
+`std/collections.assis` traz o que falta além de `Array` e `HashMap`:
+
+| Tipo | Uso |
+|---|---|
+| `StringMap<V>` / `StringSet` | dicionário / conjunto com chave de texto qualquer |
+| `Set<T>` | conjunto de números, sem repetição |
+| `OrderedMap<K, V>` | dicionário percorrido na ordem de inserção |
+| `Deque<T>` | fila e pilha: entra e sai pelas duas pontas |
+| `Heap<T>` | fila de prioridade |
+
+```assis
+import "std/collections.assis";
+
+fn contar(borrow frase: slice<byte>) {
+    own vezes = new collections::StringMap<int>();
+    let inicio = 0;
+    for (i in 0..len(frase) + 1) {
+        if (i == len(frase) || frase[i] == ' ') {
+            val palavra = slice_of(frase, inicio, i - inicio);
+            vezes.set(palavra, vezes.get_or(palavra, 0) + 1);
+            inicio = i + 1;
+        }
+    }
+    for (i in 0..vezes.size()) {
+        print(vezes.key_at(i), vezes.value_at(i));
+    }
+}
+
+fn main() {
+    contar("um dois um tres um");
+    own fila = new collections::Deque<int>();
+    fila.push_back(10);
+    fila.push_back(20);
+    print(fila.pop_front());
+}
+```
+
+Percorra qualquer uma pelo índice, de `0` até `size()`. Detalhes em
+[BIBLIOTECA-collections.md](../BIBLIOTECA-collections.md).
+
+## Bytes, hashes, caminhos e datas
+
+| Biblioteca | Para quê | Exemplo |
+|---|---|---|
+| `std/binary.assis` | bytes com dono (`binary::Buffer`) e inteiros big/little endian | `pacote.push_u32_be(n)` |
+| `std/hash.assis` | SHA-256, HMAC, CRC-32, FNV | `own h = hash::sha256(dados);` |
+| `std/codec.assis` | hexadecimal, Base64, `%XX` de URL | `own t = codec::hex_encode(h.as_slice());` |
+| `std/path.assis` | partes de caminhos de arquivo | `path::extension("foto.png")` |
+| `std/date.assis` | data e hora UTC, ISO-8601 | `own s = date::iso(date::now_utc());` |
+
+```assis
+import "std/hash.assis";
+import "std/codec.assis";
+import "std/date.assis";
+import "std/path.assis";
+
+fn main() {
+    own resumo = hash::sha256("conteúdo do arquivo");
+    own hex = codec::hex_encode(resumo.as_slice());
+    own quando = date::iso(date::now_utc());
+    print(path::stem("dados/relatorio.csv"), hex, quando);
+}
+```
+
+Funções que devolvem `own` (como `hash::sha256` ou `date::iso`) precisam de
+uma variável `own` antes de ir para `print`. Manuais:
+[binary](../BIBLIOTECA-binary.md), [hash](../BIBLIOTECA-hash.md),
+[codec](../BIBLIOTECA-codec.md), [path](../BIBLIOTECA-path.md),
+[date](../BIBLIOTECA-date.md).
 
 ## Próximo passo
 

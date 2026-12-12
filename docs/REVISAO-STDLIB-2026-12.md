@@ -67,3 +67,47 @@ misturar três estilos de API ou cair em `unsafe`.
 - Resultado `own` não pode ir direto para `print(...)`; precisa de `own t = ...;`.
 - `file_open` só aceita `text`; caminhos dinâmicos passam por um buffer legado
   em `unsafe` (encapsulado em `fs::open`).
+
+## Bibliotecas novas e otimizações (frente "bibliotecas", dezembro de 2026)
+
+Seis módulos safe novos, todos com namespace, entrada `slice<byte>` e saída
+`unicode::String` / `binary::Buffer`, conforme a convenção acima. Testes em
+`tests/test-stdlib-extra.py` (`make test-stdlib-extra`), conferidos contra
+`hashlib`, `hmac`, `zlib`, `base64`, `datetime` e `sorted()` do Python.
+
+| Módulo | Conteúdo |
+|---|---|
+| `std/binary` | `binary::Buffer` (bytes com dono, sem exigir UTF-8), inteiros big/little endian, `equals_constant_time` |
+| `std/collections` | `StringMap<V>`/`StringSet` (chave de texto qualquer, cópia própria), `Set<T>`, `OrderedMap<K, V>`, `Deque<T>`, `Heap<T>`; todos percorríveis por índice |
+| `std/hash` | `sha256`/`Sha256`, `hmac_sha256`, `sha1`/`Sha1`, `crc32`/`Crc32`, `fnv1a_32`, `fnv1a_64` |
+| `std/codec` | hexadecimal, Base64 padrão e URL, percent-encoding (RFC 3986) |
+| `std/path` | `base_name`, `dir_name`, `extension`, `stem`, `is_absolute`, `join`, `normalize` (`/`, `\` e `C:`) |
+| `std/date` | `DateTime` UTC, Unix ms ↔ calendário, ISO-8601 (ler e escrever), data do HTTP, dia da semana, `add_days`/`add_months` |
+| `std/random` (extras) | `next_f64`, `range_f64`, `next_bool`, `chance`, `shuffle`, `pick_index`, `clock_seed` |
+
+Catálogo: `unicode` e `parse` passam a obrigatórios (são dependência dos
+módulos novos e a base da convenção) e os seis módulos novos entram como
+obrigatórios. Isso também mantém o instalador do Windows abaixo do limite de
+63 bibliotecas opcionais da máscara de 64 bits.
+
+### Medições (Linux x86-64, `benchmarks/c-comparativo`, melhor de 3)
+
+| Carga | Antes | Depois | C -O2 |
+|---|---|---|---|
+| `sort`: 5 × 1 milhão de `int` | 1,18 s (heapsort) | 0,50 s (introsort) | 0,58 s (`qsort`) |
+| `sha256`: 32 MiB | 1,57 s (u32, cópia byte a byte) | 0,40 s | 0,11 s |
+| `strmap`: 1 milhão de `set`/`get_or` com chave de texto | não existia | 0,27 s | 0,14 s |
+
+### Achados da auditoria para outras frentes
+
+| Achado | Onde | Sugestão |
+|---|---|---|
+| Aritmética `u32` sai ~1,8x mais lenta que `int` com máscara `& 0xffffffff` | gerador de código | Tratar `u32` sem extensões/máscaras redundantes na reescrita SSA. `hash` usa `int` mascarado até lá. |
+| `pure fn` pequena com `u32` (`rotr`) não é inlinada: 0,87 s contra 0,54 s com a expressão escrita no lugar | inliner (PR 31) | Incluir funções puras de uma expressão com tipos inteiros sem sinal. |
+| `unicode::String.append_int` aloca um buffer no heap a cada chamada e `append` revalida UTF-8 de dígitos ASCII gerados internamente | `std/unicode` | Escrever os dígitos direto no buffer reservado. Avisado à frente de `String`. |
+| `HashMap.keys()` não devolve `own` em código safe, então um mapa não pode ser percorrido sem `unsafe` | coleções intrínsecas | Iterador de HashMap no compilador; até lá `StringMap`/`OrderedMap` cobrem o caso. |
+| `HashMap<text, V>` e classes genéricas com `T = text` são recusadas em safe para texto vindo de fora | coleções / ownership | `StringMap`/`StringSet` resolvem na biblioteca. |
+| `algorithms::sort_ints` (API legada) não pode chamar o `sort` safe (contrato `borrow`) e continua heapsort | `std/algorithms` | Migrar chamadores para `sort`. |
+| `std/list` (PR 33) usa heapsort em `sort`/`sort_by` | `std/list` | O introsort de `algorithms::sort` serve de base; avisado à frente de `list`. |
+| Não há aleatoriedade do sistema operacional | runtime | Intrínseco `system_random(buffer)` (getrandom / BCryptGenRandom / arc4random_buf) para tokens e TLS do navegador. |
+| `own` devolvido por função não pode ir direto para `print(...)` | ownership | Aceitar temporário `own` como argumento emprestado e liberá-lo no fim da instrução. |

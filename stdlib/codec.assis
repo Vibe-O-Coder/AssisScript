@@ -1,0 +1,180 @@
+import "std/binary.assis";
+import "std/unicode.assis";
+namespace codec;
+
+// Codificações de texto para dados binários, em código safe:
+//   hexadecimal, Base64 (padrão e URL, RFC 4648) e percent-encoding de URL
+//   (RFC 3986).
+// Codificar acrescenta a um unicode::String; decodificar acrescenta a um
+// binary::Buffer e devolve -1 em sucesso ou o offset do primeiro byte
+// inválido. Em erro, `out` pode ter recebido um prefixo parcial.
+
+pure fn hex_char(v: int): byte { if (v < 10) { return byte(48 + v); } return byte(87 + v); }
+pure fn hex_upper(v: int): byte { if (v < 10) { return byte(48 + v); } return byte(55 + v); }
+
+/// Valor de um dígito hexadecimal (qualquer caixa) ou -1.
+public pure fn hex_value(c: byte): int {
+    if (c >= '0' && c <= '9') { return int(c) - 48; }
+    if (c >= 'a' && c <= 'f') { return int(c) - 87; }
+    if (c >= 'A' && c <= 'F') { return int(c) - 55; }
+    return -1;
+}
+
+/// Acrescenta `data` em hexadecimal minúsculo a `out`.
+public safe fn hex_append(borrow data: slice<byte>, borrow mut out: unicode::String): void {
+    own tmp = new binary::Buffer();
+    tmp.reserve(len(data) * 2);
+    for (i in 0..len(data)) { val b = int(data[i]); tmp.push(hex_char(b >> 4)); tmp.push(hex_char(b & 15)); }
+    assert(out.append(tmp.as_slice()));
+}
+
+/// `data` em hexadecimal minúsculo, num String novo.
+public safe fn hex_encode(borrow data: slice<byte>): own unicode::String {
+    own s = new unicode::String();
+    hex_append(data, s);
+    return s;
+}
+
+/// Decodifica hexadecimal estrito (tamanho par, sem espaços nem prefixo 0x).
+/// Devolve -1 ou o offset do primeiro byte inválido.
+public safe fn hex_decode(borrow text_in: slice<byte>, borrow mut out: binary::Buffer): int {
+    if (len(text_in) % 2 != 0) { return len(text_in) - 1; }
+    out.reserve(out.size() + len(text_in) / 2);
+    let i = 0;
+    while (i < len(text_in)) {
+        val a = hex_value(text_in[i]); if (a < 0) { return i; }
+        val b = hex_value(text_in[i + 1]); if (b < 0) { return i + 1; }
+        out.push(byte((a << 4) | b)); i += 2;
+    }
+    return -1;
+}
+
+pure fn b64_char(v: int, url: bool): byte {
+    if (v < 26) { return byte(65 + v); }
+    if (v < 52) { return byte(71 + v); }
+    if (v < 62) { return byte(v - 4); }
+    if (v == 62) { if (url) { return '-'; } return '+'; }
+    if (url) { return '_'; }
+    return '/';
+}
+
+pure fn b64_value(c: byte, url: bool): int {
+    if (c >= 'A' && c <= 'Z') { return int(c) - 65; }
+    if (c >= 'a' && c <= 'z') { return int(c) - 71; }
+    if (c >= '0' && c <= '9') { return int(c) + 4; }
+    if (url) { if (c == '-') { return 62; } if (c == '_') { return 63; } return -1; }
+    if (c == '+') { return 62; }
+    if (c == '/') { return 63; }
+    return -1;
+}
+
+safe fn b64_append(borrow data: slice<byte>, borrow mut out: unicode::String, url: bool, pad: bool): void {
+    own tmp = new binary::Buffer();
+    val n = len(data);
+    tmp.reserve((n + 2) / 3 * 4);
+    let i = 0;
+    while (i + 3 <= n) {
+        val v = (int(data[i]) << 16) | (int(data[i + 1]) << 8) | int(data[i + 2]);
+        tmp.push(b64_char((v >> 18) & 63, url)); tmp.push(b64_char((v >> 12) & 63, url));
+        tmp.push(b64_char((v >> 6) & 63, url)); tmp.push(b64_char(v & 63, url));
+        i += 3;
+    }
+    val rest = n - i;
+    if (rest > 0) {
+        let v = int(data[i]) << 16;
+        if (rest == 2) { v = v | (int(data[i + 1]) << 8); }
+        tmp.push(b64_char((v >> 18) & 63, url)); tmp.push(b64_char((v >> 12) & 63, url));
+        if (rest == 2) { tmp.push(b64_char((v >> 6) & 63, url)); } else if (pad) { tmp.push('='); }
+        if (pad) { tmp.push('='); }
+    }
+    assert(out.append(tmp.as_slice()));
+}
+
+/// Acrescenta Base64 padrão (alfabeto +/, com '=') a `out`.
+public safe fn base64_append(borrow data: slice<byte>, borrow mut out: unicode::String): void { b64_append(data, out, false, true); }
+/// Base64 padrão num String novo.
+public safe fn base64_encode(borrow data: slice<byte>): own unicode::String {
+    own s = new unicode::String(); b64_append(data, s, false, true); return s;
+}
+/// Base64 para URL e nomes de arquivo (alfabeto -_, sem '='), como em JWT.
+public safe fn base64url_encode(borrow data: slice<byte>): own unicode::String {
+    own s = new unicode::String(); b64_append(data, s, true, false); return s;
+}
+
+safe fn b64_decode(borrow s: slice<byte>, borrow mut out: binary::Buffer, url: bool): int {
+    let n = len(s);
+    // Padding: obrigatório no padrão (tamanho múltiplo de 4), opcional no URL.
+    if (!url && n % 4 != 0) { return n; }
+    let pads = 0;
+    while (n > 0 && s[n - 1] == '=' && pads < 2) { n--; pads++; }
+    if (url && pads > 0 && (n + pads) % 4 != 0) { return n; }
+    if (n % 4 == 1) { return n - 1; }
+    out.reserve(out.size() + n / 4 * 3 + 2);
+    let i = 0;
+    while (i + 4 <= n) {
+        let v = 0;
+        for (k in 0..4) { val d = b64_value(s[i + k], url); if (d < 0) { return i + k; } v = (v << 6) | d; }
+        out.push(byte((v >> 16) & 255)); out.push(byte((v >> 8) & 255)); out.push(byte(v & 255));
+        i += 4;
+    }
+    val rest = n - i;
+    if (rest >= 2) {
+        let v = 0;
+        for (k in 0..rest) { val d = b64_value(s[i + k], url); if (d < 0) { return i + k; } v = (v << 6) | d; }
+        if (rest == 2) {
+            if ((v & 15) != 0) { return i + 1; }
+            out.push(byte((v >> 4) & 255));
+        } else {
+            if ((v & 3) != 0) { return i + 2; }
+            out.push(byte((v >> 10) & 255)); out.push(byte((v >> 2) & 255));
+        }
+    }
+    return -1;
+}
+
+/// Decodifica Base64 padrão estrito (múltiplo de 4, padding e bits finais
+/// canônicos; sem espaços). Devolve -1 ou o offset do erro.
+public safe fn base64_decode(borrow s: slice<byte>, borrow mut out: binary::Buffer): int { return b64_decode(s, out, false); }
+/// Decodifica Base64 URL; o padding '=' é opcional.
+public safe fn base64url_decode(borrow s: slice<byte>, borrow mut out: binary::Buffer): int { return b64_decode(s, out, true); }
+
+/// true para os bytes que a RFC 3986 deixa sem escape: A-Z a-z 0-9 - . _ ~
+public pure fn url_unreserved(c: byte): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~';
+}
+
+/// Acrescenta `data` com percent-encoding (todo byte fora de url_unreserved
+/// vira %XX maiúsculo). Serve para componentes de caminho e de query.
+public safe fn percent_append(borrow data: slice<byte>, borrow mut out: unicode::String): void {
+    own tmp = new binary::Buffer();
+    tmp.reserve(len(data));
+    for (i in 0..len(data)) {
+        val c = data[i];
+        if (url_unreserved(c)) { tmp.push(c); }
+        else { tmp.push('%'); tmp.push(hex_upper(int(c) >> 4)); tmp.push(hex_upper(int(c) & 15)); }
+    }
+    assert(out.append(tmp.as_slice()));
+}
+
+/// percent_append num String novo.
+public safe fn percent_encode(borrow data: slice<byte>): own unicode::String {
+    own s = new unicode::String(); percent_append(data, s); return s;
+}
+
+/// Decodifica %XX. Com `plus_as_space`, '+' vira espaço (formulários HTML).
+/// Devolve -1 ou o offset de um '%' malformado.
+public safe fn percent_decode(borrow s: slice<byte>, plus_as_space: bool, borrow mut out: binary::Buffer): int {
+    out.reserve(out.size() + len(s));
+    let i = 0;
+    while (i < len(s)) {
+        val c = s[i];
+        if (c == '%') {
+            if (i + 2 >= len(s)) { return i; }
+            val a = hex_value(s[i + 1]); val b = hex_value(s[i + 2]);
+            if (a < 0 || b < 0) { return i; }
+            out.push(byte((a << 4) | b)); i += 3;
+        } else if (c == '+' && plus_as_space) { out.push(' '); i++; }
+        else { out.push(c); i++; }
+    }
+    return -1;
+}

@@ -13,7 +13,7 @@ fn sift_down(valores: Array<int>, raiz: int, size: int): void {
     }
 }
 
-/// Ordena Array<int> crescente no próprio array. Heapsort O(n log n) inclusive no pior caso, O(1) auxiliar; não estável. Aceita vazio, duplicatas e extremos int64.
+/// Ordena Array<int> crescente no próprio array. Heapsort O(n log n) inclusive no pior caso, O(1) auxiliar; não estável. Aceita vazio, duplicatas e extremos int64. Em código safe prefira sort(), que é introsort e cerca de 2x mais rápido.
 fn sort_ints(valores: Array<int>): void {
     let n: int = len(valores); let i: int = n / 2;
     while (i > 0) { i -= 1; sift_down(valores, i, n); }
@@ -21,21 +21,66 @@ fn sort_ints(valores: Array<int>): void {
     while (end > 1) { end -= 1; let troca: int = valores[0]; valores[0] = valores[end]; valores[end] = troca; sift_down(valores, 0, end); }
 }
 
-safe fn sift_owned(borrow mut values:Array<int>,root:int,size:int):void {
-    while(root<size/2){
+safe fn sift_owned(borrow mut values:Array<int>,base:int,root0:int,size:int):void {
+    let root:int=root0;val top:int=values[base+root];
+    while(true){
         let child:int=root*2+1;
-        if(child+1<size && values[child]<values[child+1]){child+=1;}
-        if(values[root]>=values[child]){return;}
-        val previous:int=values[root];values[root]=values[child];values[child]=previous;root=child;
+        if(child>=size){break;}
+        if(child+1<size && values[base+child]<values[base+child+1]){child+=1;}
+        if(top>=values[base+child]){break;}
+        values[base+root]=values[base+child];root=child;
+    }
+    values[base+root]=top;
+}
+
+safe fn heap_range(borrow mut values:Array<int>,base:int,size:int):void {
+    let root:int=size/2;
+    while(root>0){root-=1;sift_owned(values,base,root,size);}
+    let end:int=size;
+    while(end>1){end-=1;val first:int=values[base];values[base]=values[base+end];values[base+end]=first;sift_owned(values,base,0,end);}
+}
+
+safe fn insertion_range(borrow mut values:Array<int>,low:int,high:int):void {
+    for(i in low+1..high){
+        val v:int=values[i];let j:int=i;
+        while(j>low && values[j-1]>v){values[j]=values[j-1];j-=1;}
+        values[j]=v;
     }
 }
 
-/// In-place integer heapsort for managed arrays: O(n log n), O(1) extra space.
+/// Introsort em [low, high): quicksort com mediana de três e partição de
+/// Hoare, insertion sort abaixo de 24 elementos e heapsort quando a
+/// profundidade passa de 2·log2(n), garantindo O(n log n) no pior caso.
+safe fn intro_range(borrow mut values:Array<int>,low0:int,high0:int,depth0:int):void {
+    let low:int=low0;let high:int=high0;let depth:int=depth0;
+    while(high-low>24){
+        if(depth==0){heap_range(values,low,high-low);return;}
+        depth-=1;
+        val mid:int=low+(high-low)/2;
+        let a:int=values[low];let b:int=values[mid];let c:int=values[high-1];
+        if(b<a){val t:int=a;a=b;b=t;}
+        if(c<b){b=c;if(b<a){b=a;}}
+        val pivot:int=b;
+        let i:int=low-1;let j:int=high;
+        while(true){
+            i+=1;while(values[i]<pivot){i+=1;}
+            j-=1;while(values[j]>pivot){j-=1;}
+            if(i>=j){break;}
+            val t:int=values[i];values[i]=values[j];values[j]=t;
+        }
+        // Recursão no lado menor, laço no maior: pilha O(log n).
+        if(j+1-low<high-(j+1)){intro_range(values,low,j+1,depth);low=j+1;}
+        else{intro_range(values,j+1,high,depth);high=j+1;}
+    }
+    insertion_range(values,low,high);
+}
+
+/// Ordena Array<int> crescente no próprio array. Introsort: O(n log n) no
+/// pior caso, O(log n) de pilha, sem alocação; não estável.
 safe fn sort(borrow mut values:Array<int>):void {
-    val size:int=len(values);let root:int=size/2;
-    while(root>0){root-=1;sift_owned(values,root,size);}
-    let end:int=size;
-    while(end>1){end-=1;val first:int=values[0];values[0]=values[end];values[end]=first;sift_owned(values,0,end);}
+    val size:int=len(values);
+    let depth:int=0;let n:int=size;while(n>1){depth+=2;n/=2;}
+    intro_range(values,0,size,depth);
 }
 
 /// Primeiro índice cujo valor é >= procurado, ou len se todos forem menores. Exige array crescente. O(log n).
