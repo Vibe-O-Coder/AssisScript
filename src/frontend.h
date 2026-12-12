@@ -10,11 +10,11 @@ typedef struct { Token *t; DefId id; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;Vec capture_roots; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp;Vec capture_roots; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
-struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,replace_owned,unreachable,bounds_proven; };
+struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
@@ -149,8 +149,43 @@ static Node *expression(int minimum);static Node *statement(void);static Node *b
 static void args(Vec *out){expect('(');if(peek()->kind!=')'){do{push(out,expression(1));}while(accept(','));}expect(')');}
 static int precedence(int k){switch(k){case T_OR:return 1;case T_AND:return 2;case '|':return 3;case '^':return 4;case '&':return 5;case T_EQ:case T_NE:return 6;case '<':case '>':case T_LE:case T_GE:return 7;case T_SHL:case T_SHR:return 8;case '+':case '-':return 9;case '*':case '/':case '%':return 10;default:return 0;}}
 static Node *parse_closure(Token *t);
+/* Short closures: `x => x + 1`, `(a, b) => a + b`, `(x: int): int => { ... }`,
+ * `move (data) => ...`. Parsed into an N_NEW marked T_LAMBDA whose items are
+ * the parameters and whose a is the body; check_expr turns it into a regular
+ * closure (or a plain function when nothing is captured and a fn is expected). */
+static bool lambda_ahead(int k){
+    Token *t=peek_at(k);
+    if(t->kind==T_ID)return peek_at(k+1)->kind==T_ARROW;
+    if(t->kind!='(')return false;
+    int depth=0;for(int i=k;;i++){Token *u=peek_at(i);if(u->kind==T_EOF)return false;if(u->kind=='(')depth++;else if(u->kind==')'){if(--depth==0){Token *after=peek_at(i+1);if(after->kind==T_ARROW)return true;if(after->kind!=':')return false;
+        for(int j=i+2;;j++){Token *w=peek_at(j);if(w->kind==T_ARROW)return true;if(w->kind==T_EOF||w->kind=='{'||w->kind==';'||w->kind==')'||w->kind==',')return false;}}}}
+}
+static Node *parse_lambda(Token *t,bool moving){
+    Node *n=node(N_NEW,t);n->op=T_LAMBDA;n->lambda_move=moving;n->decl=(Type){TY_INFER,0,NULL,NULL};
+    if(peek()->kind==T_ID){Node *p=node(N_CAST,take());p->decl=(Type){TY_INFER,0,NULL,NULL};push(&n->items,p);}
+    else{
+        expect('(');
+        if(peek()->kind!=')')do{
+            int mode=parse_ownership();if(!mode&&peek()->kind==T_MUT){take();mode=3;}
+            Node *p=node(N_CAST,expect(T_ID));p->ownership=mode;p->decl=accept(':')?parse_type():(Type){TY_INFER,0,NULL,NULL};push(&n->items,p);
+        }while(accept(','));
+        expect(')');
+        if(accept(':')){Node *r=node(N_CAST,peek());r->ownership=parse_ownership();r->decl=parse_type();n->step=r;}
+    }
+    expect(T_ARROW);
+    if(peek()->kind=='{')n->a=block();
+    else if(peek()->kind==T_PRINT||(peek()->kind==T_ID&&same(peek()->text,"write")&&peek_at(1)->kind=='(')){
+        /* x => print(x): a single print/write statement as the body. */
+        Token *t2=take();Node *body=node(N_BLOCK,t2);Node *pr=node(N_PRINT,t2);pr->op=t2->kind==T_PRINT?T_PRINT:T_WRITE;args(&pr->items);push(&body->items,pr);n->a=body;
+        if(!n->step){Node *r=node(N_CAST,t2);r->decl=type_void;n->step=r;}
+    }
+    else{Node *body=node(N_BLOCK,peek());Node *r=node(N_RETURN,peek());r->a=expression(1);push(&body->items,r);n->a=body;n->lambda_expression=true;}
+    return n;
+}
 static Node *prefix(void){
     if(++parse_depth>MAX_NEST)error(peek(),"expressão aninhada demais");
+    if(lambda_ahead(0)){Node *l=parse_lambda(peek(),false);parse_depth--;return l;}
+    if(peek()->kind==T_MOVE&&lambda_ahead(1)){Token *m=take();Node *l=parse_lambda(m,true);parse_depth--;return l;}
     Token *t=take();Node *n=NULL;
     switch(t->kind){
     case T_CLOSURE:n=parse_closure(t);break;
@@ -263,7 +298,7 @@ static Function *parse_function_named(Class *owner,Token *name){
          * through it); `mut self` is borrow mut self. */
         bool short_mut=!v->ownership&&owner&&peek()->kind==T_MUT&&peek_at(1)->kind==T_SELF;if(short_mut){take();v->ownership=3;}
         if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership==1)error(self,"receptor exige self, mut self, borrow self ou borrow mut self na primeira posição");if(!v->ownership){v->ownership=2;f->implicit_receiver=true;}f->receiver_mode=v->ownership;f->safe=true;}
-        else{v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
+        else{if(!v->ownership&&peek()->kind==T_MUT&&peek_at(1)->kind==T_ID){take();v->ownership=3;}v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
     expect(')');bool typed=parsing_foreign||peek()->kind!='{';if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
     if(f->result_mode>=2&&!f->result_source)f->result_from=-2;
     if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
@@ -515,14 +550,28 @@ static Node *constant_source(GlobalConstant *g){
 }
 static Type expected_expr(Type expected,Node *n){
     if(n->kind==N_ARRAY)n->decl=expected;
+    if(n->kind==N_NEW&&n->op==T_LAMBDA&&function_value(expected))n->decl=expected;
     Type actual=check_expr(n);
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_STR){Node *literal=node(N_STR,n->t);n->kind=N_BUILTIN;n->op=T_UTF8;push(&n->items,literal);}
     else return actual;
     return check_expr(n);
 }
+/* A short closure passed straight to a borrow parameter needs a named owner:
+ * it is bound to a hidden own local, inserted before the current statement by
+ * the enclosing block, and the argument becomes that name. */
+static Vec lambda_hoists;
+static void hoist_closure_argument(Vec *args,int i,int mode){
+    Node *a=args->v[i];if(mode<1||a->kind!=N_NEW||!closure_type(a->ty))return;
+    Var *v=mem(sizeof(*v));Token *t=mem(sizeof(*t));*t=*a->t;t->kind=T_ID;char text[48];snprintf(text,sizeof(text),"__assis_closure_arg_%d",lambda_hoists.n+bindings.n);t->text=copy(text,strlen(text));
+    v->t=t;v->ty=a->ty;v->ownership=1;v->lambda_temp=true;declare(v);
+    Node *let=node(N_LET,t);let->op=T_LET;let->decl=a->ty;let->ownership=1;let->a=a;let->var=v;let->inferred_type=true;
+    Node *name=node(N_NAME,t);name->var=v;name->ty=a->ty;name->lvalue=true;
+    if(mode==1){Node *m=node(N_BUILTIN,t);m->op=T_MOVE;push(&m->items,name);m->ty=a->ty;name=m;}
+    args->v[i]=name;push(&lambda_hoists,let);
+}
 static void check_args(Vec *args,Function *f,Token *t){
     if(args->n!=f->params.n)error(t,"esperados %d argumentos; recebidos %d",f->params.n,args->n);
-    for(int i=0;i<args->n;i++){Node *a=args->v[i];Var *p=f->params.v[i];require_assign(p->ty,expected_expr(p->ty,a),a->t);}
+    for(int i=0;i<args->n;i++){Node *a=args->v[i];Var *p=f->params.v[i];bool lambda=a->kind==N_NEW&&a->op==T_LAMBDA;require_assign(p->ty,expected_expr(p->ty,a),a->t);if(lambda)hoist_closure_argument(args,i,p->ownership);}
 }
 static int compound_op(int k){switch(k){case T_ADDSET:return '+';case T_SUBSET:return '-';case T_MULSET:return '*';case T_DIVSET:return '/';case T_MODSET:return '%';case T_ANDSET:return '&';case T_ORSET:return '|';case T_XORSET:return '^';case T_SHLSET:return T_SHL;case T_SHRSET:return T_SHR;default:return k;}}
 static Type binary_type(Type a,Type b,int op,Token *t){
@@ -574,6 +623,15 @@ static void infer_unify(Vec *params,Type *slots,bool *set,Type p,Type a){
         if(p.kind==TY_FN&&p.ref->result&&a.ref->result)infer_unify(params,slots,set,*p.ref->result,*a.ref->result);
     }
 }
+static bool type_vars_set(Type t,Vec *params,bool *set){
+    if(t.kind==TY_VAR){for(int i=0;i<params->n;i++){TypeParameter *tp=params->v[i];if(tp->id==t.ref->definition)return set[i];}return false;}
+    if((t.kind==TY_APPLY||t.kind==TY_FN||t.kind==TY_SLICE)&&t.ref){
+        for(int i=0;i<t.ref->arguments.n;i++)if(!type_vars_set(*(Type*)t.ref->arguments.v[i],params,set))return false;
+        if(t.kind==TY_FN&&t.ref->result&&!type_vars_set(*t.ref->result,params,set))return false;
+    }
+    return true;
+}
+static Type lambda_expression_type(Node *n,Type *params);
 static bool mentions_type_var(Type t){
     if(t.kind==TY_VAR)return true;
     if((t.kind==TY_APPLY||t.kind==TY_FN||t.kind==TY_SLICE)&&t.ref){
@@ -587,6 +645,7 @@ static bool mentions_type_var(Type t){
 static void late_prepare(int classes_before,int functions_before){
     int expansion=specialization_expansion;Token *site=instantiation_site;const char *site_name=instantiation_name;
     prepare_pending();
+    for(int i=functions_before;i<all_functions.n;i++){Function *g=all_functions.v[i];instantiation_site=g->site;instantiation_name=g->generic?g->generic->t->text:NULL;apply_implicit_receiver(g);}
     for(int i=functions_before;i<all_functions.n;i++){Function *g=all_functions.v[i];instantiation_site=g->site;instantiation_name=g->generic?g->generic->t->text:NULL;apply_implicit_modes(g);signature(g);}
     for(int i=classes_before;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}
     instantiation_site=site;instantiation_name=site_name;specialization_expansion=expansion;
@@ -597,8 +656,21 @@ static Function *infer_generic_call(Function *generic,Node *call){
     int n=generic->type_params.n;Type *slots=mem(sizeof(Type)*(size_t)(n?n:1));bool *set=mem(sizeof(bool)*(size_t)(n?n:1));
     for(int i=0;i<call->items.n;i++){
         Type p=((Var*)generic->params.v[i])->ty;Node *arg=call->items.v[i];
-        if(!mentions_type_var(p)||arg->kind==N_ARRAY||arg->kind==N_NULL)continue;
+        if(!mentions_type_var(p)||arg->kind==N_ARRAY||arg->kind==N_NULL||(arg->kind==N_NEW&&arg->op==T_LAMBDA))continue;
         infer_unify(&generic->type_params,slots,set,p,check_expr(arg));
+    }
+    /* Short closures: once their parameter types are known, their result type
+     * can fix the remaining type parameters. */
+    for(int round=0;round<2;round++)for(int i=0;i<call->items.n;i++){
+        Type p=((Var*)generic->params.v[i])->ty;Node *arg=call->items.v[i];
+        if(!(arg->kind==N_NEW&&arg->op==T_LAMBDA)||p.kind!=TY_FN||p.depth||p.ref->arguments.n!=arg->items.n)continue;
+        bool known=true;for(int j=0;j<p.ref->arguments.n;j++)if(!type_vars_set(*(Type*)p.ref->arguments.v[j],&generic->type_params,set))known=false;
+        if(!known)continue;
+        Vec partial={0};for(int j=0;j<n;j++)push(&partial,type_copy(set[j]?slots[j]:type_i64));
+        Type *types=mem(sizeof(Type)*(size_t)(arg->items.n?arg->items.n:1));
+        for(int j=0;j<arg->items.n;j++){Node *q=arg->items.v[j];types[j]=q->decl.kind!=TY_INFER?q->decl:resolve_type(*(Type*)p.ref->arguments.v[j],generic->type_params,partial,arg->t);}
+        Type result=arg->step?arg->step->decl:lambda_expression_type(arg,types);
+        if(!isvoid(result))infer_unify(&generic->type_params,slots,set,*p.ref->result,result);
     }
     Vec arguments={0};
     for(int i=0;i<n;i++){
@@ -611,7 +683,90 @@ static Function *infer_generic_call(Function *generic,Node *call){
     late_prepare(classes_before,functions_before);
     return f;
 }
+/* ---- Short closures (alpha.18) ---- */
+static void lambda_declared(Node *n,Vec *names){
+    if(!n)return;
+    if(n->kind==N_LET)push(names,n->t->text);
+    if(n->kind==N_ARM)for(int i=0;i<n->items.n;i++)push(names,((Node*)n->items.v[i])->t->text);
+    if(n->kind==N_NEW&&n->op==T_LAMBDA)for(int i=0;i<n->items.n;i++)push(names,((Node*)n->items.v[i])->t->text);
+    lambda_declared(n->a,names);lambda_declared(n->b,names);lambda_declared(n->c,names);lambda_declared(n->step,names);
+    for(int i=0;i<n->items.n;i++)lambda_declared(n->items.v[i],names);
+}
+static bool lambda_listed(Vec *names,const char *name){for(int i=0;i<names->n;i++)if(same(names->v[i],name))return true;return false;}
+static void lambda_free_names(Node *n,Vec *declared,Vec *found){
+    if(!n)return;
+    if(n->kind==N_SELF&&checking->owner&&!checking->owner->closure)error(n->t,"closure curta não captura self; copie o valor para uma variável antes");
+    if(n->kind==N_NAME&&!lambda_listed(declared,n->t->text)&&lookup(n->t->text)){
+        bool seen=false;for(int i=0;i<found->n;i++)if(same(((Var*)found->v[i])->t->text,n->t->text))seen=true;
+        if(!seen)push(found,lookup(n->t->text));
+    }
+    if(n->kind==N_ARM){lambda_free_names(n->a,declared,found);return;}
+    if(n->kind==N_NEW&&n->op==T_LAMBDA){lambda_free_names(n->a,declared,found);return;}
+    lambda_free_names(n->a,declared,found);lambda_free_names(n->b,declared,found);lambda_free_names(n->c,declared,found);lambda_free_names(n->step,declared,found);
+    for(int i=0;i<n->items.n;i++)lambda_free_names(n->items.v[i],declared,found);
+}
+/* Result type of an expression-bodied lambda: check a copy of the expression with
+ * the parameters in scope (no slots are allocated). */
+static Type lambda_expression_type(Node *n,Type *params){
+    if(!n->lambda_expression)return type_void;
+    int old=bindings.n;
+    for(int i=0;i<n->items.n;i++){Node *p=n->items.v[i];Var *v=mem(sizeof(*v));v->t=p->t;v->ty=params[i];v->ownership=p->ownership;push(&bindings,v);}
+    Node *copy=clone_node(((Node*)((Node*)n->a)->items.v[0])->a);Type t=check_expr(copy);
+    bindings.n=old;return t;
+}
+static void lambda_build(Node *n){
+    Type expected=n->decl;bool context=function_value(expected);TypeRef *want=context?expected.ref:NULL;
+    if(want&&want->arguments.n!=n->items.n)error(n->t,"closure curta com %d parâmetros; o destino espera %d",n->items.n,want->arguments.n);
+    int count=n->items.n;Type *types=mem(sizeof(Type)*(size_t)(count?count:1));
+    for(int i=0;i<count;i++){
+        Node *p=n->items.v[i];
+        if(p->decl.kind!=TY_INFER)types[i]=p->decl;
+        else if(want)types[i]=*(Type*)want->arguments.v[i];
+        else error(p->t,"não foi possível deduzir o tipo de %s; escreva %s: Tipo",p->t->text,p->t->text);
+    }
+    Type result;int result_mode=0,result_from=0;
+    if(n->step){result=n->step->decl;result_mode=n->step->ownership;}
+    else if(want){result=*want->result;result_mode=want->result_mode;result_from=want->result_from;}
+    else result=lambda_expression_type(n,types);
+    if(n->lambda_expression&&isvoid(result)){Node *r=((Node*)n->a)->items.v[0];r->kind=N_EXPR;}
+    Vec declared={0},captured={0};
+    for(int i=0;i<count;i++)push(&declared,((Node*)n->items.v[i])->t->text);
+    lambda_declared(n->a,&declared);lambda_free_names(n->a,&declared,&captured);
+    int classes_before=classes.n,functions_before=all_functions.n;
+    Function *f=mem(sizeof(*f));f->id=++next_definition;f->site=checking->site;f->expansion=checking->expansion;f->body=n->a;
+    f->result=result;f->result_mode=result_mode;f->result_from=result_from;f->safe=true;
+    for(int i=0;i<count;i++){
+        Node *p=n->items.v[i];Var *v=mem(sizeof(*v));v->t=p->t;v->ty=types[i];
+        v->ownership=p->ownership?p->ownership:want?parameter_mode(want,i):0;if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);
+    }
+    Token *name=mem(sizeof(*name));*name=*n->t;name->kind=T_ID;
+    if(!captured.n&&want&&!want->closure){
+        /* Nothing captured and a plain function is expected: lift to a global function. */
+        char text[64];snprintf(text,sizeof(text),"__assis_lambda_%u",f->id);name->text=copy(text,strlen(text));f->t=name;
+        f->pure=want->pure;push(&functions,f);push(&all_functions,f);late_prepare(classes_before,functions_before);
+        n->kind=N_NAME;n->t=name;n->fn=f;n->op=0;n->a=NULL;n->step=NULL;n->items=(Vec){0};n->decl=type_void;return;
+    }
+    if(want&&!want->closure)error(n->t,"closure curta captura %s, mas o destino exige fn sem capturas; use um tipo closure(...)",((Var*)captured.v[0])->t->text);
+    Class *c=mem(sizeof(*c));c->closure=true;c->sealed=true;c->id=++next_definition;
+    c->t=mem(sizeof(*c->t));*c->t=*n->t;char text[64];snprintf(text,sizeof(text),"__assis_closure_%u",c->id);c->t->text=copy(text,strlen(text));
+    Vec inits={0};
+    for(int i=0;i<captured.n;i++){
+        Var *v=captured.v[i];Field *field=mem(sizeof(*field));field->owner=c;field->private=true;field->t=v->t;field->ty=v->ty;
+        Node *ref=node(N_NAME,v->t);
+        if(!v->ty.depth&&(pointer_like(v->ty)||slice_type(v->ty))){
+            if(n->lambda_move){field->owned=true;Node *m=node(N_BUILTIN,n->t);m->op=T_MOVE;push(&m->items,ref);ref=m;}
+            else field->borrowed=true;
+        }
+        push(&c->own_fields,field);push(&inits,ref);
+    }
+    if(c->own_fields.n>64)error(n->t,"closure aceita até 64 capturas");
+    name->text="__invoke";f->t=name;f->owner=c;f->receiver_mode=want&&want->receiver_mode==3?3:2;
+    push(&c->own_methods,f);push(&classes,c);push(&all_functions,f);
+    late_prepare(classes_before,functions_before);
+    n->op=0;n->a=NULL;n->step=NULL;n->items=inits;n->decl=class_type(c);n->lambda_move=false;
+}
 static Type check_expr(Node *n){
+    if(n->kind==N_NEW&&n->op==T_LAMBDA)lambda_build(n);
     if(++check_depth>MAX_NEST)error(n->t,"expressão aninhada demais");
     if(n->kind==N_NAME&&!lookup(n->t->text)){
         GlobalConstant *g=find_constant(n->t->text);
@@ -684,7 +839,7 @@ static Type check_expr(Node *n){
         if(checking->pure&&!a.ref->pure)error(n->t,"pure não pode chamar função com efeitos");
         if(n->items.n!=a.ref->arguments.n)error(n->t,"esperados %d argumentos; recebidos %d",a.ref->arguments.n,n->items.n);
         for(int i=0;i<n->items.n;i++){
-            Node *arg=n->items.v[i];Type param=*(Type*)a.ref->arguments.v[i];require_assign(param,expected_expr(param,arg),arg->t);
+            Node *arg=n->items.v[i];Type param=*(Type*)a.ref->arguments.v[i];bool lambda=arg->kind==N_NEW&&arg->op==T_LAMBDA;require_assign(param,expected_expr(param,arg),arg->t);if(lambda)hoist_closure_argument(&n->items,i,parameter_mode(a.ref,i));
         }
         if(n->a->kind==N_NAME&&!n->a->var)n->fn=n->a->fn;
         ty=*a.ref->result;break;
@@ -821,7 +976,17 @@ static int check_statement(Node *n,bool scoped){
     case N_UNSAFE:flow=check_statement(n->a,true);break;
     case N_BLOCK:{
         int old=bindings.n,previous=scope_start;if(scoped)scope_start=old;
-        for(int i=0;i<n->items.n;i++){int f=check_statement(n->items.v[i],true);if(flow&FLOW_NORMAL)flow=(flow&~FLOW_NORMAL)|f;}
+        for(int i=0;i<n->items.n;i++){
+            int hoisted=lambda_hoists.n;
+            int f=check_statement(n->items.v[i],true);if(flow&FLOW_NORMAL)flow=(flow&~FLOW_NORMAL)|f;
+            int extra=lambda_hoists.n-hoisted;
+            if(extra>0){
+                for(int k=0;k<extra;k++)push(&n->items,NULL);
+                memmove(n->items.v+i+extra,n->items.v+i,(size_t)(n->items.n-extra-i)*sizeof(void*));
+                for(int k=0;k<extra;k++)n->items.v[i+k]=lambda_hoists.v[hoisted+k];
+                lambda_hoists.n=hoisted;i+=extra;
+            }
+        }
         if(scoped){bindings.n=old;scope_start=previous;}break;
     }
     case N_LET:{

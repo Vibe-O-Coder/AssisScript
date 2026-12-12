@@ -35,6 +35,16 @@ static void readability_scan(Function *f,Node *n,int *modes,bool *self_mut,int *
         int i=readability_param_index(f,readability_root(n->a));
         if(i==-1)*self_mut=true;else if(i>=0&&modes[i]!=1)modes[i]=3;
     }
+    if(n->kind==N_CALL&&n->a&&n->a->kind==N_MEMBER&&n->a->a&&n->a->a->kind==N_NAME){
+        /* Mutating method through a parameter: collection writes, or a class
+         * method declared with borrow mut self. */
+        int i=readability_param_index(f,n->a->a);
+        if(i>=0&&modes[i]!=1){
+            Var *v=f->params.v[i];const char *name=n->a->t->text;Collection *c=collection_of(v->ty);
+            if(c){if(!same(name,"get")&&!same(name,"get_or")&&!same(name,"contains")&&!same(name,"has"))modes[i]=3;}
+            else if(object(v->ty)){Class *k=find_class(v->ty.name);Function *m=NULL;for(Class *q=k;q&&!m;q=q->base)for(int j=0;j<q->own_methods.n&&!m;j++){Function *o=q->own_methods.v[j];if(same(o->t->text,name))m=o;}if(m&&m->receiver_mode==3)modes[i]=3;}
+        }
+    }
     if(n->kind==N_BUILTIN&&n->op==T_MOVE&&n->items.n){
         Node *a=n->items.v[0];int i=a->kind==N_NAME?readability_param_index(f,a):-2;if(i>=0)modes[i]=1;
     }
@@ -57,11 +67,16 @@ static bool readability_stdlib(Token *t){
     const char *p=t&&t->file?t->file->path:NULL;
     return p&&(strstr(p,"/stdlib/")||strstr(p,"\\stdlib\\"));
 }
+static void apply_implicit_receiver(Function *f){
+    if(f->foreign||!f->body||!f->implicit_receiver)return;
+    int n=f->params.n;int *slots=mem(sizeof(int)*(size_t)(n+1)),*modes=slots+1;bool self_mut=false,returns_other=false;int returns_from=-3;
+    readability_scan(f,f->body,modes,&self_mut,&returns_from,&returns_other);
+    if(self_mut)f->receiver_mode=3;
+}
 static void apply_implicit_modes(Function *f){
     if(f->foreign||!f->body)return;
     int n=f->params.n;int *slots=mem(sizeof(int)*(size_t)(n+1)),*modes=slots+1;bool self_mut=false,returns_other=false;int returns_from=-3;
     readability_scan(f,f->body,modes,&self_mut,&returns_from,&returns_other);
-    if(f->implicit_receiver&&self_mut)f->receiver_mode=3;
     /* Methods without a receiver are legacy (collection templates included). */
     if(f->owner&&!f->receiver_mode)return;
     bool managed=f->safe||(safe_entry&&!f->explicit_unsafe&&!f->pure&&!readability_stdlib(f->t)&&!readability_legacy(f->body));

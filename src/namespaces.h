@@ -81,6 +81,11 @@ static void module_node(Node *n){
     if(!n)return;
     int old=module_bindings.n;
     if(n->kind==N_BLOCK){for(int i=0;i<n->items.n;i++)module_node(n->items.v[i]);module_bindings.n=old;return;}
+    if(n->kind==N_NEW&&n->op==T_LAMBDA){
+        for(int i=0;i<n->items.n;i++){Node *p=n->items.v[i];p->decl=module_type(p->decl,p->t);push(&module_bindings,p->t->text);}
+        if(n->step)n->step->decl=module_type(n->step->decl,n->step->t);
+        module_node(n->a);module_bindings.n=old;return;
+    }
     if(n->kind==N_ARM){for(int i=0;i<n->items.n;i++)push(&module_bindings,((Node*)n->items.v[i])->t->text);module_node(n->a);module_bindings.n=old;return;}
     if(n->kind==N_NAME){
         bool local=false;for(int i=module_bindings.n-1;i>=0;i--)if(same(module_bindings.v[i],n->t->text)){local=true;break;}
