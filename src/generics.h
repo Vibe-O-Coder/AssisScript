@@ -143,6 +143,8 @@ static Function *instantiate_function(Function *generic,Vec arguments,Token *whe
         Var *original=generic->params.v[i],*v=mem(sizeof(*v));v->t=original->t;v->implicit_mode=original->implicit_mode;
         v->ownership=original->ownership;v->ty=resolve_type(original->ty,generic->type_params,arguments,v->t);push(&f->params,v);
     }
+    /* Inferred purity of a template holds for an instance only with pure-compatible types. */
+    if(f->inferred_pure){bool ok=pure_contract(f->result,false);for(int i=0;i<f->params.n&&ok;i++)ok=pure_contract(((Var*)f->params.v[i])->ty,false);if(!ok){f->pure=false;f->inferred_pure=false;}}
     push(&function_instances,f);push(&all_functions,f);instantiation_site=previous_site;instantiation_name=previous_name;return f;
 }
 static void resolve_node(Node *n,Function *f){
@@ -302,6 +304,7 @@ static void prepare_generics(void){
     for(int i=0;i<generic_classes.n;i++)push(&definitions,((Class*)generic_classes.v[i])->t);
     for(int i=0;i<functions.n;i++)push(&definitions,((Function*)functions.v[i])->t);
     for(int i=0;i<generic_functions.n;i++)push(&definitions,((Function*)generic_functions.v[i])->t);
+    infer_purity(&generic_functions);
     int class_count=classes.n+generic_classes.n;
     for(int i=0;i<definitions.n;i++)for(int j=0;j<i;j++)if(same(((Token*)definitions.v[i])->text,((Token*)definitions.v[j])->text))
         error(definitions.v[i],i<class_count?"classe declarada duas vezes":j>=class_count?"função declarada duas vezes":"nome principal declarado duas vezes");

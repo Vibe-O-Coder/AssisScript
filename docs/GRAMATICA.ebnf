@@ -1,4 +1,5 @@
-(* AssisScript 3.3.0-alpha.14: sintaxe canônica; edição histórica separada. *)
+(* AssisScript 3.3.0-alpha.18: sintaxe canônica; edição histórica separada.
+   alpha.18 (legibilidade): tipos, modos, safe/pure e argumentos genéricos podem ser omitidos e são deduzidos; veja as notas no fim. *)
 programa = { diretiva | "namespace", nome, ";" | ["public"], (constante | classe | registro | variante | funcao | externo | plataforma) } ;
 diretiva = "import", texto, ";" ;
 constante = "const", nome, ":", tipo, "=", expressao_constante, ";" ;
@@ -9,25 +10,28 @@ variante = "enum", nome, [parametros_tipo], "{", caso, {caso}, "}" ;
 caso = nome, ["(", [payload, {",", payload}], ")"], ";" ;
 payload = ["own"], tipo ;
 campo = ["private"], ("let" | "own"), nome, ":", tipo, ";" ;
-funcao = ["pure" | "safe"], "fn", nome, [parametros_tipo], "(", [parametros], ")", ":", retorno, bloco ;
-metodo = ["private"], "fn", nome, "(", [receptor, [",", parametros] | parametros], ")", ":", retorno, bloco ;
-receptor = "borrow", ["mut"], "self" ;
+funcao = ["pure" | "safe" | "unsafe"], "fn", nome, [parametros_tipo], "(", [parametros], ")", [":", retorno], bloco ;
+metodo = ["private"], "fn", nome, "(", [receptor, [",", parametros] | parametros], ")", [":", retorno], bloco ;
+receptor = ["borrow"], ["mut"], "self" ;
 modo = "own" | "borrow", ["mut"] ;
-parametro = [modo], nome, ":", tipo ;
+parametro = [modo | "mut"], nome, ":", tipo ;
 parametros = parametro, {",", parametro} ;
-retorno = ["own" | "borrow", ["mut"], "(", (nome | "self"), ")"], tipo ;
+retorno = ["own" | "borrow", ["mut"], ["(", (nome | "self"), ")"]], tipo ;
 parametros_tipo = "<", nome, {",", nome}, ">" ;
 argumentos_tipo = "<", tipo, {",", tipo}, ">" ;
-tipo = {"*"}, ("int" | "byte" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "text" | "void" | "File" | "slice", "<", tipo, ">" | nome, [argumentos_tipo] | tipo_funcao | tipo_closure) ;
+tipo = {"*"}, ("int" | "byte" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "text" | "void" | "File" | "slice", "<", tipo, ">" | nome, [argumentos_tipo] | tipo_funcao | tipo_closure | tipo_seta) ;
 tipo_argumento = [modo], tipo ;
 tipo_funcao = ["pure" | "safe"], "fn", "(", [tipo_argumento, {",", tipo_argumento}], ")", ":", ["own" | "borrow", ["mut"], "(", inteiro, ")"], tipo ;
 tipo_closure = "closure", ["mut"], "(", [tipo_argumento, {",", tipo_argumento}], ")", ":", ["own" | "borrow", ["mut"], "(", (inteiro | "self"), ")"], tipo ;
+tipo_seta = "(", [tipo_argumento, {",", tipo_argumento}], ")", "->", ["own" | "borrow", ["mut"], "(", (inteiro | "self"), ")"], tipo ; (* = closure(...): ... *)
+closure_curta = ["move"], (nome | "(", [parametro_curto, {",", parametro_curto}], ")", [":", retorno]), "=>", (expressao | bloco | ("print" | "write"), argumentos) ;
+parametro_curto = [modo | "mut"], nome, [":", tipo] ;
 closure = "closure", ["mut"], "[", [captura, {",", captura}], "]", "(", [parametros], ")", ":", retorno, bloco ;
 captura = ("val" | "own" | "borrow"), nome, ":", tipo, "=", expressao ;
 bloco = "{", {instrucao}, "}" ;
-instrucao = bloco | constante | ("let" | "val"), nome, ":", tipo, "=", expressao, ";"
+instrucao = bloco | constante | ("let" | "val"), nome, [":", tipo], "=", expressao, ";"
           | "unsafe", bloco
-          | ("own" | "borrow", ["mut"]), nome, ":", tipo, "=", expressao, ";"
+          | ("own" | "borrow", ["mut"]), nome, [":", tipo], "=", expressao, ";"
           | "defer", "free", "(", nome, ")", ";"
           | "for", "(", inicializacao, expressao, ";", (atribuicao | incremento), ")", bloco
           | "if", "(", expressao, ")", bloco, ["else", (bloco | condicional)]
@@ -42,7 +46,7 @@ instrucao = bloco | constante | ("let" | "val"), nome, ":", tipo, "=", expressao
 expressao = unaria, {operador_binario, unaria | ("is" | "as"), tipo} ; (* precedência descrita no manual *)
 unaria = ["+" | "-" | "!" | "~" | "*" | "&"], primaria,
          {".", nome | argumentos | "[", expressao, "]" | "::", argumentos_tipo} ;
-primaria = closure | caractere | inteiro | real_decimal | texto | "true" | "false" | "null" | "self" | "super" | nome
+primaria = closure | closure_curta | caractere | inteiro | real_decimal | texto | "true" | "false" | "null" | "self" | "super" | nome
          | "(", expressao, ")" | ("new" | "try_new"), tipo, [".", nome], argumentos
          | ("alloc" | "try_alloc"), "<", tipo, ">", argumentos
          | ("utf8" | "len" | "slice_of" | "int" | "byte" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "text" | "bytes" | "move" | "read_bytes" | "monotonic_ms"
@@ -52,7 +56,7 @@ primaria = closure | caractere | inteiro | real_decimal | texto | "true" | "fals
          | "[", [expressao, {",", expressao}, [","]], "]" ;
 argumentos = "(", [expressao, {",", expressao}], ")" ;
 braco = nome, ["(", [nome, {",", nome}], ")"], bloco ;
-inicializacao = constante | ("let" | "val" | "own" | "borrow", ["mut"]), nome, ":", tipo, "=", expressao, ";"
+inicializacao = constante | ("let" | "val" | "own" | "borrow", ["mut"]), nome, [":", tipo], "=", expressao, ";"
               | atribuicao, ";" | incremento, ";" | expressao, ";" ;
 atribuicao = expressao, operador_atribuicao, expressao ;
 incremento = ("++" | "--"), expressao | expressao, ("++" | "--") ;
@@ -60,9 +64,9 @@ incremento = ("++" | "--"), expressao | expressao, ("++" | "--") ;
 nome = (letra_ASCII | "_"), {letra_ASCII | digito | "_"} ;
 (* Módulos agregadores também usam import. void só é retorno, não elemento/ponteiro.
    Funções globais, structs e classes admitem parâmetros de tipo; chamadas genéricas
-   exigem ::<...>. Métodos usam parâmetros da classe; parâmetros de tipo próprios não são suportados.
+   deduzem os argumentos de tipo pelos argumentos; ::<...> só é exigido quando a dedução falha. Métodos usam parâmetros da classe; parâmetros de tipo próprios não são suportados.
    Array<T>/HashMap<K,V> continuam intrínsecos. Prefixo __assis_ é reservado.
-   Literais de array exigem contexto Array<T>. Struct sem value usa referência nominal.
+   Literais de array exigem contexto Array<T> ou um vínculo sem tipo (deduz Array<T> pelo primeiro elemento). Struct sem value usa referência nominal.
    value struct e enum Copy exigem valores Copy; payload own torna enum Move alocado.
    val: locais escalares/text/função/valores Copy; sem reatribuição ou endereço.
    pure: funções globais; escalares, funções pure e valores Copy; chamadas só pure.
@@ -70,6 +74,25 @@ nome = (letra_ASCII | "_"), {letra_ASCII | digito | "_"} ;
    File é opaco, own/borrow e sem construção new; abertura é anulável.
    private: acesso somente pela classe declaradora; não concede acesso por arquivo.
    mut acompanha borrow ou closure; captura borrow mut permanece rejeitada. *)
+
+(* Dedução (alpha.18). Nada abaixo muda o sentido de um programa que já compilava.
+   - Sem ": tipo", let/val/own/borrow usam o tipo do inicializador (null, void e [] vazio exigem tipo).
+   - let/val sem tipo sobre recurso: own se o inicializador é alocação, new, retorno own ou move(...);
+     borrow compartilhado nos demais casos. Esse empréstimo termina no último uso; borrow escrito
+     explicitamente dura até o fim do bloco.
+   - return de um own local move o dono.
+   - Função sem marcador é pure quando assinatura e corpo cumprem as regras pure, e safe quando cumprem
+     as regras safe. safe/pure escritos são contratos; "unsafe fn" marca uma função legada.
+   - Sem ": retorno", a função devolve void; fn main() devolve 0.
+   - Em funções gerenciadas (safe fn, métodos com receptor e, fora de --legacy, funções sem marcador
+     fora da stdlib e sem construções legadas), parâmetro de recurso sem modo é borrow; borrow mut se
+     o corpo atribui através dele ou chama método que muta; own se o corpo o move ou devolve pelo nome.
+     "mut nome: T" é borrow mut. self sozinho é borrow self (borrow mut se atribui); "mut self" é borrow mut self.
+     Retorno de recurso sem modo empresta do parâmetro/self de onde todos os returns derivam, senão é own.
+     "borrow T" sem origem usa o único parâmetro borrow, ou self.
+   - closure_curta: capturas implícitas (Copy copiado, recurso emprestado, "move" transfere). Tipos vêm
+     do tipo esperado, das anotações ou do corpo-expressão. Sem capturas e com destino fn/pure fn, vira
+     função comum. Passada direto a parâmetro borrow, ganha um dono oculto antes da instrução. *)
 
 (* Nomes de tipos/funções podem ser qualificados: nome, {"::", nome}.
    Isso é distinto de ::<argumentos_tipo>. Literais reais decimais têm ponto e/ou expoente e tipo f64.

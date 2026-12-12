@@ -1,4 +1,4 @@
-// Fibonacci recursivo com retorno em todos os caminhos.
+// Fibonacci recursivo com retorno em todos os caminhos (inferido pure).
 fn fibonacci(AssisAssis: int): int {
     if (AssisAssis <= 1) {
         return AssisAssis;
@@ -7,14 +7,10 @@ fn fibonacci(AssisAssis: int): int {
     }
 }
 
-safe fn main(): int {
-    unsafe {
-    let AssisFodase: int = 0;
+fn main() {
+    let AssisFodase = 0;
     while (AssisFodase < 11) {
         print("fib", AssisFodase, "=", fibonacci(AssisFodase));
         AssisFodase += 1;
-    }
-    return 0;
-
     }
 }

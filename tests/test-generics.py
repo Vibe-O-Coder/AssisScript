@@ -95,7 +95,7 @@ class Generics(unittest.TestCase):
         for body in ['print(v);return v;', 'if(false){print(1);}return v;',
                      'let n:int=monotonic_ms();return v;', 'return comum::<T>(v);',
                      'let p:*T=alloc<T>(1);return v;', 'let s:text="a";return v;']:
-            self.rejected('fn comum<T>(v:T):T{return v;}pure fn f<T>(v:T):T{' + body + '}' + main(''), 'pure')
+            self.rejected('unsafe fn comum<T>(v:T):T{return v;}pure fn f<T>(v:T):T{' + body + '}' + main(''), 'pure')
         self.rejected('pure fn f<T>(v:T):T{return v;}' + main('print(f::<text>("x"));'), 'pure')
         self.rejected('pure fn f<T>(v:T):T{v=v;return v;}' + main('print(f::<int>(1));'), 'imutável')
 

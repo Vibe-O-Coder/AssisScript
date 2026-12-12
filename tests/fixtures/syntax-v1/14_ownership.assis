@@ -1,0 +1,25 @@
+// A div do Assis agora organiza recursos com vida delimitada.
+struct Ponto { let x: int; let y: int; }
+
+safe fn main(): int {
+    unsafe {
+    own codepoint: Ponto = new Ponto(10, 20);
+     {
+        borrow leitura: Ponto = codepoint;
+        print("Miyabi encontrou", leitura.x, leitura.y);
+    }
+     {
+        borrow mut escrita: Ponto = codepoint;
+        escrita.x += 1;
+    }
+    own destino: Ponto = move(codepoint);
+     {
+        own valores: Array<int> = [destino.x, destino.y];
+        for (let i: int = 0; i < len(valores); i += 1) {
+            print("div", i, valores[i]);
+        }
+    }
+    return 0;
+
+    }
+}
