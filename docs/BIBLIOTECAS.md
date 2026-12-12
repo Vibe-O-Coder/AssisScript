@@ -108,6 +108,10 @@ A sintaxe antiga `importa "std/math";` ainda funciona e permite omitir extensão
 - [json](BIBLIOTECA-json.md): Lexer, validador e strings JSON UTF-8 com limites.
 - [tempo](BIBLIOTECA-tempo.md): Prazos monotônicos e espera cooperativa.
 - [str](BIBLIOTECA-str.md): Texto em código safe: comparar, buscar, recortar e dividir.
+- [fmt](BIBLIOTECA-fmt.md): Números em texto: f64 no menor decimal exato, casas fixas e largura.
+- [io](BIBLIOTECA-io.md): read_line, argumentos e variáveis de ambiente.
+- [list](BIBLIOTECA-list.md): Ordenar, buscar, contar e somar em Array<T>.
+- [fs](BIBLIOTECA-fs.md): Ler, gravar, acrescentar, apagar e renomear arquivos.
 - [log](BIBLIOTECA-log.md): Log em stderr com timestamp civil, níveis e filtro.
 - [iteradores](BIBLIOTECA-iteradores.md): Intervalos e pipelines imutáveis sem alocações intermediárias.
 - [eventos](BIBLIOTECA-eventos.md): Fila limitada de uma thread com temporizadores e cancelamento.
