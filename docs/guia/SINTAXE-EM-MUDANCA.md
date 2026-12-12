@@ -33,13 +33,13 @@ correspondente em `diagnostics.json` e a seção de [Erros comuns](ERROS-COMUNS.
 | `self` / `mut self` em vez de `borrow self` / `borrow mut self` | PR 26 (fase 3) | Cap. 6; `guide.json` (`self`, `class`, `init`, `drop`); snippets de classe |
 | Mutação por método (`push`, `clear`, `mut self`) deduzida; `mut nome: T` = `borrow mut` | PR 26 (fase 4) | Cap. 5, 7; `guide.json` (`mut`); snippet `fnmut`; referência rápida |
 | Closures curtas `x => ...`, `(a, b) => ...`, `move (x) => ...`, capturas implícitas, tipos do destino | PR 26 (fase 4) | Cap. 8; `guide.json` (`closure`, `move`); snippets `closure`, `closurebloco`, `closuremut`; erros `e-deduzir-tipo`, `e-captura-fn`, `e-captura-self` |
+| Tipo `(int) -> int` = `closure(int): int`; `move x => ...` leva os parâmetros que usa | PR 26 (fase 5) | Cap. 8; `guide.json` (`closure`); referência rápida |
+| Empréstimo com `let` dura até o último uso (`borrow x: T = ...` escrito continua até o fim do bloco) | PR 26 (fase 5) | Cap. 5 ("Até quando dura um empréstimo"); erro `e-borrow-ativo`; `guide.json` (`borrow`) |
 
 ## Pontos em revisão
 
 | Tema | Hoje | Onde aparece |
 |---|---|---|
-| Sinônimo de tipo de função | `closure(int): int`; `(int) -> int` ainda não existe | Cap. 8; referência rápida. |
-| Empréstimos até o fim do bloco | Bloco `{ }` para encerrar um `borrow` antes de `move` | Cap. 5 ("Empréstimos e blocos"); erro `e-borrow-ativo`. |
 | Texto em parâmetros | `borrow nome: slice<byte>` | Cap. 4, 7; `guide.json` (`text`, `slice`). |
 | Stdlib legada | `std/math`, `std/memory`, `std/csv`, `std/encoding`, `std/random` com funções inseguras | Cap. 10. |
 

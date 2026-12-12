@@ -142,11 +142,30 @@ fn main() {
 O retorno é deduzido como novo (`own`). Se a função devolver algo que pertence
 a um parâmetro, o retorno é deduzido como empréstimo desse parâmetro.
 
-## Empréstimos e blocos
+## Até quando dura um empréstimo
 
-Um empréstimo guardado numa variável dura até o fim do bloco. Enquanto ele
-existir, o dono não pode ser movido nem alterado. Para encerrar um empréstimo
-cedo, coloque-o num bloco `{ }`:
+Um empréstimo criado com `let` (`let leitura = p;`) dura até o **último uso**
+da variável. Depois disso, o dono pode ser alterado ou movido de novo:
+
+```assis
+struct Ponto { let x: int; let y: int; }
+
+fn main() {
+    let p = new Ponto(1, 2);
+    let leitura = p;
+    print(leitura.x);       // último uso de leitura
+    let outro = move(p);    // permitido: o empréstimo já acabou
+    print(outro.y);
+}
+```
+
+Se `leitura` fosse usada depois do `move`, o compilador recusaria com
+`não é possível mover/liberar proprietário com borrow ativo`. O mesmo vale para
+closures guardadas com `let f = x => ...`, que emprestam o que capturam.
+
+Um empréstimo escrito com tipo (`borrow leitura: Ponto = p;`) dura até o fim do
+bloco, como nas versões anteriores. Para encerrá-lo antes, coloque-o num bloco
+`{ }`:
 
 ```assis
 struct Ponto { let x: int; let y: int; }
@@ -154,16 +173,13 @@ struct Ponto { let x: int; let y: int; }
 fn main() {
     let p = new Ponto(1, 2);
     {
-        let leitura = p;
+        borrow leitura: Ponto = p;
         print(leitura.x);
     }
     let outro = move(p);
     print(outro.y);
 }
 ```
-
-Sem o bloco, `move(p)` daria `não é possível mover/liberar proprietário com
-borrow ativo`.
 
 ## O que não precisa de nada disso
 

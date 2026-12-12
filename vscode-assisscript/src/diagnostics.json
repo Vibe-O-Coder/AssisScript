@@ -47,7 +47,7 @@
     {
       "id": "e-borrow-ativo",
       "pattern": "borrow ativo",
-      "explanation": "Ainda existe um empréstimo (borrow) deste recurso. Termine o empréstimo antes: coloque a variável borrow num bloco { ... } que acabe antes desta linha."
+      "explanation": "Ainda existe um empréstimo (borrow) deste recurso, usado mais adiante. Um let leitura = p; termina no último uso: mova esse uso para antes desta linha. Um borrow x: T = ... escrito com tipo dura até o fim do bloco: coloque-o num bloco { ... } que acabe antes."
     },
     {
       "id": "e-pure",

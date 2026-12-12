@@ -64,6 +64,7 @@ fn main() {
 | Forma | Significado |
 |---|---|
 | `let x = new T(...)` | `x` é dono (valor novo); libera no fim do bloco. Explícito: `own`. |
+| `let r = x` | Empréstimo até o último uso de `r`. `borrow r: T = x` dura até o fim do bloco. |
 | `let l = x;` / `fn f(x: T)` | Empréstimo para leitura. Explícito: `borrow`. |
 | `fn f(x: T) { x.campo = ...; }` | Empréstimo exclusivo deduzido. Também por métodos que mudam (`push`, `clear`, `mut self`). Explícito: `mut x: T` ou `borrow mut`. |
 | `move(x)` | Transfere a posse; `x` não pode mais ser usado. |
@@ -136,6 +137,7 @@ Com tipo no destino, os parâmetros dispensam anotação:
 `map_own(xs, n => n * 2)`, `fold_borrow(xs, 0, (a, b) => a + b)`.
 Corpo em bloco: `(x: int): int => { ...; return ...; }`.
 Estado: `own c: closure mut(): int = move (): int => { ... };`.
+Tipo: `(int, bool) -> int` é o mesmo que `closure(int, bool): int`.
 
 ## Erros
 

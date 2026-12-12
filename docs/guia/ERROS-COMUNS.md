@@ -71,8 +71,11 @@ sabe de qual deles o resultado depende.
 **O que significa:** há um empréstimo (`borrow`) do recurso ainda vivo, e o
 código tentou mover, alterar ou liberar o dono.
 
-**Como corrigir:** termine o empréstimo antes. Coloque a variável emprestada num
-bloco `{ ... }` que acabe antes do `move`, ou reorganize a ordem das linhas.
+**Como corrigir:** use a variável emprestada pela última vez antes de mover ou
+alterar o dono (um `let leitura = p;` termina no último uso), ou reorganize a
+ordem das linhas. Um `borrow x: T = ...` escrito com tipo dura até o fim do
+bloco: coloque-o num bloco `{ ... }` que acabe antes. Veja o
+[capítulo 5](05-memoria.md#até-quando-dura-um-empréstimo).
 
 <a id="e-unsafe"></a>
 ## `chamada legada em safe exige unsafe { ... }`

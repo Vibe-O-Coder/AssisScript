@@ -38,7 +38,7 @@ nesta ordem:
    com tipo:
 
    ```assis
-   fn aplicar(f: closure(int): int, x: int): int {
+   fn aplicar(f: (int) -> int, x: int): int {
        return f(x);
    }
 
@@ -114,7 +114,8 @@ capturas; use um tipo closure(...)".
 ## closure mut: closures com estado
 
 Uma closure que altera o que capturou tem tipo `closure mut`. Mova o recurso
-para dentro dela e escreva o tipo na variável:
+(uma lista ou um `own caixa: *int = alloc<int>(1)`) para dentro dela e escreva
+o tipo na variável:
 
 ```assis
 fn main() {
@@ -136,8 +137,23 @@ Quem recebe uma `closure mut` como parâmetro usa `mut f: closure mut(): int`.
 | `closure(int): int` | Recebe `int`, devolve `int`, pode capturar. |
 | `closure mut(): int` | Pode alterar o que capturou. |
 | `fn(int): int` | Função sem capturas. |
+| `(int, bool) -> int` | Forma curta de `closure(int, bool): int`. |
 
-O tipo é obrigatório em parâmetros de função e opcional em variáveis.
+O tipo é obrigatório em parâmetros de função e opcional em variáveis. Uma
+função pode devolver uma closure; com `move`, ela leva junto os parâmetros
+que usa:
+
+```assis
+fn duas_vezes(f: (int) -> int): (int) -> int {
+    return move x => f(f(x));
+}
+
+fn main() {
+    val k = 3;
+    let somar_seis = duas_vezes(x => x + k);
+    print(somar_seis(1));
+}
+```
 
 ## A forma longa
 
