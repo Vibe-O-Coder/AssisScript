@@ -44,6 +44,7 @@ static Vec resolve_arguments(Vec input,Vec parameters,Vec arguments,Token *where
 static Class *instantiate_class(Class *generic,Vec arguments,Token *where,Collection *intrinsic){
     type_arity(where,generic->t->text,generic->type_params.n,arguments.n);
     for(int i=0;i<arguments.n;i++)if(((Type*)arguments.v[i])->kind==TY_VOID)error(where,"argumento de tipo não pode ser void");
+    check_bounds(generic->type_params,arguments,where,generic->t->text);
     if(intrinsic&&intrinsic->instance)return intrinsic->instance;
     if(!intrinsic)for(int i=0;i<struct_instances.n;i++){Class *c=struct_instances.v[i];if(c->generic->id==generic->id&&same_arguments(c->type_args,arguments))return c;}
     if(!intrinsic)specialization_budget(where);
@@ -56,6 +57,7 @@ static Class *instantiate_class(Class *generic,Vec arguments,Token *where,Collec
     for(int i=0;i<arguments.n;i++)size+=strlen(type_name(*(Type*)arguments.v[i]))+2;
     c->display=mem(size);strcpy(c->display,generic->t->text);strcat(c->display,"<");
     for(int i=0;i<arguments.n;i++){if(i)strcat(c->display,", ");strcat(c->display,type_name(*(Type*)arguments.v[i]));}strcat(c->display,">");
+    if(same(generic->t->text,"owned::OwnedArray")&&arguments.n==1){Type e=*(Type*)arguments.v[0];Class *k=object(e)&&!e.depth?find_class(e.name):NULL;if(k&&(k->trait||same(e.name,"unicode::String"))){const char *inner=type_name(e);c->display=mem(strlen(inner)+8);sprintf(c->display,"Array<%s>",inner);}}
     /* Publish a nominal shell before fields, permitting finite recursive types. */
     if(intrinsic){intrinsic->instance=c;c->type_ref=intrinsic->ref;c->display=intrinsic->display;}else push(&struct_instances,c);
     push(&classes,c);(void)class_type(c);
@@ -130,6 +132,7 @@ static Type resolve_type(Type t,Vec parameters,Vec arguments,Token *where){
 static Function *instantiate_function(Function *generic,Vec arguments,Token *where,Function *parent){
     type_arity(where,generic->t->text,generic->type_params.n,arguments.n);
     for(int i=0;i<arguments.n;i++)if(((Type*)arguments.v[i])->kind==TY_VOID)error(where,"argumento de tipo não pode ser void");
+    check_bounds(generic->type_params,arguments,where,generic->t->text);
     for(int i=0;i<function_instances.n;i++){Function *f=function_instances.v[i];if(f->generic->id==generic->id&&same_arguments(f->type_args,arguments))return f;}
     specialization_budget(where);
     int expansion=parent->expansion+1;

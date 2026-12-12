@@ -99,6 +99,6 @@ snippets e navegação continuam funcionando.
 `node tools/assis-lsp.js` é um servidor LSP por stdio, para qualquer editor
 com cliente LSP. Veja [FERRAMENTAS-ALPHA.8.md](../FERRAMENTAS-ALPHA.8.md).
 
-## Fim do guia
+## Próximo passo
 
-Volte ao [índice](README.md) ou consulte a [referência rápida](REFERENCIA-RAPIDA.md).
+[Traits](12-traits.md).

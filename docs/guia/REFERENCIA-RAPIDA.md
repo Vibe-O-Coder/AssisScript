@@ -110,20 +110,47 @@ Herança: `class Gato extends Animal`, `super.init(...)`, `obj is Tipo`,
 ## Coleções e texto
 
 ```assis
-import "std/unicode.assis";
-
 fn main() {
     let lista = [1, 2, 3];
     lista.push(4);
     let mapa = new HashMap<int, int>();
     mapa.set(1, 10);
-    let s = new unicode::String();
-    assert(s.append("total: "));
-    s.append_int(len(lista));
-    print(s, mapa.get_or(2, 0));
+    val n = len(lista);
+    let s = "total: ${n}";                     // String, sem import
+    s += "; dobro " + n * 2;
+    let nomes: Array<String> = ["Ana", "Bia"];
+    print(s, mapa.get_or(2, 0), nomes[0] == "Ana");
     write("sem quebra", "\n");
 }
 ```
+
+`String`: `+`, `+=`, `==`/`<`, `len(s)`, `s.contains(x)`, `s.find(x)`,
+`s.copy()`; campo `own nome: String`; entra onde se espera `slice<byte>`.
+
+## Traits
+
+```assis
+trait Forma {
+    fn area(self): int;
+    fn nome(self): String { return "forma"; }    // método padrão
+}
+
+class Quadrado implements Forma {
+    let lado: int;
+    fn init(mut self, lado: int) { self.lado = lado; }
+    fn area(self): int { return self.lado * self.lado; }
+}
+
+fn maior<T: Forma>(a: T, b: T): int { return a.area() + b.area(); }
+
+fn main() {
+    let formas: Array<Forma> = [];
+    formas.push(new Quadrado(2));
+    for (f in formas) { print(f.nome(), f.area()); }
+}
+```
+
+## Mais bibliotecas
 
 ```assis
 import "std/collections.assis";

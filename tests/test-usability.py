@@ -40,7 +40,8 @@ class Usability(base.Evolution):
             's.append_int(-9223372036854775808);assert(s.append(" "));assert(s.append_decimal(0.1+0.2,2));print(s);'
             'assert(!s.append_decimal(1.0,10));own bad:*byte=alloc<byte>(1);bad[0]=byte(255);assert(!s.append(slice_of(bad,0,1)));'),
             'Turno de Assis - HP 54/54\n-9223372036854775808 0.30\n')
-        self.rejected('import "std/unicode.assis";safe fn make():own unicode::String{return new unicode::String();}'+main('print(make());'),'vínculo own local')
+        # print(f()) of an owned String binds a hidden owner (String prelude, alpha.19).
+        self.accepted('import "std/unicode.assis";safe fn make():own unicode::String{let s=new unicode::String();s.push("ok");return s;}'+main('print(make());'),'ok\n')
         self.rejected('safe fn make():own Array<int>{return [1];}'+main('print(len(make()));'),'vínculo own local')
         self.rejected('safe fn make():own Array<int>{return [1];}'+main('print(make()[0]);'),'vínculo own local')
         self.accepted('safe fn make():own Array<int>{return [1];}'+main('free(make());'))
