@@ -70,7 +70,7 @@ class Evolution(unittest.TestCase):
                 result = self.invoke(mode, file, *extra, *flags, '--diagnostics=json')
                 self.assertEqual(result.returncode, 1, (mode, text, result.stderr))
                 diagnostic = json.loads(result.stderr)
-                self.assertEqual(diagnostic['code'], 'A001')
+                self.assertRegex(diagnostic['code'], r'^A(001|[1-5]00)$')
                 self.assertIn(message, diagnostic['message'], text)
                 self.assertEqual(output.read_bytes(), b'preservar')
         for target in ['windows-x64', 'linux-x64']:

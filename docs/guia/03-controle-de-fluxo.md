@@ -51,6 +51,31 @@ fn main() {
   é recusado. Escreva `i++;` numa linha própria (ou no passo do `for`).
 - Operadores compostos: `+=`, `-=`, `*=`, `/=`, `%=`, `&=`, `|=`, `^=`, `<<=`, `>>=`.
 
+## for (x in ...)
+
+Para percorrer um intervalo ou uma coleção, sem contador manual:
+
+```assis
+fn main() {
+    for (i in 0..3) {
+        print("volta", i);       // 0, 1, 2: o fim não entra
+    }
+    let notas = [7, 9, 10];
+    let total = 0;
+    for (nota in notas) {
+        total += nota;
+    }
+    print(total);
+}
+```
+
+- `a..b` vai de `a` até `b - 1`. `a` e `b` são avaliados uma vez.
+- Funciona com `Array<T>`, `slice<byte>` e, em `unsafe`, com `text` (bytes).
+- A variável do laço é nova a cada volta e não pode ser reatribuída.
+- A coleção fica emprestada durante o laço: `notas.push(...)` dentro dele é
+  recusado, para o laço não crescer para sempre.
+- `HashMap` ainda não pode ser percorrido assim.
+
 ## Operadores
 
 | Tipo | Operadores |

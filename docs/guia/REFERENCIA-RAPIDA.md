@@ -36,6 +36,8 @@ fn main() {
         if (i == 1) { continue; }
         print(i);
     }
+    for (i in 0..3) { print(i); }
+    for (x in [10, 20]) { print(x); }
     let n = 2;
     while (n > 0) { n--; }
 }

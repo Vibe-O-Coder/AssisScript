@@ -266,6 +266,8 @@ static int memory_stmt(Node *n){
         }
         else if(v->ownership>=2){
             Var *source=borrow_reference(n->a,v->ownership);loans_end(0);
+            /* for (x in xs) over a legacy (unmanaged) collection: no loan to track. */
+            if((!source||!resource_type(v->ty))&&!strncmp(v->t->text,"$items",6)){v->ownership=0;memory_expr(n->a);push(&memory_scope,v);break;}
             if(!source||!resource_type(v->ty))error(n->t,"borrow exige o nome de um own ou borrow gerenciado");
             loan_add(source,v->ownership,n->t,false);v->root=memory_handle(source);
         }else{memory_expr(n->a);no_escape(n->a);}

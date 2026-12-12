@@ -34,6 +34,7 @@ instrucao = bloco | constante | ("let" | "val"), nome, [":", tipo], "=", express
           | ("own" | "borrow", ["mut"]), nome, [":", tipo], "=", expressao, ";"
           | "defer", "free", "(", nome, ")", ";"
           | "for", "(", inicializacao, expressao, ";", (atribuicao | incremento), ")", bloco
+          | "for", "(", nome, "in", (expressao, "..", expressao | expressao), ")", bloco
           | "if", "(", expressao, ")", bloco, ["else", (bloco | condicional)]
           | "while", "(", expressao, ")", bloco
           | "match", "(", expressao, ")", "{", {braco}, "}"

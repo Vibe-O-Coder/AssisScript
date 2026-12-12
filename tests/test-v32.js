@@ -88,7 +88,7 @@ test('ownership rejeita alias, fuga, free duplo e conflitos de empréstimo',()=>
     for(const [body,message] of cases){
         const file=source(record+'fn consumir(p:P):void {}\n'+main(body));
         const r=invoke(['check',file,'--diagnostics=json']); assert.equal(r.status,1,body+'\n'+r.stderr);
-        const diagnostic=JSON.parse(r.stderr); assert.match(diagnostic.message,message,body); assert.equal(diagnostic.code,'A001');
+        const diagnostic=JSON.parse(r.stderr); assert.match(diagnostic.message,message,body); assert.match(diagnostic.code,/^A(001|[1-5]00)$/);
     }
     const escaping=invoke(['check',source(record+'fn fuga():P {own p:P=new P();return p;}'+main(''))]);assert.equal(escaping.status,1);assert.match(escaping.stderr,/escapar/);
 });

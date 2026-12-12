@@ -18,8 +18,8 @@ static void safe_resource(Type t,Token *where){
     safe_visiting.n--;
 }
 static void safe_signature(TypeRef *r,Token *t){
-    for(int i=0;i<r->arguments.n;i++){Type p=*(Type*)r->arguments.v[i];if(resource_type(p)){if(!parameter_mode(r,i))error(t,"safe exige own/borrow na assinatura");safe_resource(p,t);}}
-    if(resource_type(*r->result)){if(!r->result_mode)error(t,"safe exige own/borrow no retorno");safe_resource(*r->result,t);}
+    for(int i=0;i<r->arguments.n;i++){Type p=*(Type*)r->arguments.v[i];if(resource_type(p)){if(!parameter_mode(r,i)){if(equal_type(p,type_str))error(t,"safe ainda não aceita parâmetro text; use slice<byte>");error(t,"safe exige own/borrow na assinatura");}safe_resource(p,t);}}
+    if(resource_type(*r->result)){if(!r->result_mode){if(equal_type(*r->result,type_str))error(t,"safe ainda não aceita retorno text; devolva own unicode::String");error(t,"safe exige own/borrow no retorno");}safe_resource(*r->result,t);}
 }
 static void safe_node(Node *n){
     if(!n)return;if(n->kind==N_UNSAFE)return;

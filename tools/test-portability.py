@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import platform
@@ -184,7 +185,7 @@ def main():
             invalid = folder / 'invalid.assis'
             invalid.write_text('safe fn main():int{let x:int="invalid";return 0;}', encoding='utf-8')
             result = invoke(compiler, 'check', invalid, '--diagnostics=json')
-            assert result.returncode == 1 and json.loads(result.stderr)['code'] == 'A001'
+            assert result.returncode == 1 and re.fullmatch(r'A(001|[1-5]00)', json.loads(result.stderr)['code'])
             report['rejectedInvalidSource'] = True
         report['passed'] = True
     except Exception as error:

@@ -137,6 +137,41 @@ class Readability(unittest.TestCase):
                       'safe fn main(): int { unsafe { let c: C = new C(5); let p: P = new P(3); print(read(c), sq(p)); free(c); free(p); } return 0; }',
                       '5 9\n')
 
+    def test_for_in_over_ranges_and_collections(self):
+        self.accepted('fn main() { for (i in 0..3) { print(i); } }', '0\n1\n2\n')
+        self.accepted('fn main() { let s = 0; for (i in 1..10) { if (i == 5) { continue; } if (i == 8) { break; } s += i; } print(s); }', '23\n')
+        self.accepted('fn soma(xs: Array<int>): int { let t = 0; for (x in xs) { t += x; } return t; }'
+                      'fn main() { let v = [4, 5, 6]; print(soma(v)); for (x in v) { print(x); } v.push(7); print(len(v)); }',
+                      '15\n4\n5\n6\n4\n')
+        self.accepted('fn lista(): Array<int> { return [7, 8]; } fn main() { for (x in lista()) { print(x); } }', '7\n8\n')
+        self.accepted('fn bytes_somados(s: slice<byte>): int { let t = 0; for (b in s) { t += int(b); } return t; }'
+                      'fn main() { print(bytes_somados("ab")); }', '195\n')
+        self.accepted('fn main() { let i = 9; for (i in 0..2) { print(i); } print(i); }', '0\n1\n9\n')
+        self.accepted('fn main() { val in = 3; print(in); }', '3\n')
+        self.rejected('fn main() { let xs = [1, 2]; for (x in xs) { xs.push(x); } }', 'há borrow ativo')
+        self.rejected('fn main() { for (x in 0..2) { x = 5; } }', 'imutável')
+        self.rejected('fn main() { let m = new HashMap<int, int>(); for (k in m) { print(k); } }', 'ainda não pode ser percorrido')
+
+    def test_diagnostic_codes_and_hints_by_category(self):
+        import json
+        cases = [
+            ('fn main() { val x = 1 }', 'A100', 'ponto e vírgula'),
+            ('fn main() { print(nada); }', 'A200', 'grafia'),
+            ('fn f(s: text): int { return len(s); } fn main() { print(f("a")); }', 'A300', 'slice<byte>'),
+            ('fn main() { let xs = [1]; let r = xs; xs.push(2); print(r[0]); }', 'A400', None),
+            ('fn main() { let x = 2; x = "a"; }', 'A500', 'tipos'),
+        ]
+        for text, code, hint in cases:
+            with self.subTest(text=text):
+                result = self.invoke('check', self.source(text), '--diagnostics=json')
+                self.assertEqual(result.returncode, 1, result.stderr)
+                diagnostic = json.loads(result.stderr)
+                self.assertEqual(diagnostic['code'], code, diagnostic)
+                if hint:
+                    self.assertIn(hint, diagnostic['hint'], diagnostic)
+                self.assertNotIn('Encerre o empréstimo', diagnostic['hint'] if code != 'A400' else '')
+
+
 if __name__ == '__main__':
     program = unittest.main(exit=False, verbosity=2)
     print(f'ASSIS readability: {base.INVOCATIONS} invocações; {base.COMPILER}')

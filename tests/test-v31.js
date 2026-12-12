@@ -92,7 +92,7 @@ test('otimizador: aritmética int64 confrontada com BigInt e ordem dos efeitos',
 });
 test('diagnósticos incluem ajuda e intervalo UTF-16; ponteiros de strings exigem tipos corretos', () => {
     const r = run(['check', source('fn main(): int { let errado: int = true; return 0; }'), '--diagnostics=json']);
-    assert.equal(r.status, 1); const d = JSON.parse(r.stderr); assert.equal(d.code, 'A001'); assert(d.endColumn > d.column); assert.match(d.hint, /tipos/); assert.equal(d.severity, 'error');
+    assert.equal(r.status, 1); const d = JSON.parse(r.stderr); assert.equal(d.code, 'A500'); assert(d.endColumn > d.column); assert.match(d.hint, /tipos/); assert.equal(d.severity, 'error');
     for (const expr of ['text(1)', 'bytes(12)']) assert.equal(run(['check', source(`fn main(): int { ${expr}; return 0; }`)]).status, 1);
 });
 test('funções com quadro grande podem chamar antes de inicializar variáveis locais', () => {
