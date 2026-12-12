@@ -83,7 +83,7 @@ class ManagedClasses(base.Evolution):
         ]: self.rejected(CLASS+main(body),message)
         self.rejected('class Legacy{fn read():int{return 42;}}'+main('own b:Legacy=new Legacy();'),'contrato de receptor')
         self.rejected('class Bad{let n:int;fn set(borrow self):void{self.n=1;}}'+main(''),'exclusivo')
-        self.rejected('class Bad{fn escape(borrow self):Bad{return self;}}'+main(''),'não pode escapar')
+        self.rejected('class Bad{fn escape(borrow self):own Bad{return self;}}'+main(''),'alocação nova')
         self.rejected('class B{fn f(borrow self):void{}}class C extends B{fn f(borrow mut self):void{}}'+main(''),'contrato de receptor')
         self.rejected('class B{fn f(borrow mut self):void{free(self);}}'+main(''),'somente own')
 
