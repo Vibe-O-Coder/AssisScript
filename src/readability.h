@@ -29,8 +29,16 @@ static bool readability_legacy(Node *n){
     return false;
 }
 /* modes[i] collects 1 (moved), 3 (assigned through) per parameter; modes[-1] is self. */
+static void readability_moved_names(Function *f,Node *n,int *modes){
+    if(!n)return;
+    if(n->kind==N_NAME){int i=readability_param_index(f,n);if(i>=0)modes[i]=1;}
+    readability_moved_names(f,n->a,modes);readability_moved_names(f,n->b,modes);readability_moved_names(f,n->c,modes);readability_moved_names(f,n->step,modes);
+    for(int i=0;i<n->items.n;i++)readability_moved_names(f,n->items.v[i],modes);
+}
 static void readability_scan(Function *f,Node *n,int *modes,bool *self_mut,int *returns_from,bool *returns_other){
     if(!n)return;
+    /* A `move` short closure takes ownership of every parameter it mentions. */
+    if(n->kind==N_NEW&&n->op==T_LAMBDA&&n->lambda_move)readability_moved_names(f,n->a,modes);
     if(n->kind==N_ASSIGN&&n->a&&n->a->kind!=N_NAME){
         int i=readability_param_index(f,readability_root(n->a));
         if(i==-1)*self_mut=true;else if(i>=0&&modes[i]!=1)modes[i]=3;

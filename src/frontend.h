@@ -10,7 +10,7 @@ typedef struct { Token *t; DefId id; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp;Vec capture_roots; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use;Vec capture_roots; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
@@ -136,6 +136,12 @@ static Type parse_type(void){
         if(ref->closure)ref->receiver_mode=accept(T_MUT)?3:2;
         expect('(');if(peek()->kind!=')'){do{int mode=parse_ownership();push(&ref->modes,(void*)(intptr_t)mode);push(&ref->arguments,type_copy(parse_type()));}while(accept(','));}
         expect(')');expect(':');ref->result_mode=parse_result_mode(NULL,true,&ref->result_from);ref->result=type_copy(parse_type());ty=(Type){TY_FN,0,NULL,ref};
+    }
+    else if(t->kind=='('){
+        /* (int, bool) -> int is closure(int, bool): int (alpha.18). */
+        TypeRef *ref=mem(sizeof(*ref));ref->origin=t;ref->closure=true;ref->safe=true;ref->receiver_mode=2;
+        if(peek()->kind!=')'){do{int mode=parse_ownership();push(&ref->modes,(void*)(intptr_t)mode);push(&ref->arguments,type_copy(parse_type()));}while(accept(','));}
+        expect(')');expect('-');expect('>');ref->result_mode=parse_result_mode(NULL,true,&ref->result_from);ref->result=type_copy(parse_type());ty=(Type){TY_FN,0,NULL,ref};
     }
     else if(t->kind==T_ID){
         t=qualified_token(t);
@@ -563,7 +569,7 @@ static Vec lambda_hoists;
 static void hoist_closure_argument(Vec *args,int i,int mode){
     Node *a=args->v[i];if(mode<1||a->kind!=N_NEW||!closure_type(a->ty))return;
     Var *v=mem(sizeof(*v));Token *t=mem(sizeof(*t));*t=*a->t;t->kind=T_ID;char text[48];snprintf(text,sizeof(text),"__assis_closure_arg_%d",lambda_hoists.n+bindings.n);t->text=copy(text,strlen(text));
-    v->t=t;v->ty=a->ty;v->ownership=1;v->lambda_temp=true;declare(v);
+    v->t=t;v->ty=a->ty;v->ownership=1;v->lambda_temp=true;v->last_use=true;declare(v);
     Node *let=node(N_LET,t);let->op=T_LET;let->decl=a->ty;let->ownership=1;let->a=a;let->var=v;let->inferred_type=true;
     Node *name=node(N_NAME,t);name->var=v;name->ty=a->ty;name->lvalue=true;
     if(mode==1){Node *m=node(N_BUILTIN,t);m->op=T_MOVE;push(&m->items,name);m->ty=a->ty;name=m;}
@@ -753,7 +759,7 @@ static void lambda_build(Node *n){
     for(int i=0;i<captured.n;i++){
         Var *v=captured.v[i];Field *field=mem(sizeof(*field));field->owner=c;field->private=true;field->t=v->t;field->ty=v->ty;
         Node *ref=node(N_NAME,v->t);
-        if(!v->ty.depth&&(pointer_like(v->ty)||slice_type(v->ty))){
+        if((v->ownership||!v->ty.depth)&&(pointer_like(v->ty)||slice_type(v->ty))){
             if(n->lambda_move){field->owned=true;Node *m=node(N_BUILTIN,n->t);m->op=T_MOVE;push(&m->items,ref);ref=m;}
             else field->borrowed=true;
         }
@@ -1010,7 +1016,7 @@ static int check_statement(Node *n,bool scoped){
         if(n->immutable&&!inferred_ownership&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
         if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;
-        v->immutable=n->immutable;v->constant=n->op==T_CONST;declare(v);n->var=v;break;
+        v->immutable=n->immutable;v->constant=n->op==T_CONST;v->last_use=inferred_ownership;declare(v);n->var=v;break;
     }
     case N_ASSIGN:{
         Type left=check_expr(n->a);if(!n->a->lvalue)error(n->t,"lado esquerdo não é uma posição gravável");
