@@ -206,6 +206,7 @@ static void memory_expr(Node *n){
         if(v&&!n->a->ownership)n->a->ownership=memory_handle(v)->ownership;n->ownership=n->a->ownership;return;
     }
     if(n->kind==N_BINARY){memory_expr(n->a);hold_value(n->a);memory_expr(n->b);return;}
+    if(n->kind==N_COND){memory_expr(n->a);memory_expr(n->b);memory_expr(n->c);return;}
     if(n->kind==N_BUILTIN&&n->op==T_READ){
         int old=memory_temps.n;Node *a=n->items.v[0];Var *v=memory_reference(a,false,true);
         if(v&&!v->deferred){if(a->ownership==2)error(n->t,"read_bytes exige acesso exclusivo");memory_access(v,n->t,true,true);loan_add(v,3,n->t,true);}

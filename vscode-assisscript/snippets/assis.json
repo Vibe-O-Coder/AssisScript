@@ -379,6 +379,39 @@
       "}"
     ]
   },
+  "Match valores": {
+    "prefix": [
+      "matchv",
+      "match valores"
+    ],
+    "description": "Escolhe um caminho por valor: números, caracteres ou texto; _ pega o resto.",
+    "body": [
+      "match (${1:valor}) {",
+      "    ${2:1} { $3 }",
+      "    ${4:2, 3} { $5 }",
+      "    _ { $0 }",
+      "}"
+    ]
+  },
+  "Defer": {
+    "prefix": [
+      "defer"
+    ],
+    "description": "Roda uma ação quando o bloco terminar (fim, return, break, continue ou ?).",
+    "body": [
+      "defer ${1:print(\"fim\")};"
+    ]
+  },
+  "If valor": {
+    "prefix": [
+      "ifv",
+      "if valor"
+    ],
+    "description": "if como valor: os dois lados têm o mesmo tipo.",
+    "body": [
+      "val ${1:nome} = if (${2:condicao}) ${3:1} else ${0:0};"
+    ]
+  },
   "Result": {
     "prefix": [
       "result"

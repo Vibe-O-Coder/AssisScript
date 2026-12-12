@@ -47,6 +47,7 @@ SNIPPET_FRAGMENTS = {
     "Condicional", "Condicional com else", "Laço while", "Laço for", "Percorrer lista",
     "Comentário de documentação", "Módulo público", "Pacote", "Importar", "Fronteira unsafe",
     "Bloco", "Função que altera um recurso", "Função que lê um recurso",
+    "Match valores", "If valor",
 }
 # Imports a snippet expects the file to already have.
 SNIPPET_PRELUDE = {"Result": 'import "std/errors.assis";\n'}

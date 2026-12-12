@@ -13,8 +13,8 @@ typedef struct Class Class;typedef struct Function Function;typedef struct Var V
 struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use;Vec capture_roots;Token *literal; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
-enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
-struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven; };
+enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
+struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
@@ -159,6 +159,7 @@ static Node *parse_closure(Token *t);
  * `move (data) => ...`. Parsed into an N_NEW marked T_LAMBDA whose items are
  * the parameters and whose a is the body; check_expr turns it into a regular
  * closure (or a plain function when nothing is captured and a fn is expected). */
+static int try_forbidden;
 static bool lambda_ahead(int k){
     Token *t=peek_at(k);
     if(t->kind==T_ID)return peek_at(k+1)->kind==T_ARROW;
@@ -185,8 +186,37 @@ static Node *parse_lambda(Token *t,bool moving){
         Token *t2=take();Node *body=node(N_BLOCK,t2);Node *pr=node(N_PRINT,t2);pr->op=t2->kind==T_PRINT?T_PRINT:T_WRITE;args(&pr->items);push(&body->items,pr);n->a=body;
         if(!n->step){Node *r=node(N_CAST,t2);r->decl=type_void;n->step=r;}
     }
-    else{Node *body=node(N_BLOCK,peek());Node *r=node(N_RETURN,peek());r->a=expression(1);push(&body->items,r);n->a=body;n->lambda_expression=true;}
+    else{Node *body=node(N_BLOCK,peek());Node *r=node(N_RETURN,peek());try_forbidden++;r->a=expression(1);try_forbidden--;push(&body->items,r);n->a=body;n->lambda_expression=true;}
     return n;
+}
+/* Hidden names made by the desugarings below contain '$', which the lexer
+ * never produces, so they cannot collide with user names. */
+static int hidden_counter;
+static Token *hidden_token(Token *at,int kind,const char *prefix){
+    Token *k=mem(sizeof(*k));*k=*at;k->kind=kind;char text[48];snprintf(text,sizeof(text),"%s%d",prefix,++hidden_counter);k->text=copy(text,strlen(text));return k;
+}
+static Token *named_token(Token *at,int kind,const char *text){Token *k=mem(sizeof(*k));*k=*at;k->kind=kind;k->text=copy(text,strlen(text));return k;}
+static Node *clone_node(Node *n);
+/* `expr?` is hoisted out of its statement: the parser records the subject and
+ * leaves a hidden name in its place; block() then wraps the rest of the block
+ * in `match (subject) { Err(e) { return Err(e); } Ok(nome) { ... } }`. The
+ * checker picks Ok/Err or Some/None from the subject's enum. */
+typedef struct {Node *subject;Token *name,*site;} TryHoist;
+static Vec try_pending;
+static void forbid_try_since(int base,const char *where){
+    if(try_pending.n>base){TryHoist *h=try_pending.v[base];error(h->site,"? não pode ser usado %s; guarde o valor em uma variável antes",where);}
+}
+/* `if (c) a else b` as an expression. Branches are expressions, optionally
+ * wrapped in braces: `if (c) { a } else { b }`. */
+static Node *if_branch(void){
+    if(accept('{')){Node *e=expression(1);expect('}');return e;}
+    return expression(1);
+}
+static Node *parse_if_expression(Token *t){
+    Node *n=node(N_COND,t);expect('(');n->a=expression(1);expect(')');
+    try_forbidden++;n->b=if_branch();
+    if(!accept(T_ELSE))error(peek(),"if usado como valor exige else: if (condição) valor else outro");
+    n->c=if_branch();try_forbidden--;return n;
 }
 static Node *prefix(void){
     if(++parse_depth>MAX_NEST)error(peek(),"expressão aninhada demais");
@@ -195,6 +225,7 @@ static Node *prefix(void){
     Token *t=take();Node *n=NULL;
     switch(t->kind){
     case T_CLOSURE:n=parse_closure(t);break;
+    case T_IF:n=parse_if_expression(t);break;
     case T_INC:case T_DEC:error(t,"++ e -- são instruções sem valor; use em uma instrução própria ou no passo do for");break;
     case '-':case '+':case '!':case '~':case '*':case '&':n=node(N_UNARY,t);n->op=t->kind;n->a=prefix();break;
     case T_CHAR:case T_REAL:n=node(N_INT,t);break;case T_INT:n=node(N_INT,t);break;case T_STR:n=node(N_STR,t);break;
@@ -214,6 +245,10 @@ static Node *prefix(void){
         else if(peek()->kind=='('){Node *c=node(N_CALL,n->t);c->a=n;args(&c->items);n=c;}
         else if(accept('.')){Node *m=node(N_MEMBER,expect(T_ID));m->a=n;n=m;}
         else if(accept('[')){Node *i=node(N_INDEX,n->t);i->a=n;i->b=expression(1);expect(']');n=i;}
+        else if(peek()->kind=='?'){
+            Token *q=take();if(try_forbidden)error(q,"? não pode ser usado aqui (laço, else if, && ||, if como valor ou closure curta); guarde o valor em uma variável antes");
+            TryHoist *h=mem(sizeof(*h));h->subject=n;h->site=q;h->name=hidden_token(q,T_ID,"$try");push(&try_pending,h);n=node(N_NAME,h->name);
+        }
         else break;
     }
     parse_depth--;return n;
@@ -223,7 +258,9 @@ static Node *expression(int minimum){
     while(precedence(peek()->kind)>=minimum||((peek()->kind==T_IS||peek()->kind==T_AS)&&minimum<=7)){
         Token *t=take();
         if(t->kind==T_IS||t->kind==T_AS){Node *n=node(t->kind==T_IS?N_IS:N_CAST,t);n->a=left;n->decl=parse_type();left=n;}
-        else{Node *n=node(N_BINARY,t);n->op=t->kind;n->a=left;n->b=expression(precedence(t->kind)+1);left=n;}
+        else{Node *n=node(N_BINARY,t);n->op=t->kind;n->a=left;
+            if(t->kind==T_AND||t->kind==T_OR)try_forbidden++;
+            n->b=expression(precedence(t->kind)+1);if(t->kind==T_AND||t->kind==T_OR)try_forbidden--;left=n;}
     }
     return left;
 }
@@ -241,9 +278,17 @@ static Node *simple_statement(void){
     else{n=node(N_EXPR,t);n->a=left;}
     return n;
 }
+static void lower_block_tail(Node *n,Vec *tries);
 static Node *block(void){
     if(++parse_depth>MAX_NEST)error(peek(),"bloco aninhado demais");
-    Node *n=node(N_BLOCK,expect('{'));while(peek()->kind!='}'&&peek()->kind!=T_EOF)push(&n->items,statement());expect('}');parse_depth--;return n;
+    int forbidden=try_forbidden;try_forbidden=0;
+    Node *n=node(N_BLOCK,expect('{'));Vec tries={0};
+    while(peek()->kind!='}'&&peek()->kind!=T_EOF){
+        int base=try_pending.n;Node *s=statement();Vec *h=NULL;
+        if(try_pending.n>base){h=mem(sizeof(*h));for(int i=base;i<try_pending.n;i++)push(h,try_pending.v[i]);try_pending.n=base;}
+        push(&n->items,s);push(&tries,h);
+    }
+    expect('}');try_forbidden=forbidden;lower_block_tail(n,&tries);free(tries.v);parse_depth--;return n;
 }
 /* for (x in a..b) and for (x in colecao) are rewritten here into the same
  * block + while + step shape as the classic for, so every later pass (types,
@@ -289,18 +334,19 @@ static Node *for_in(Token *t){
     Node *body=node(N_BLOCK,t);push(&body->items,for_in_let(var,element,true));push(&body->items,block());
     loop->b=body;push(&scope->items,loop);return scope;
 }
+static Node *for_statement(Token *t){
+        if(peek()->kind==T_ID&&peek_at(1)->kind==T_ID&&same(peek_at(1)->text,"in"))return for_in(t);Node *scope=node(N_BLOCK,t);Node *init=statement();
+        if(init->kind!=N_LET&&init->kind!=N_ASSIGN&&init->kind!=N_EXPR)error(init->t,"for exige declaração, atribuição ou expressão na inicialização");push(&scope->items,init);
+        Node *loop=node(N_WHILE,t);loop->a=expression(1);expect(';');
+        loop->step=simple_statement();if(loop->step->kind!=N_ASSIGN)error(loop->step->t,"for exige atribuição, ++ ou -- no incremento");expect(')');
+        loop->b=block();push(&scope->items,loop);return scope;
+}
+static Node *parse_match(Token *t);
+static void defer_check_exits(Node *n,int loops);
 static Node *statement_inner(void){
     Token *t=peek();Node *n;
     if(t->kind=='{')return block();
-    if(accept(T_MATCH)){
-        n=node(N_MATCH,t);expect('(');n->a=expression(1);expect(')');expect('{');
-        while(peek()->kind!='}'&&peek()->kind!=T_EOF){
-            Node *arm=node(N_ARM,expect(T_ID));
-            if(accept('(')){if(peek()->kind!=')')do{push(&arm->items,node(N_NAME,expect(T_ID)));}while(accept(','));expect(')');}
-            arm->a=block();push(&n->items,arm);
-        }
-        expect('}');return n;
-    }
+    if(accept(T_MATCH))return parse_match(t);
     if(accept(T_UNSAFE)){n=node(N_UNSAFE,t);n->a=block();return n;}
     if(accept(T_DIV))return block();
     if(t->kind==T_LET||t->kind==T_VAL||t->kind==T_CONST||t->kind==T_OWN||t->kind==T_BORROW){
@@ -310,17 +356,18 @@ static Node *statement_inner(void){
         n->op=t->kind;n->immutable=t->kind==T_VAL||t->kind==T_CONST;
         if(accept(':'))n->decl=parse_type();else{n->decl=(Type){TY_INFER,0,NULL,NULL};n->inferred_type=true;}expect('=');n->a=expression(1);expect(';');return n;
     }
-    if(accept(T_DEFER)){n=node(N_DEFER,t);expect(T_FREE);Vec a={0};args(&a);if(a.n!=1)error(t,"defer free recebe um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
-    if(accept(T_FOR)){
-        expect('(');
-        if(peek()->kind==T_ID&&peek_at(1)->kind==T_ID&&same(peek_at(1)->text,"in"))return for_in(t);Node *scope=node(N_BLOCK,t);Node *init=statement();
-        if(init->kind!=N_LET&&init->kind!=N_ASSIGN&&init->kind!=N_EXPR)error(init->t,"for exige declaração, atribuição ou expressão na inicialização");push(&scope->items,init);
-        Node *loop=node(N_WHILE,t);loop->a=expression(1);expect(';');
-        loop->step=simple_statement();if(loop->step->kind!=N_ASSIGN)error(loop->step->t,"for exige atribuição, ++ ou -- no incremento");expect(')');
-        loop->b=block();push(&scope->items,loop);return scope;
+    if(accept(T_DEFER)){
+        n=node(N_DEFER,t);
+        if(accept(T_FREE)){Vec a={0};args(&a);if(a.n!=1)error(t,"defer free recebe um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
+        /* defer <instrução>: block() moves it to every exit of the rest of the block. */
+        Token *at=peek();if(at->kind==T_LET||at->kind==T_VAL||at->kind==T_CONST||at->kind==T_OWN||at->kind==T_BORROW||at->kind==T_DEFER||at->kind==T_RETURN||at->kind==T_BREAK||at->kind==T_CONTINUE)error(at,"defer exige uma ação (chamada, atribuição, print ou bloco), sem declarar nem sair da função");
+        int base=try_pending.n;n->op=1;n->a=statement();forbid_try_since(base,"em defer");defer_check_exits(n->a,0);return n;
     }
-    if(accept(T_IF)){n=node(N_IF,t);expect('(');n->a=expression(1);expect(')');n->b=block();if(accept(T_ELSE))n->c=peek()->kind==T_IF?statement():block();return n;}
-    if(accept(T_WHILE)){n=node(N_WHILE,t);expect('(');n->a=expression(1);expect(')');n->b=block();return n;}
+    if(accept(T_FOR)){
+        expect('(');try_forbidden++;Node *loop_for=for_statement(t);try_forbidden--;return loop_for;
+    }
+    if(accept(T_IF)){n=node(N_IF,t);expect('(');n->a=expression(1);expect(')');n->b=block();if(accept(T_ELSE)){if(peek()->kind==T_IF){try_forbidden++;n->c=statement();try_forbidden--;}else n->c=block();}return n;}
+    if(accept(T_WHILE)){n=node(N_WHILE,t);expect('(');try_forbidden++;n->a=expression(1);try_forbidden--;expect(')');n->b=block();return n;}
     if(accept(T_RETURN)){n=node(N_RETURN,t);if(peek()->kind!=';')n->a=expression(1);expect(';');return n;}
     if(t->kind==T_PRINT||(t->kind==T_ID&&same(t->text,"write")&&cursor+1<tokens.n&&((Token*)tokens.v[cursor+1])->kind=='(')){take();n=node(N_PRINT,t);n->op=t->kind==T_PRINT?T_PRINT:T_WRITE;args(&n->items);expect(';');return n;}
     if(accept(T_FREE)){n=node(N_FREE,t);Vec a={0};args(&a);if(a.n!=1)error(t,"free recebe exatamente um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
@@ -331,6 +378,156 @@ static Node *statement_inner(void){
 static Node *statement(void){
     if(++parse_depth>MAX_NEST)error(peek(),"instrução aninhada demais");
     Node *n=statement_inner();parse_depth--;return n;
+}
+
+/* match with literal patterns: `match (x) { 1 { } 2, 3 { } 4..10 { } _ { } }`.
+ * Rewritten into `{ val $match = x; if ($match == 1) { } else if ... }`, so
+ * every later pass sees ordinary nodes. Ranges are half-open, like for-in.
+ * `_` in an enum match is kept and expanded by the checker. */
+static bool pattern_start(int k){
+    Token *t=peek_at(k);
+    if(t->kind=='-')return peek_at(k+1)->kind==T_INT||peek_at(k+1)->kind==T_REAL;
+    return t->kind==T_INT||t->kind==T_CHAR||t->kind==T_REAL||t->kind==T_STR||t->kind==T_TRUE||t->kind==T_FALSE;
+}
+static Node *literal_pattern(void){
+    if(!pattern_start(0))error(peek(),"esperado um valor literal no padrão do match (número, caractere, texto ou bool); encontrado '%s'",peek()->text);
+    Token *k=take();
+    if(k->kind=='-'){Node *u=node(N_UNARY,k);u->op='-';u->a=node(N_INT,take());return u;}
+    if(k->kind==T_STR)return node(N_STR,k);
+    if(k->kind==T_TRUE||k->kind==T_FALSE)return node(N_BOOL,k);
+    return node(N_INT,k);
+}
+static bool same_pattern(Node *a,Node *b){
+    if(a->kind!=b->kind)return false;
+    if(a->kind==N_UNARY)return same_pattern(a->a,b->a);
+    if(a->kind==N_STR)return a->t->len==b->t->len&&!memcmp(a->t->str,b->t->str,a->t->len);
+    if(a->kind==N_BOOL)return a->t->kind==b->t->kind;
+    if(a->kind==N_INT)return a->t->kind!=T_REAL&&b->t->kind!=T_REAL&&a->t->number==b->t->number;
+    return false;
+}
+static Node *pattern_test(Token *subject,Node *pattern){
+    if(pattern->kind==N_BINARY&&pattern->op==T_DOTDOT){
+        Node *low=node(N_BINARY,pattern->t);low->op=T_GE;low->a=node(N_NAME,subject);low->b=pattern->a;
+        Node *high=node(N_BINARY,pattern->t);high->op='<';high->a=node(N_NAME,subject);high->b=pattern->b;
+        Node *both=node(N_BINARY,pattern->t);both->op=T_AND;both->a=low;both->b=high;return both;
+    }
+    Node *eq=node(N_BINARY,pattern->t);eq->op=T_EQ;eq->a=node(N_NAME,subject);eq->b=pattern;return eq;
+}
+static Node *parse_match(Token *t){
+    Node *n=node(N_MATCH,t);expect('(');n->a=expression(1);expect(')');expect('{');
+    bool literal=false,variant=false;Node *wild=NULL;Vec seen={0};
+    while(peek()->kind!='}'&&peek()->kind!=T_EOF){
+        Token *k=peek();
+        if(wild)error(k,"o braço _ precisa ser o último do match");
+        if(k->kind==T_ID&&same(k->text,"_")&&peek_at(1)->kind=='{'){take();Node *arm=node(N_ARM,k);arm->wildcard=true;arm->a=block();push(&n->items,arm);wild=arm;continue;}
+        if(pattern_start(0)){
+            literal=true;Node *arm=node(N_ARM,k);
+            do{
+                Node *p=literal_pattern();
+                if(accept(T_DOTDOT)){
+                    Node *high=literal_pattern();
+                    if(p->kind==N_STR||p->kind==N_BOOL||high->kind==N_STR||high->kind==N_BOOL)error(p->t,"intervalo em match exige números ou caracteres: 1..10, 'a'..'z'");
+                    Node *r=node(N_BINARY,p->t);r->op=T_DOTDOT;r->a=p;r->b=high;p=r;
+                }else{
+                    for(int i=0;i<seen.n;i++)if(same_pattern(seen.v[i],p))error(p->t,"valor repetido em match: %s",p->t->text);
+                    push(&seen,p);
+                }
+                push(&arm->items,p);
+            }while(accept(','));
+            arm->a=block();push(&n->items,arm);continue;
+        }
+        variant=true;
+        Node *arm=node(N_ARM,expect(T_ID));
+        if(accept('(')){if(peek()->kind!=')')do{push(&arm->items,node(N_NAME,expect(T_ID)));}while(accept(','));expect(')');}
+        arm->a=block();push(&n->items,arm);
+    }
+    expect('}');free(seen.v);
+    if(literal&&variant)error(t,"match mistura variantes de enum com valores literais");
+    if(!n->items.n)error(t,"match vazio: escreva ao menos um braço");
+    if(variant)return n;
+    Token *name=hidden_token(t,T_ID,"$match");
+    Node *scope=node(N_BLOCK,t),*let=node(N_LET,name);let->op=T_VAL;let->immutable=true;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->a=n->a;push(&scope->items,let);
+    Node *first=NULL,*last=NULL;
+    for(int i=0;i<n->items.n;i++){
+        Node *arm=n->items.v[i];
+        if(arm->wildcard){if(last)last->c=arm->a;else first=arm->a;break;}
+        Node *test=NULL;
+        for(int j=0;j<arm->items.n;j++){Node *one=pattern_test(name,arm->items.v[j]);if(test){Node *or=node(N_BINARY,arm->t);or->op=T_OR;or->a=test;or->b=one;test=or;}else test=one;}
+        Node *branch=node(N_IF,arm->t);branch->a=test;branch->b=arm->a;
+        if(last)last->c=branch;else first=branch;last=branch;
+    }
+    push(&scope->items,first);return scope;
+}
+/* defer <instrução>: the statement runs when the block ends, and before every
+ * return, break or continue that leaves it. block() moves the rest of the
+ * block into an inner block and copies the deferred statement to each exit;
+ * a return value is computed before the deferred statement runs. */
+static void defer_check_exits(Node *n,int loops){
+    if(!n)return;
+    switch(n->kind){
+    case N_BLOCK:for(int i=0;i<n->items.n;i++)defer_check_exits(n->items.v[i],loops);break;
+    case N_UNSAFE:defer_check_exits(n->a,loops);break;
+    case N_IF:defer_check_exits(n->b,loops);defer_check_exits(n->c,loops);break;
+    case N_WHILE:defer_check_exits(n->b,loops+1);break;
+    case N_MATCH:for(int i=0;i<n->items.n;i++)defer_check_exits(((Node*)n->items.v[i])->a,loops);break;
+    case N_RETURN:error(n->t,"defer não pode conter return nem ?");break;
+    case N_BREAK:case N_CONTINUE:if(!loops)error(n->t,"defer não pode sair do laço com break ou continue");break;
+    default:break;
+    }
+}
+static bool simple_return_value(Node *n){return n->kind==N_NAME||n->kind==N_INT||n->kind==N_STR||n->kind==N_BOOL||n->kind==N_NULL;}
+static void defer_rewrite_exits(Node *n,Node *deferred,int loops){
+    if(!n)return;
+    switch(n->kind){
+    case N_BLOCK:for(int i=0;i<n->items.n;i++)defer_rewrite_exits(n->items.v[i],deferred,loops);break;
+    case N_UNSAFE:defer_rewrite_exits(n->a,deferred,loops);break;
+    case N_IF:defer_rewrite_exits(n->b,deferred,loops);defer_rewrite_exits(n->c,deferred,loops);break;
+    case N_WHILE:defer_rewrite_exits(n->b,deferred,loops+1);break;
+    case N_MATCH:for(int i=0;i<n->items.n;i++)defer_rewrite_exits(((Node*)n->items.v[i])->a,deferred,loops);break;
+    case N_RETURN:{
+        Node *exit=node(N_RETURN,n->t);exit->a=n->a;Vec items={0};
+        if(n->a&&!simple_return_value(n->a)){
+            Token *name=hidden_token(n->t,T_ID,"$return");Node *let=node(N_LET,name);let->op=T_LET;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->result_temp=true;let->a=n->a;
+            push(&items,let);exit->a=node(N_NAME,name);
+        }
+        push(&items,clone_node(deferred));push(&items,exit);n->kind=N_BLOCK;n->a=NULL;n->items=items;break;
+    }
+    case N_BREAK:case N_CONTINUE:
+        if(!loops){Node *exit=node(n->kind,n->t);Vec items={0};push(&items,clone_node(deferred));push(&items,exit);n->kind=N_BLOCK;n->items=items;}
+        break;
+    default:break;
+    }
+}
+static Node *try_match(TryHoist *h,Node *ok_body){
+    Token *site=h->site,*error_name=hidden_token(site,T_ID,"$erro"),*temp=hidden_token(site,T_ID,"$valor");
+    Node *scope=node(N_BLOCK,site),*let=node(N_LET,temp);let->op=T_LET;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->a=h->subject;push(&scope->items,let);
+    Node *m=node(N_MATCH,site);m->try_match=true;m->a=node(N_NAME,temp);
+    Node *failure=node(N_ARM,named_token(site,T_ID,"Err"));push(&failure->items,node(N_NAME,error_name));
+    Node *made=node(N_NEW,site);made->op=T_NEW;made->try_propagate=true;made->variant_name=named_token(site,T_ID,"Err");push(&made->items,node(N_NAME,error_name));
+    Node *exit=node(N_RETURN,site);exit->a=made;failure->a=node(N_BLOCK,site);push(&failure->a->items,exit);
+    Node *success=node(N_ARM,named_token(site,T_ID,"Ok"));push(&success->items,node(N_NAME,h->name));success->a=ok_body;
+    push(&m->items,failure);push(&m->items,success);push(&scope->items,m);return scope;
+}
+/* Rewrites `?` statements and `defer <instrução>`, from the end of the block
+ * to the start, so later ones end up nested inside earlier ones. */
+static void lower_block_tail(Node *n,Vec *tries){
+    bool any=false;for(int i=0;i<n->items.n;i++){Node *s=n->items.v[i];if(tries->v[i]||(s->kind==N_DEFER&&s->op==1))any=true;}
+    if(!any)return;
+    Vec reversed={0};
+    for(int i=n->items.n-1;i>=0;i--){
+        Node *s=n->items.v[i];Vec *h=tries->v[i];
+        if(s->kind==N_DEFER&&s->op==1){
+            Node *inner=node(N_BLOCK,s->t);for(int j=reversed.n-1;j>=0;j--)push(&inner->items,reversed.v[j]);
+            defer_rewrite_exits(inner,s->a,0);reversed.n=0;push(&reversed,s->a);push(&reversed,inner);continue;
+        }
+        if(h){
+            Node *body=node(N_BLOCK,s->t);push(&body->items,s);for(int j=reversed.n-1;j>=0;j--)push(&body->items,reversed.v[j]);
+            for(int k=h->n-1;k>=0;k--)body=try_match(h->v[k],body);
+            free(h->v);reversed.n=0;push(&reversed,body);continue;
+        }
+        push(&reversed,s);
+    }
+    n->items.n=0;for(int j=reversed.n-1;j>=0;j--)push(&n->items,reversed.v[j]);free(reversed.v);
 }
 static void parse_type_params(Vec *out){
     if(!accept('<'))return;
@@ -408,6 +605,7 @@ static void parse(void){
         }else if(accept(T_UNSAFE)){expect(T_FN);Function *f=parse_function(NULL);f->explicit_unsafe=true;push(f->type_params.n?&generic_functions:&functions,f);
         }else if(accept(T_FN)){Function *f=parse_function(NULL);push(f->type_params.n?&generic_functions:&functions,f);}
         else error(peek(),"no topo use const para constante, class, struct, enum ou fn para função");
+        forbid_try_since(0,"fora de uma função");
     }
 }
 
@@ -899,6 +1097,12 @@ static Type check_expr(Node *n){
         ty=*a.ref->result;break;
     }
     case N_NEW:{
+        if(n->try_propagate){
+            Class *r=object(checking->result)?find_class(checking->result.name):NULL;bool found=false;
+            if(r&&r->tagged)for(int i=0;i<r->variants.n;i++)if(same(((Variant*)r->variants.v[i])->t->text,n->variant_name->text))found=true;
+            if(!found)error(n->t,"? devolve o %s cedo, então a função precisa devolver %s; ela devolve %s",n->variant_name->text,same(n->variant_name->text,"Err")?"Result":"Option",isvoid(checking->result)?"nada":type_name(checking->result));
+            n->decl=checking->result;
+        }
         n->cls=find_class(n->decl.name);if(!n->cls)error(n->t,"classe inexistente para new: %s",n->decl.name);
         if(n->op==T_TRY_NEW&&n->cls->value)error(n->t,"try_new exige objeto gerenciado; value struct/enum usa new sem heap");
         if(n->cls->closure){
@@ -982,6 +1186,16 @@ static Type check_expr(Node *n){
         else if(n->op=='&'){if(value_type(a))error(n->t,"valor Copy imutável não permite extração de endereço");if(!n->a->lvalue)error(n->t,"& exige uma posição gravável");if(n->a->kind==N_NAME){if(n->a->var->immutable)error(n->t,"não é permitido extrair endereço de vínculo imutável");n->a->var->address_taken=true;if(equal_type(a,type_str))n->a->var->length_slot=-1;}ty=pointer(a);}
         else{if(!a.depth)error(n->t,"* exige um ponteiro");ty=pointed(a);n->lvalue=true;}break;
     case N_BINARY:a=check_expr(n->a);b=check_expr(n->b);ty=binary_type(a,b,n->op,n->t);break;
+    case N_COND:{
+        if(!equal_type(check_expr(n->a),type_bool))error(n->a->t,"condição do if deve ser bool");
+        a=check_expr(n->b);b=check_expr(n->c);
+        if(equal_type(a,b))ty=a;
+        else if(integer(a)&&integer(b)&&(n->b->kind==N_INT||n->c->kind==N_INT))ty=n->b->kind==N_INT?b:a;
+        else error(n->t,"os dois lados do if precisam ter o mesmo tipo; recebidos %s e %s",type_name(a),type_name(b));
+        if(!(integer(ty)||floating(ty)||equal_type(ty,type_bool)||equal_type(ty,type_str))||ty.depth)
+            error(n->t,"if como valor aceita números, bool e text; para %s use if/else com instruções",type_name(ty));
+        break;
+    }
     default:fatal("nó de expressão inválido");
     }
     n->ty=ty;if(inline_type(ty))n->temp=temporary_value(ty,n->t);check_depth--;return ty;
@@ -1006,6 +1220,33 @@ static Type infer_let_type(Node *n){
     if(equal_type(t,type_void))error(n->t,"expressão sem valor não pode inicializar %s",n->t->text);
     return t;
 }
+/* `expr?`: the parser builds the arms as Err/Ok; an Option subject turns
+ * them into None/Some (None carries nothing). */
+static void try_match_variants(Node *n,Class *c,Type subject){
+    bool ok=false,err=false,some=false,none=false;
+    if(c&&c->tagged)for(int i=0;i<c->variants.n;i++){const char *name=((Variant*)c->variants.v[i])->t->text;ok|=same(name,"Ok");err|=same(name,"Err");some|=same(name,"Some");none|=same(name,"None");}
+    if(ok&&err)return;
+    if(!(some&&none))error(n->t,"? exige Result ou Option; recebeu %s",type_name(subject));
+    Node *failure=n->items.v[0],*success=n->items.v[1];
+    failure->t=named_token(failure->t,T_ID,"None");failure->items.n=0;success->t=named_token(success->t,T_ID,"Some");
+    Node *exit=failure->a->items.v[0];
+    /* A defer may have rewritten the return into { let $return = new ...; ...; return $return; }. */
+    Node *made=exit->kind==N_BLOCK?((Node*)exit->items.v[0])->a:exit->a;
+    made->variant_name=named_token(made->variant_name,T_ID,"None");made->items.n=0;
+}
+/* `_ { ... }` in an enum match stands for every variant not named before it:
+ * the arm is copied once per missing variant, binding its data to hidden names. */
+static void expand_wildcard_arm(Node *n,Class *c){
+    if(!n->items.n)return;Node *wild=n->items.v[n->items.n-1];if(!wild->wildcard)return;n->items.n--;
+    for(int j=0;j<c->variants.n;j++){
+        Variant *v=c->variants.v[j];bool named=false;
+        for(int i=0;i<n->items.n;i++)if(same(((Node*)n->items.v[i])->t->text,v->t->text))named=true;
+        if(named)continue;
+        Node *arm=node(N_ARM,named_token(wild->t,T_ID,v->t->text));
+        for(int k=0;k<v->fields.n;k++)push(&arm->items,node(N_NAME,hidden_token(wild->t,T_ID,"$_")));
+        arm->a=clone_node(wild->a);push(&n->items,arm);
+    }
+}
 static int check_statement(Node *n,bool scoped){
     if(++check_depth>MAX_NEST)error(n->t,"bloco aninhado demais");
     if(checking->pure&&(n->kind==N_PRINT||n->kind==N_FREE||n->kind==N_DEFER||n->kind==N_UNSAFE))error(n->t,"efeito não permitido em pure: %s",n->t->text);
@@ -1013,7 +1254,10 @@ static int check_statement(Node *n,bool scoped){
     switch(n->kind){
     case N_MATCH:{
         Type subject=check_expr(n->a);Class *c=object(subject)?find_class(subject.name):NULL;
-        if(!c||!c->tagged)error(n->t,"match exige enum por valor ou enum Move");n->cls=c;n->var=temporary_value(subject,n->t);
+        if(n->try_match)try_match_variants(n,c,subject);
+        if(!c||!c->tagged)error(n->t,"match exige enum por valor ou enum Move");
+        if(n->try_match&&!c->value){Node *m=node(N_BUILTIN,n->a->t);m->op=T_MOVE;push(&m->items,n->a);n->a=m;subject=check_expr(m);}
+        expand_wildcard_arm(n,c);n->cls=c;n->var=temporary_value(subject,n->t);
         if(!c->value){n->ownership=n->a->kind==N_BUILTIN&&n->a->op==T_MOVE?1:2;n->var->ownership=n->ownership==1?1:0;}
         bool seen[256]={0};flow=0;
         for(int i=0;i<n->items.n;i++){
@@ -1045,6 +1289,8 @@ static int check_statement(Node *n,bool scoped){
         if(scoped){bindings.n=old;scope_start=previous;}break;
     }
     case N_LET:{
+        if(n->result_temp&&n->a->try_propagate)(void)check_expr(n->a);
+        if(n->result_temp&&n->decl.kind==TY_INFER&&checking->result.kind!=TY_INFER&&!isvoid(checking->result))n->decl=checking->result;
         bool inferred=n->decl.kind==TY_INFER;
         if(inferred)n->decl=infer_let_type(n);
         valid_type(n->decl,n->t,false);
@@ -1091,6 +1337,7 @@ static int check_statement(Node *n,bool scoped){
         if(n->a->kind!=N_BOOL||n->a->t->kind!=T_TRUE||(body&FLOW_BREAK))flow|=FLOW_NORMAL;break;
     }
     case N_RETURN:
+        if(n->a&&n->a->try_propagate)(void)check_expr(n->a);
         if(isvoid(checking->result)&&n->a)error(n->t,"função void usa return; sem expressão de retorno");
         require_assign(checking->result,n->a?expected_expr(checking->result,n->a):type_void,n->t);flow=FLOW_RETURN;break;
     case N_PRINT:

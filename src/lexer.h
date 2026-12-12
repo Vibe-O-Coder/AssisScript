@@ -57,11 +57,14 @@ static const char *diagnostic_hint(const char *message){
     const char *code=diagnostic_code(message);
     if(strstr(message,"módulo não encontrado"))return "Confira o caminho relativo ao arquivo importador e as bibliotecas instaladas. Use -I pasta para bibliotecas externas.";
     if(strstr(message,"não declarada")||strstr(message,"desconhecida"))return "Confira a grafia e importe a biblioteca com import \"std/nome.assis\";. Declare variáveis antes do uso.";
+    if(message[0]=='?')return "O ? entrega o valor de Ok (ou Some) e devolve o Err (ou None) cedo. A função precisa devolver Result (ou Option) com o mesmo tipo de erro. Veja docs/guia/09-erros.md.";
+    if(strncmp(message,"defer",5)==0)return "defer roda a instrução ao sair do bloco: no fim, em return, break ou continue. Ela não pode declarar variáveis nem sair do bloco.";
+    if(strstr(message,"match")&&(strstr(message,"literal")||strstr(message,"intervalo")||strstr(message,"repetido")||strstr(message,"braço _")))return "Braços de match aceitam valores (1, 'a', \"texto\", true), listas (1, 2, 3) e intervalos (1..10, o fim não entra). Use _ por último para os demais valores.";
+    if(strstr(message,"if usado como valor")||strstr(message,"lados do if")||strstr(message,"if como valor"))return "if como valor: val x = if (condição) a else b; os dois lados têm o mesmo tipo (número, bool ou text).";
     if(strcmp(code,"A100")==0){
         if(strstr(message,"esperado ;"))return "Termine a instrução anterior com ponto e vírgula (;).";
         if(strstr(message,"esperado }"))return "Confira se cada { tem o } correspondente.";
         if(strstr(message,"no topo"))return "Fora de funções só entram declarações: fn, class, struct, enum, const, import e namespace.";
-        if(strstr(message,"0x3f"))return "O operador ? ainda não existe. Use match (resultado) { Ok(v) { ... } Err(e) { return ...; } }.";
         return "Confira a sintaxe perto do ponto indicado: parênteses, chaves, vírgulas e ponto e vírgula. Veja docs/guia/REFERENCIA-RAPIDA.md.";
     }
     if(strcmp(code,"A300")==0){
@@ -206,7 +209,7 @@ static void lex(void) {
             static const Word ops[]={{"<<=",T_SHLSET},{"..",T_DOTDOT},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
             int length=1;t->kind=(unsigned char)*p;
             for(int i=0;ops[i].name;i++){size_t len=strlen(ops[i].name);if(!strncmp(p,ops[i].name,len)){t->kind=ops[i].kind;length=(int)len;break;}}
-            if(length==1&&!strchr("{}()[];:,.+-*/%&|^~!<>=",*p))error(t,"caractere inesperado: 0x%02x",(unsigned char)*p);
+            if(length==1&&!strchr("{}()[];:,.+-*/%&|^~!<>=?",*p))error(t,"caractere inesperado: 0x%02x",(unsigned char)*p);
             t->text=copy(p,(size_t)length);p+=length;col+=length;
         }
         push(&tokens,t);
