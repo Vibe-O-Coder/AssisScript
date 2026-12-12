@@ -6,6 +6,7 @@ import re
 import struct
 import zipfile
 ROOT=Path(__file__).resolve().parent.parent
+RETIRED_IMAGE_SUFFIXES=('.png','.svg','.ico','.icns','.jpg','.jpeg','.webp','.bmp','.gif')
 digest=lambda p:hashlib.sha256(p.read_bytes()).hexdigest()
 manifest=json.loads((ROOT/'assets/IDENTIDADE-V1.json').read_text(encoding='utf-8'))
 assert manifest['selected']=='v1'
@@ -33,7 +34,9 @@ assert not (ROOT/'dist/AssisScript-historical.zip').exists(),'Retired binaries m
 for archive in (ROOT/'dist').glob('*'):
     if archive.suffix not in ('.zip','.vsix') or 'historical' in archive.name:continue
     with zipfile.ZipFile(archive) as z:
-        names=z.namelist();assert not any('-original.' in n or '/historical/' in n for n in names),archive
+        # '-original.' marks retired image derivatives (see assets/ check above);
+        # evidence such as preserved-original.json is not one of them.
+        names=z.namelist();assert not any(('-original.' in n and n.lower().endswith(RETIRED_IMAGE_SUFFIXES)) or '/historical/' in n for n in names),archive
         prefix='extension/' if archive.suffix=='.vsix' else 'AssisScript/'
         for name in ('bin/assis','bin/assis.exe','vscode-assisscript/icons/source.png','vscode-assisscript/icons/compiled.png'):
             at=prefix+name.replace('vscode-assisscript/','' if archive.suffix=='.vsix' else 'vscode-assisscript/')
