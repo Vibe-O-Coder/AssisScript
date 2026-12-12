@@ -816,7 +816,7 @@ static size_t entry_offset;
 static void generate(void){
     if(target_arm64){generate_arm64();return;}
     if(target_windows)bytes(&code,runtime_win_blob,sizeof(runtime_win_blob));else if(target_macos)bytes(&code,runtime_macos_blob,sizeof(runtime_macos_blob));else bytes(&code,runtime_blob,sizeof(runtime_blob));
-    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=native_import(f->foreign_library[target_windows?1:0],f->foreign_symbol);}
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=foreign_import(f,f->foreign_library[target_windows?1:0]);}
     for(int i=0;i<classes.n;i++){Class *c=classes.v[i];c->label=new_label();if(has_owned_fields(c)||!c->record)c->drop_label=new_label();}
     entry_offset=code.n;
     if(target_macos){INS(0x31,0xed,0x56,0x57);rt_call_raw(MRT_init);INS(0x5f,0x5e);}
@@ -1134,6 +1134,7 @@ static int compiler_main(int argc,char **argv){
     if(show_tokens){for(int i=prelude_tokens;i<tokens.n;i++){Token *t=tokens.v[i];printf("%4d:%-3d %-18s %s\n",t->line,t->col,token_name(t),t->text);}return 0;}
     scan_platforms();scan_namespaces();parse();if(testing)prepare_tests();prepare_traits();bind_namespaces();check();check_ownership();check_safety();if(target_page)page_check_profile();prepare_ir();prepare_ranges();prepare_registers();if(inspecting_ir){prepare_backend_ir();print_ir();return 0;}if(locking){package_lock(true);return 0;}if(documenting){document_api(output);return 0;}if(validate){if(json_diagnostics)puts("{\"ok\":true}");else printf("ASSIS: %s passou na análise de sintaxe e tipos.\n",input);return 0;}
     if(target_page){prepare_backend_ir();discard_frontend_ast();page_write(output?output:"page.asv2");return 0;}
+    prepare_foreign_reach();
     if(optimize||target_arm64){prepare_backend_ir();if(optimize)discard_frontend_ast();}generate();if(run)return run_program(timeout);
     if(!output){
         size_t len=strlen(input);char *name=copy(input,len);char *slash=strrchr(name,'/'),*dot=strrchr(name,'.');

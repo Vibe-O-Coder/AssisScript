@@ -40,22 +40,26 @@ misturar três estilos de API ou cair em `unsafe`.
 | `val nome = "literal"` → `slice<byte>` | O compilador trata o nome como o próprio literal ao passar para `slice<byte>` (era erro). `let` continua recusado, porque pode ser reatribuído. |
 | `std/math.assis` | Inteiros: `sign`, `gcd`, `lcm`, `pow_int`. Ponto flutuante: `PI`, `E`, `sqrt` (exata), `floor`, `ceil`, `round`, `trunc`, `exp`, `ln`, `log2`, `log10`, `pow`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `is_nan`... todas `pure`, sem libc, conferidas contra a libm do Python. |
 | `std/fmt.assis` (novo) | `append_f64` (menor decimal exato, como o `repr` do Python), `append_fixed` (casas fixas com arredondamento exato), `append_padded`. |
-| `std/io.assis` (novo) | `read_line`, `argc`/`argv`, `env` (Linux e Windows). |
-| `std/list.assis` (novo) | `sort`, `sort_by`, `index_of`, `binary_search`, `count`, `sum`, `min_index`/`max_index`, `dedup`. |
+| `std/io.assis` (novo) | `read_line`, `argc`/`argv`, `env` e `exit` (Linux, Windows e macOS). |
+| `std/list.assis` (novo) | `sort`/`sort_by` (introsort: 1 milhão de `int` em 70 ms, antes 192 ms com heapsort), `index_of`, `binary_search`, `count`, `sum`, `min_index`/`max_index`, `dedup`. |
 | `std/fs.assis` (novo) | `open`, `read_text` (UTF-8 inteiro, sem cortar caracteres entre blocos), `write_text`, `append_text`, `exists`, `remove`, `rename` (atômico), `error`. |
+| `std/random` (sistema) | `system_fill`, `system_u64`, `system_range`: getrandom (Linux), BCryptGenRandom (Windows), arc4random_buf (macOS). |
+| Compilador: imports C sob demanda | `extern` só entra na tabela de imports se for alcançável a partir de `main`; importar `std/io` ou `std/random` sem usar as funções com C deixa o programa sem libc, como antes. |
 | Nomes impróprios | Parâmetros `AssisFodase`/`FodaseAssis` das funções `legacy_*` renomeados (API inalterada). |
 
 ## Próximos itens, em ordem
 
-| Prioridade | Item | Por quê |
+Já resolvidos desde a primeira versão desta lista: `io::exit` e `env` no macOS
+e `random::system_fill`/`system_u64`/`system_range` (acima); `Set<T>`, `Deque<T>`, mapas percorríveis (`StringMap`, `OrderedMap`),
+hex/Base64/percent-encoding e data civil ISO-8601/HTTP, todos da frente
+"bibliotecas" (seção no fim).
+
+| Prioridade | Item | Por quê / o que bloqueia |
 |---|---|---|
-| P1 | `io::exit(codigo)` e `env` no macOS | Hoje: `return` de `main` e Linux/Windows. |
-| P1 | `fs::list_dir`, `fs::size`, criar pasta, ler binário em buffer gerenciado | O runtime ainda não expõe stat/readdir. |
-| P1 | Coleções: `Set<T>`, `Deque<T>`, iteração de `HashMap` | `sort`/`index_of`/`binary_search` já estão em `std/list`. |
-| P1 | `csv`, `encoding` (hex/base64) e `json` em `slice<byte>` | Hoje `text`/`*byte`; migrar para a convenção. |
-| P1 | `random::system_bytes` (getrandom/BCryptGenRandom) | Necessário para o navegador (tokens, TLS, privacidade). |
-| P2 | Data e hora civil (`time::now_utc`, ISO-8601) | Logs, cabeçalhos HTTP, cookies. |
-| P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | O navegador vai precisar para busca e formulários. |
+| P1 | `fs::list_dir`, `fs::size`, criar pasta, ler binário em `binary::Buffer` | Mesmo caminho: `extern` por plataforma (opendir/readdir, FindFirstFileW). |
+| P1 | `csv` e `json` em `slice<byte>` | Hoje `text`/`*byte`; migrar para a convenção (o `codec` novo já cobre hex/Base64). |
+| P1 | Iteração de `HashMap` intrínseco em safe | Precisa do compilador (`keys()` não devolve `own`); `StringMap`/`OrderedMap` cobrem até lá. |
+| P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | O navegador vai precisar para busca e formulários. Exige tabelas geradas do Unicode. |
 
 ## Atritos de compilador vistos ao escrever a stdlib
 

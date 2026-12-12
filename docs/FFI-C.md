@@ -43,7 +43,11 @@ código sem escrita. Linux: somente programas com extern/callback passam a usar
 o loader glibc x86_64 `/lib64/ld-linux-x86-64.so.2`. ELF continua PIE; símbolos
 externos usam GLOB_DAT com resolução imediata e GOT protegida por GNU_RELRO.
 Uma página separada, sem execução, guarda o estado para callbacks. Programas
-sem esses recursos continuam freestanding. Dependência ou símbolo ausente é
+sem esses recursos continuam freestanding. Só entra na tabela de imports o
+`extern` que algum código alcançável a partir de `main` (ou de um método ou
+callback) chama: importar `std/io` ou `std/random` e usar só funções sem C
+mantém o executável sem libc. Um `extern` não alcançado vira um stub que
+interrompe o programa (`ud2`/`brk`) se for executado. Dependência ou símbolo ausente é
 erro do loader antes de main; não é erro recuperável de `http::get`.
 
 O compilador não fornece loader musl nem busca versionada de bibliotecas C.

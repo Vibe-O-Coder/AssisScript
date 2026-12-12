@@ -42,3 +42,72 @@ public safe fn shuffle<T>(borrow mut rng:Random,borrow mut xs:Array<T>):void {
 
 /// Random valid index of xs; xs must not be empty.
 public safe fn pick_index<T>(borrow mut rng:Random,borrow xs:Array<T>):int { assert(len(xs)>0);return rng.range(0,len(xs)); }
+
+// Aleatoriedade do sistema operacional (getrandom no Linux, BCryptGenRandom no
+// Windows, arc4random_buf no macOS). Serve para senhas, tokens, chaves e
+// sementes que ninguém pode adivinhar. Mais lenta que Random: use-a para
+// semear um gerador ou para segredos, não para milhões de números.
+
+/// Preenche out[0..n) com bytes do gerador seguro do sistema.
+/// false se n < 0 ou se o sistema falhou (out pode ter ficado incompleto).
+public safe fn system_fill(borrow mut out: *byte, n: int): bool {
+    if (n < 0) { return false; }
+    own chunk: *byte = alloc<byte>(256);
+    let done = 0;
+    while (done < n) {
+        let step = n - done; if (step > 256) { step = 256; }
+        if (!native_fill(chunk, step)) { return false; }
+        for (i in 0..step) { out[done + i] = chunk[i]; }
+        done += step;
+    }
+    return true;
+}
+
+/// 64 bits do gerador seguro do sistema. Interrompe o programa se o sistema
+/// não tiver aleatoriedade (nunca devolve um valor previsível em silêncio).
+public safe fn system_u64(): u64 {
+    own data: *byte = alloc<byte>(8);
+    assert(system_fill(data, 8));
+    let x: u64 = u64(0);
+    for (i in 0..8) { x = (x << u64(8)) | u64(int(data[i])); }
+    return x;
+}
+
+/// Inteiro uniforme em [low, high) vindo do gerador seguro (sem viés de módulo).
+public safe fn system_range(low: int, high: int): int {
+    assert(high > low);
+    val span: u64 = u64(high) - u64(low);
+    val threshold: u64 = (u64(0) - span) % span;
+    let value: u64 = system_u64();
+    while (value < threshold) { value = system_u64(); }
+    return int(u64(low) + value % span);
+}
+
+platform("linux") {
+    extern("libc.so.6","unused.dll","getrandom") fn c_getrandom(borrow mut data:*byte,size:u64,flags:u32):int;
+    safe fn native_fill(borrow mut data: *byte, n: int): bool {
+        let tries = 0;
+        while (tries < 16) {
+            let got = -1;
+            unsafe { got = c_getrandom(data, u64(n), u32(0)); }
+            if (got == n) { return true; }
+            tries += 1;
+        }
+        return false;
+    }
+}
+platform("windows-x64") {
+    extern("unused.so","bcrypt.dll","BCryptGenRandom") fn c_gen_random(algorithm:u64,borrow mut data:*byte,size:u32,flags:u32):i32;
+    safe fn native_fill(borrow mut data: *byte, n: int): bool {
+        let status = i32(-1);
+        unsafe { status = c_gen_random(u64(0), data, u32(n), u32(2)); }
+        return status == i32(0);
+    }
+}
+platform("macos") {
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","arc4random_buf") fn c_arc4random_buf(borrow mut data:*byte,size:u64):void;
+    safe fn native_fill(borrow mut data: *byte, n: int): bool {
+        unsafe { c_arc4random_buf(data, u64(n)); }
+        return true;
+    }
+}

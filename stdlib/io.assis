@@ -48,6 +48,10 @@ public safe fn argv(indice: int, borrow mut out: unicode::String): bool {
 platform("linux") {
     extern("libc.so.6","unused.dll","getenv") fn c_getenv(borrow name:*byte):text;
     extern("libc.so.6","unused.dll","getenv") fn c_getenv_address(borrow name:*byte):u64;
+    extern("libc.so.6","unused.dll","_exit") fn c_exit(code:i32):void;
+    /// Encerra o programa agora com o código dado (0 a 255 no Linux).
+    /// A saída de print já foi escrita: o runtime não guarda buffer.
+    public safe fn exit(codigo: int): void { unsafe { c_exit(i32(codigo)); } }
     /// Valor da variável de ambiente nome em out. false se não existe.
     public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool {
         out.clear();
@@ -68,6 +72,9 @@ platform("linux") {
 platform("windows-x64") {
     extern("unused.so","KERNEL32.dll","GetEnvironmentVariableW") fn c_getenv(borrow name:*u16,borrow mut value:*u16,size:u32):u32;
     extern("unused.so","KERNEL32.dll","MultiByteToWideChar") fn wide(page:u32,flags:u32,borrow input:*byte,size:i32,borrow mut output:*u16,capacity:i32):i32;
+    extern("unused.so","KERNEL32.dll","ExitProcess") fn c_exit(code:u32):void;
+    /// Encerra o programa agora com o código dado.
+    public safe fn exit(codigo: int): void { unsafe { c_exit(u32(codigo)); } }
     extern("unused.so","KERNEL32.dll","WideCharToMultiByte") fn narrow(page:u32,flags:u32,borrow input:*u16,size:i32,borrow mut output:*byte,capacity:i32,default_char:u64,used:u64):i32;
     /// Valor da variável de ambiente nome em out. false se não existe.
     public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool {
@@ -102,6 +109,25 @@ platform("windows-x64") {
     }
 }
 platform("macos") {
-    /// Ainda não disponível no macOS: sempre false.
-    public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool { out.clear(); return false; }
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","getenv") fn c_getenv(borrow name:*byte):text;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","getenv") fn c_getenv_address(borrow name:*byte):u64;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","_exit") fn c_exit(code:i32):void;
+    /// Valor da variável de ambiente nome em out. false se não existe.
+    public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool {
+        out.clear();
+        own name: *byte = alloc<byte>(len(nome) + 1);
+        for (i in 0..len(nome)) { if (nome[i] == 0 || nome[i] == '=') { return false; } name[i] = nome[i]; }
+        name[len(nome)] = byte(0);
+        let size = -1;
+        unsafe { if (c_getenv_address(name) != u64(0)) { size = len(c_getenv(name)); } }
+        if (size < 0) { return false; }
+        own copy: *byte = alloc<byte>(size);
+        unsafe {
+            let raw: *byte = bytes(c_getenv(name));
+            for (i in 0..size) { copy[i] = raw[i]; }
+        }
+        return out.append(slice_of(copy, 0, size));
+    }
+    /// Encerra o programa agora com o código dado (0 a 255 no macOS).
+    public safe fn exit(codigo: int): void { unsafe { c_exit(i32(codigo)); } }
 }
