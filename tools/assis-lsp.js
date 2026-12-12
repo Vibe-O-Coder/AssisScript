@@ -10,6 +10,8 @@ const { spawn } = require('node:child_process');
 const language = require(fs.existsSync(path.resolve(__dirname, '../vscode-assisscript/src/language.js')) ? '../vscode-assisscript/src/language' : '../src/language');
 const packageInfo = require(fs.existsSync(path.resolve(__dirname, '../vscode-assisscript/package.json')) ? '../vscode-assisscript/package.json' : '../package.json');
 const htdl = require(fs.existsSync(path.resolve(__dirname, '../vscode-assisscript/src/htdl.js')) ? '../vscode-assisscript/src/htdl' : '../src/htdl');
+// Didactic keyword help is optional: older installs without help.js keep plain hovers.
+const help = (() => { try { return require(fs.existsSync(path.resolve(__dirname, '../vscode-assisscript/src/help.js')) ? '../vscode-assisscript/src/help' : '../src/help'); } catch { return { keywordMarkdown: () => '' }; } })();
 let input = Buffer.alloc(0), root = process.cwd(), options = {}, shutdown = false;
 const documents = new Map(), pending = new Map(), generations = new Map(), timers = new Map(), children = new Set(), published = new Set();
 const MAX = 16 * 1024 * 1024;
@@ -100,7 +102,13 @@ async function handle(method, params) {
     }
     const { model, models } = project(uri), at = params.position ? offset(model.text, params.position) : 0;
     if (method === 'textDocument/completion') return language.visibleSymbols(model, at, models).map(s => ({ label: s.name, kind: s.kind === 'class' ? 7 : s.kind === 'function' ? 3 : 6, detail: s.label || s.type, documentation: s.documentation }));
-    if (method === 'textDocument/hover') { const s = language.resolveSymbol(model, at, models); return s ? { contents: { kind: 'markdown', value: '```assis\n' + (s.label || s.name + ': ' + s.type) + '\n```\n\n' + (s.documentation || '') } } : null; }
+    if (method === 'textDocument/hover') {
+        const s = language.resolveSymbol(model, at, models), word = (/\w*$/.exec(model.text.slice(0, at))[0] + /^\w*/.exec(model.text.slice(at))[0]);
+        const keywordHelp = (!s || s.builtin) && word ? help.keywordMarkdown(word, { links: false }).replace(/```assisscript/g, '```assis') : '';
+        if (!s && !keywordHelp) return null;
+        const signature = s ? '```assis\n' + (s.label || s.name + ': ' + s.type) + '\n```\n\n' : '';
+        return { contents: { kind: 'markdown', value: signature + (keywordHelp || s.documentation || '') } };
+    }
     if (method === 'textDocument/definition') { const s = language.resolveSymbol(model, at, models), target = models.find(m => m.file === s?.file); return s && target ? { uri: pathToFileURL(s.file).href, range: range(target, s) } : null; }
     if (method === 'textDocument/signatureHelp') { const s = language.signatureAt(model, at, models); return s ? { signatures: [{ label: s.label, documentation: s.documentation, parameters: s.params.map(label => ({ label })) }], activeSignature: 0, activeParameter: s.active } : null; }
     if (method === 'textDocument/documentSymbol') return model.symbols.map(s => ({ name: s.name, kind: s.kind === 'class' ? 5 : s.kind === 'function' ? 12 : s.kind === 'method' ? 6 : 13, range: { start: position(model.text, s.start), end: position(model.text, s.bodyEnd || s.end) }, selectionRange: range(model, s) }));

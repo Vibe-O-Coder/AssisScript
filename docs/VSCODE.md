@@ -1,5 +1,23 @@
 # AssisScript 3.3 alpha no VS Code
 
+> O resumo do que a extensão faz, com tabelas de comandos, modelos e
+> configurações, está no [capítulo 11 do guia](guia/11-ferramentas.md#extensão-do-vs-code)
+> e na página da própria extensão (`vscode-assisscript/README.md`). Esta página
+> registra o histórico e os detalhes de cada entrega.
+
+## Novidades desta continuação
+
+- Hover de palavras-chave com explicação simples, exemplo, detalhes técnicos e
+  link para o [guia](guia/README.md). O texto fica em `vscode-assisscript/src/guide.json`.
+- Erros comuns com "Como resolver" e link para [Erros comuns](guia/ERROS-COMUNS.md);
+  regras em `vscode-assisscript/src/diagnostics.json`.
+- Correções rápidas (`Ctrl+.`): `let` → `own`, `val` → `let`, `safe fn main`,
+  envolver chamada legada em `unsafe { }`.
+- Snippets reescritos, todos com descrição e código que compila.
+- Passo a passo **Primeiros passos com AssisScript** (Ajuda > Introdução).
+- `python tools/check-guide-examples.py` compila os exemplos do guia, do hover,
+  do passo a passo e dos snippets.
+
 O [VSIX atual](../assisscript-3.3.0-alpha.17.vsix) é `3.3.0-alpha.17`. Em Extensões, escolha
 **Instalar do VSIX** ou execute `code --install-extension <caminho-do-vsix> --force`
 para atualizar um build anterior da mesma versão. O compilador usado
@@ -28,7 +46,7 @@ Funções de biblioteca própria devem ter comentários ///, miyabi ou /** ... *
 
 Sugestões após ponto, F12, assinaturas e símbolos reconhecem nomes livres, structs, tipos genéricos, #yuri e #body. Pacotes .pillow são reconhecidos, percorridos e observados para atualização. Diagnósticos usam o compilador e incluem dependências não salvas.
 
-O comando AssisScript: Abrir documentação da linguagem abre o manual incluído em pré-visualização Markdown, sem internet.
+O comando AssisScript: Abrir guia da linguagem abre o guia incluído em pré-visualização Markdown, sem internet; AssisScript: Escolher capítulo do guia vai direto a um capítulo.
 
 ## Entrada tipada e constantes locais
 

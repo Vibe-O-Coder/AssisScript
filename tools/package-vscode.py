@@ -35,7 +35,7 @@ manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <Metadata><Identity Language="en-US" Id="{package['name']}" Version="{version}" Publisher="{package['publisher']}"/>
 <DisplayName>{escape(package['displayName'])}</DisplayName><Description xml:space="preserve">{escape(package['description'])}</Description><Tags>AssisScript,language,IntelliSense</Tags><Categories>Programming Languages</Categories><GalleryFlags>Public</GalleryFlags><Properties><Property Id="Microsoft.VisualStudio.Code.Engine" Value="{package['engines']['vscode']}"/><Property Id="Microsoft.VisualStudio.Code.ExtensionDependencies" Value=""/><Property Id="Microsoft.VisualStudio.Code.ExtensionPack" Value=""/></Properties></Metadata>
 <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation><Dependencies/>
-<Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/></Assets>
+<Assets><Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/><Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/><Asset Type="Microsoft.VisualStudio.Services.Content.Changelog" Path="extension/CHANGELOG.md" Addressable="true"/></Assets>
 </PackageManifest>'''
 content_types = '''<?xml version="1.0" encoding="utf-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="json" ContentType="application/json"/><Default Extension="js" ContentType="application/javascript"/><Default Extension="md" ContentType="text/markdown"/><Default Extension="assis" ContentType="text/plain"/><Default Extension="pillow" ContentType="text/plain"/><Default Extension="png" ContentType="image/png"/><Default Extension="ico" ContentType="image/x-icon"/><Default Extension="ebnf" ContentType="text/plain"/><Default Extension="exe" ContentType="application/octet-stream"/><Default Extension="vsixmanifest" ContentType="text/xml"/><Override PartName="/extension/bin/assis" ContentType="application/octet-stream"/></Types>'''
 content_types = content_types.replace('</Types>', '<Default Extension="txt" ContentType="text/plain"/><Default Extension="sh" ContentType="text/plain"/><Default Extension="pkg" ContentType="text/plain"/><Default Extension="lock" ContentType="text/plain"/><Override PartName="/extension/LICENSE" ContentType="text/plain"/><Override PartName="/extension/docs/LICENSE" ContentType="text/plain"/></Types>')
@@ -103,5 +103,8 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     for file in sorted((root / "exemplos").rglob("*")):
         if file.is_file() and file.suffix in {".assis", ".pillow", ".pkg", ".lock"}:
             archive.write(file, "extension/exemplos/" + file.relative_to(root / "exemplos").as_posix())
-    archive.write(root / "README.md", "extension/README.md")
+    # The extension page shows vscode-assisscript/README.md (already added above);
+    # fall back to the repository README only when the extension has none.
+    if not (extension / "README.md").is_file():
+        archive.write(root / "README.md", "extension/README.md")
 print(output)
