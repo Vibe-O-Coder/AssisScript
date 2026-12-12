@@ -144,6 +144,56 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
     Token *end=raw.v[raw.n-1];if(depth)end->kind=T_FILE_END;push(out,end);free(raw.v);file->state=2;
     current_source=previous_file?previous_file:file;filename=current_source->path;source=current_source->text;
 }
+/* Prelude: `String` (= unicode::String), "${...}", text `+` and
+ * Array<Trait> work without import.
+ * std/unicode.assis (and std/fmt.assis, for f64) are loaded only when the
+ * program mentions `String` or interpolates, and only if no module without a
+ * namespace declares its own String (std/strings.assis has a legacy one). */
+static bool prelude_string_loaded;static int prelude_tokens;
+static void load_prelude(Vec *out){
+    bool wanted=false,own_string=false;SourceFile *file=NULL;bool spaced=false;
+    for(int i=0;i<out->n;i++){
+        Token *t=out->v[i];
+        if(t->file!=file){file=t->file;spaced=t->kind==T_NAMESPACE;}
+        if(t->kind==T_INTERP)wanted=true;
+        if(t->kind==T_ID&&same(t->text,"trait")&&i+1<out->n&&((Token*)out->v[i+1])->kind==T_ID)wanted=true; /* Array<Trait> uses owned::OwnedArray */
+        if(t->kind==T_STR&&((i&&((Token*)out->v[i-1])->kind=='+')||(i+1<out->n&&(((Token*)out->v[i+1])->kind=='+'))))wanted=true;
+        if(t->kind==T_ID&&same(t->text,"String")){
+            Token *before=i?out->v[i-1]:NULL;
+            if(before&&(before->kind==T_CLASS||before->kind==T_STRUCT||before->kind==T_ENUM)){if(!spaced)own_string=true;}
+            else if(!(before&&before->kind==':'&&i>1&&((Token*)out->v[i-2])->kind==':'))wanted=true;
+        }
+    }
+    if(!wanted||own_string)return;
+    const char *names[]={"std/unicode.assis","std/owned.assis","std/fmt.assis"},*spaces[]={"unicode","owned","fmt"};
+    Vec prelude={0};
+    for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+        /* A copy of the module already in the program (another stdlib path,
+         * e.g. a test that checks stdlib/unicode.assis itself) wins. */
+        bool present=false;for(int k=0;k+1<out->n;k++){Token *a=out->v[k],*b=out->v[k+1];if(a->kind==T_NAMESPACE&&b->kind==T_ID&&same(b->text,spaces[i]))present=true;}
+        if(present)continue;
+        char *dir=path_join(compiler_directory,"../stdlib"),*found=module_candidate(dir,names[i]+4);free(dir);
+        if(!found){dir=path_join(compiler_directory,"../share/assisscript/stdlib");found=module_candidate(dir,names[i]+4);free(dir);}
+        if(!found){if(i==0&&!prelude.n)return;continue;}
+        Token *where=out->v[0];Vec loaded={0};load_module(found,where,false,&loaded,1);free(found);
+        /* Transitive imports (fmt -> parse) may name a module the program
+         * already holds from another path: keep the program's copy. */
+        for(int k=0;k<loaded.n;){
+            SourceFile *f=((Token*)loaded.v[k])->file;int end=k;bool clash=false;
+            while(end<loaded.n&&((Token*)loaded.v[end])->file==f){
+                Token *a=loaded.v[end];
+                if(a->kind==T_NAMESPACE&&end+1<loaded.n){Token *b=loaded.v[end+1];for(int m=0;m+1<out->n;m++){Token *c=out->v[m],*d=out->v[m+1];if(c->kind==T_NAMESPACE&&d->kind==T_ID&&same(d->text,b->text)){clash=true;break;}}}
+                end++;
+            }
+            if(!clash)for(int m=k;m<end;m++)push(&prelude,loaded.v[m]);
+            k=end;
+        }
+        free(loaded.v);
+    }
+    prelude_string_loaded=true;prelude_tokens=prelude.n;
+    for(int i=0;i<out->n;i++)push(&prelude,out->v[i]);
+    free(out->v);*out=prelude;
+}
 static void module_search_paths(void){
     compiler_directory=executable_directory();
 #ifdef _WIN32

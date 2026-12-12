@@ -42,7 +42,8 @@ static void scan_namespaces(void){
             t->file->space=name->text;Token *end=tokens.v[++i];if(end->kind!=';')error(end,"namespace exige ;");continue;
         }
         if(!depth&&!header&&t->kind==T_PUBLIC){if(exported)error(t,"public duplicado");exported=true;continue;}
-        bool type=t->kind==T_CLASS||t->kind==T_STRUCT||t->kind==T_ENUM;
+        bool trait=!depth&&!parens&&!header&&t->kind==T_ID&&same(t->text,"trait")&&i+2<tokens.n&&((Token*)tokens.v[i+1])->kind==T_ID&&((Token*)tokens.v[i+2])->kind=='{';
+        bool type=t->kind==T_CLASS||t->kind==T_STRUCT||t->kind==T_ENUM||trait;
         if(!depth&&!parens&&!header&&(type||t->kind==T_FN||t->kind==T_CONST)){
             Token *name=tokens.v[i+1];if(name->kind!=T_ID)error(name,"declaração exige nome");
             if(exported&&!name->file->space)error(name,"public exige namespace no módulo");
@@ -64,6 +65,8 @@ static char *module_name(const char *name,Token *where,bool type){
         free(local);
     }
     if(!found)for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type==type&&same(s->qualified,name)){found=s;break;}}
+    /* Prelude: a bare `String` is unicode::String unless a module declares one. */
+    if(!found&&type&&same(name,"String"))for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"unicode::String")){found=s;break;}}
     if(!found)return (char*)name;
     if(!found->exported&&found->token->file!=where->file)error(where,"símbolo privado do módulo: %s",found->qualified);
     return found->qualified;
@@ -73,6 +76,13 @@ static Type module_type(Type t,Token *where){
     if(t.kind==TY_APPLY||t.kind==TY_FN||t.kind==TY_SLICE){
         for(int i=0;i<t.ref->arguments.n;i++)*(Type*)t.ref->arguments.v[i]=module_type(*(Type*)t.ref->arguments.v[i],where);
         if(t.kind==TY_FN)*t.ref->result=module_type(*t.ref->result,where);
+    }
+    /* Prelude: Array<String> holds owned texts, so it is owned::OwnedArray. */
+    if(t.kind==TY_APPLY&&!t.depth&&same(t.name,"Array")&&t.ref->arguments.n==1){
+        Type element=*(Type*)t.ref->arguments.v[0];
+        Class *element_class=element.kind==TY_OBJ&&!element.depth&&element.name?find_class(element.name):NULL;
+        if(element.kind==TY_OBJ&&!element.depth&&element.name&&(same(element.name,"unicode::String")||(element_class&&element_class->trait)))
+            for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"owned::OwnedArray")){t.name=s->qualified;break;}}
     }
     return t;
 }
@@ -102,11 +112,15 @@ static void bind_namespaces(void){
     Vec class_groups[]={classes,generic_classes},function_groups[]={functions,generic_functions};
     for(int g=0;g<2;g++)for(int i=0;i<class_groups[g].n;i++){
         Class *c=class_groups[g].v[i];if(c->base_name)c->base_type=module_type(c->base_type,c->base_name);
+        for(int j=0;j<c->implements.n;j++)*(Type*)c->implements.v[j]=module_type(*(Type*)c->implements.v[j],c->implements_at.v[j]);
         for(int j=0;j<c->own_fields.n;j++){Field *f=c->own_fields.v[j];f->ty=module_type(f->ty,f->t);}
         for(int j=0;j<c->variants.n;j++){Variant *v=c->variants.v[j];for(int k=0;k<v->fields.n;k++){Field *f=v->fields.v[k];f->ty=module_type(f->ty,f->t);}}
     }
     Vec all={0};for(int g=0;g<2;g++)for(int i=0;i<function_groups[g].n;i++)push(&all,function_groups[g].v[i]);
     for(int g=0;g<2;g++)for(int i=0;i<class_groups[g].n;i++){Class *c=class_groups[g].v[i];for(int j=0;j<c->own_methods.n;j++)push(&all,c->own_methods.v[j]);}
+    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];for(int j=0;j<c->trait_methods.n;j++){Function *f=c->trait_methods.v[j];f->result=module_type(f->result,f->t);for(int k=0;k<f->params.n;k++){Var *v=f->params.v[k];v->ty=module_type(v->ty,v->t);}}}
+    for(int g=0;g<2;g++){Vec group=function_groups[g];for(int i=0;i<group.n;i++){Function *f=group.v[i];for(int j=0;j<f->type_params.n;j++){TypeParameter *p=f->type_params.v[j];if(p->bound_at)p->bound=module_type(p->bound,p->bound_at);}}}
+    for(int i=0;i<generic_classes.n;i++){Class *c=generic_classes.v[i];for(int j=0;j<c->type_params.n;j++){TypeParameter *p=c->type_params.v[j];if(p->bound_at)p->bound=module_type(p->bound,p->bound_at);}}
     for(int i=0;i<all.n;i++){
         Function *f=all.v[i];module_bindings.n=0;f->result=module_type(f->result,f->t);
         for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];v->ty=module_type(v->ty,v->t);push(&module_bindings,v->t->text);}

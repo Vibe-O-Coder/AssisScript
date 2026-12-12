@@ -12,7 +12,28 @@
       "patterns": [
         {
           "name": "constant.character.escape.assis",
-          "match": "\\\\(?:[nrt0\"\\\\]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})"
+          "match": "\\\\(?:[nrt0\"\\\\$]|x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4})"
+        },
+        {
+          "name": "meta.interpolation.assis",
+          "begin": "\\$\\{",
+          "end": "\\}",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.begin.assis"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.section.interpolation.end.assis"
+            }
+          },
+          "contentName": "source.assis.embedded",
+          "patterns": [
+            {
+              "include": "$self"
+            }
+          ]
         }
       ]
     },
@@ -22,11 +43,11 @@
     },
     {
       "name": "keyword.control.assis",
-      "match": "\\b(?:extern|is|as|platform|c_callback|import|if|else|while|return|break|continue|extends|for|defer|match)\\b"
+      "match": "\\b(?:extern|is|as|platform|c_callback|import|if|else|while|return|break|continue|extends|implements|for|defer|match)\\b"
     },
     {
       "name": "storage.type.assis",
-      "match": "\\b(?:closure|const|class|fn|let|val|pure|safe|unsafe|private|final|namespace|public|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|int|byte|bool|text|void|struct|value(?=\\s+struct\\b)|enum|File|slice|Array|HashMap|own|borrow|mut)\\b"
+      "match": "\\b(?:closure|const|class|fn|let|val|pure|safe|unsafe|private|final|namespace|public|i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|int|byte|bool|text|void|struct|value(?=\\s+struct\\b)|enum|File|slice|Array|HashMap|String|trait(?=\\s+[A-Za-z_])|own|borrow|mut)\\b"
     },
     {
       "name": "support.function.assis",

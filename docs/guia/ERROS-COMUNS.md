@@ -161,8 +161,47 @@ Veja [OWNERSHIP-FUNCOES.md](../OWNERSHIP-FUNCOES.md).
 **O que significa:** `Array<text>` e `HashMap<text, ...>` guardam referências a
 textos cuja memória o compilador não controla.
 
-**Como corrigir:** use chaves numéricas, ou guarde o texto em
-`unicode::String`/coleções de `owned`. Veja [COLECOES.md](../COLECOES.md).
+**Como corrigir:** use `String` (texto com dono): `Array<String>`, campo
+`own nome: String`. Veja o [capítulo 7](07-colecoes-e-texto.md#texto-em-funções-campos-e-listas).
+
+<a id="e-texto-montado"></a>
+## `texto montado com + ou "${...}" não pode ficar na condição de um laço`
+
+**O que significa:** o compilador monta o texto numa variável escondida antes
+da instrução. Numa condição de `while` (avaliada várias vezes) ou do lado
+direito de `&&`/`||` (que pode nem ser avaliado), isso mudaria o resultado.
+
+**Como corrigir:** monte o texto antes, numa variável, e use a variável na
+condição; num laço, atualize a variável no fim do corpo.
+
+<a id="e-interpolacao"></a>
+## `interpolação ${ sem } de fechamento`
+
+**O que significa:** um `${` dentro de um texto abriu uma expressão que não foi
+fechada com `}` na mesma linha.
+
+**Como corrigir:** feche a expressão: `"total: ${n}"`. Para escrever `${`
+literalmente, use `\${`.
+
+<a id="e-trait-implementa"></a>
+## `X não implementa T.metodo`
+
+**O que significa:** a classe declarou `implements T`, mas falta um método
+obrigatório do trait (um método sem corpo padrão).
+
+**Como corrigir:** escreva o método com os mesmos parâmetros e retorno do
+trait. Mensagens parecidas: `metodo deve retornar R como em T`,
+`parâmetro p de metodo deve ser R`, `metodo altera self, mas T declara self sem
+mut`. Veja o [capítulo 12](12-traits.md).
+
+<a id="e-trait-restricao"></a>
+## `f exige T: Trait, mas X não implementa Trait`
+
+**O que significa:** uma função genérica com `<T: Trait>` foi chamada com um
+tipo que não declara `implements Trait`.
+
+**Como corrigir:** acrescente `implements Trait` à classe (com os métodos) ou
+passe outro tipo.
 
 <a id="e-deduzir-tipo"></a>
 ## `não foi possível deduzir o tipo de x; escreva x: Tipo`
