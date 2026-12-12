@@ -546,6 +546,13 @@
       "dependencies": [
         "window"
       ]
+    },
+    {
+      "name": "str",
+      "required": false,
+      "doc": "BIBLIOTECA-str.md",
+      "description": "Texto em código safe: comparar, buscar, recortar e dividir slice<byte>.",
+      "dependencies": []
     }
   ]
 }

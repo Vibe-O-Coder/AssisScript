@@ -107,6 +107,28 @@ fn main() {
 `len` e o índice contam **bytes**, não letras. Para caracteres acentuados ou
 emojis, use as funções de `std/unicode.assis` e `std/graphemes.assis`.
 
+### Buscar, comparar e dividir texto
+
+`std/str.assis` faz isso em código safe, sem alocar:
+
+```assis
+import "std/str.assis";
+
+fn main() {
+    val linha = "ana, 30 ,recife";
+    let c = 0;
+    while (c >= 0) {
+        val p = str::split_next(linha, ",", c);
+        print(str::trim(str::piece(linha, p)));
+        c = p.next;
+    }
+    print(str::starts_with(linha, "ana"), str::find(linha, "30"));
+}
+```
+
+Um `val` com texto literal pode ser passado onde se espera `slice<byte>`,
+como o próprio literal. Lista completa: [BIBLIOTECA-str.md](../BIBLIOTECA-str.md).
+
 Mais detalhes: [RECURSOS-E-FATIAS.md](../RECURSOS-E-FATIAS.md),
 [BIBLIOTECA-unicode.md](../BIBLIOTECA-unicode.md),
 [BIBLIOTECA-texto.md](../BIBLIOTECA-texto.md).
