@@ -166,6 +166,6 @@ test('instalação: núcleo obrigatório, seleção de opcionais e remoção iso
 });
 test('catálogo: cada biblioteca e documento existe e a análise de tipos passa', () => {
     const catalog = JSON.parse(fs.readFileSync(path.join(root, 'stdlib/catalogo.json')));
-    assert.equal(catalog.libraries.filter(lib => lib.required).length, 5);
+    assert.equal(catalog.libraries.filter(lib => lib.required).length, 13);
     for (const lib of catalog.libraries) { assert(fs.existsSync(path.join(root, 'docs', lib.doc))); const r = run(['check', path.join(root, 'stdlib', lib.name + '.assis'), '--library']); assert.equal(r.status, 0, r.stderr); }
 });

@@ -1,0 +1,11 @@
+import "std/hash.assis";
+import "std/codec.assis";
+safe fn main(): int {
+    own data = new binary::Buffer();
+    for (i in 0..1048576) { data.push(byte(i * 31 & 255)); }
+    own s = new hash::Sha256();
+    for (r in 0..32) { s.update(data.as_slice()); }
+    own out = new binary::Buffer(); s.finish(out);
+    own hx = codec::hex_encode(out.as_slice()); print(hx);
+    return 0;
+}

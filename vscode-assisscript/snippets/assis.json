@@ -575,5 +575,83 @@
       "    ${0:return ${2:x} * 2;}",
       "};"
     ]
+  },
+  "Contar palavras com StringMap": {
+    "prefix": [
+      "stringmap",
+      "contarpalavras"
+    ],
+    "description": "Dicionário com chave de texto (std/collections): conta quantas vezes cada palavra aparece.",
+    "body": [
+      "import \"std/collections.assis\";",
+      "",
+      "fn ${1:contar}(borrow ${2:texto}: slice<byte>) {",
+      "    own vezes = new collections::StringMap<int>();",
+      "    let inicio = 0;",
+      "    for (i in 0..len(${2:texto}) + 1) {",
+      "        if (i == len(${2:texto}) || ${2:texto}[i] == ' ') {",
+      "            val palavra = slice_of(${2:texto}, inicio, i - inicio);",
+      "            vezes.set(palavra, vezes.get_or(palavra, 0) + 1);",
+      "            inicio = i + 1;",
+      "        }",
+      "    }",
+      "    for (i in 0..vezes.size()) {",
+      "        print(vezes.key_at(i), vezes.value_at(i));",
+      "    }",
+      "}"
+    ]
+  },
+  "SHA-256 em hexadecimal": {
+    "prefix": [
+      "sha256",
+      "hash"
+    ],
+    "description": "Resumo SHA-256 de um texto ou bytes, mostrado em hexadecimal (std/hash e std/codec).",
+    "body": [
+      "import \"std/hash.assis\";",
+      "import \"std/codec.assis\";",
+      "",
+      "fn main() {",
+      "    own resumo = hash::sha256(\"${1:conteúdo}\");",
+      "    own hex = codec::hex_encode(resumo.as_slice());",
+      "    print(hex);",
+      "}"
+    ]
+  },
+  "Data e hora atual (ISO-8601)": {
+    "prefix": [
+      "agora",
+      "now",
+      "dataiso"
+    ],
+    "description": "Data e hora UTC atual formatada em ISO-8601 (std/date).",
+    "body": [
+      "import \"std/date.assis\";",
+      "",
+      "fn main() {",
+      "    val agora = date::now_utc();",
+      "    own texto = date::iso(agora);",
+      "    print(texto, date::weekday(agora));",
+      "}"
+    ]
+  },
+  "Fila com Deque": {
+    "prefix": [
+      "deque",
+      "fila"
+    ],
+    "description": "Fila (entra no fim, sai do início) com collections::Deque.",
+    "body": [
+      "import \"std/collections.assis\";",
+      "",
+      "fn main() {",
+      "    own fila = new collections::Deque<${1:int}>();",
+      "    fila.push_back(${2:1});",
+      "    while (!fila.is_empty()) {",
+      "        val item = fila.pop_front();",
+      "        print(item);",
+      "    }",
+      "}"
+    ]
   }
 }

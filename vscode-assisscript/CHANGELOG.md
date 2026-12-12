@@ -1,5 +1,13 @@
 # Alterações da extensão AssisScript
 
+## 3.3.0-alpha.17 (bibliotecas novas da stdlib)
+
+- Snippets `stringmap`, `sha256`, `agora` e `deque` para as bibliotecas
+  novas `std/collections`, `std/hash` + `std/codec` e `std/date`.
+- Hover das bibliotecas `binary`, `collections`, `hash`, `codec`, `path` e
+  `date` vem dos comentários `///` dos fontes; o guia (capítulo 7 e
+  referência rápida) ganhou as seções correspondentes.
+
 ## Revisão da linguagem (dezembro de 2026): controle de fluxo
 
 - Hover e autocompletar de `if`, `match` e `defer` explicam `if` como valor,

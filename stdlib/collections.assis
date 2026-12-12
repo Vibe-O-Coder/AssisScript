@@ -1,0 +1,361 @@
+namespace collections;
+
+// Coleções que faltavam além de Array<T> e HashMap<K, V>:
+//   Set<T>           conjunto sem repetição, ordem de inserção, O(1) esperado
+//   OrderedMap<K, V> dicionário que se percorre por índice, na ordem de inserção
+//   Deque<T>         fila dupla em buffer circular, O(1) nas duas pontas
+//   Heap<T>          fila de prioridade (heap binário) com ordem dada por closure
+// Chaves de Set/OrderedMap seguem as regras do HashMap: int, byte, bool ou
+// text. Os elementos são valores copiáveis (números, bool, text, value
+// struct); para recursos com dono use owned::OwnedArray.
+
+/// Conjunto sem repetição. Percorra com `for (i in 0..s.size()) { s.get(i) }`:
+/// a ordem é a de inserção enquanto não houver remove (remove move o último
+/// elemento para o lugar do removido).
+public final class Set<T> {
+    private own items: Array<T>;
+    private own index: HashMap<T, int>;
+
+    fn init(borrow mut self): void { self.items = new Array<T>(); self.index = new HashMap<T, int>(); }
+    /// Quantidade de elementos.
+    fn size(borrow self): int { return len(self.items); }
+    /// true se `value` está no conjunto. O(1) esperado.
+    fn has(borrow self, value: T): bool { return self.index.has(value); }
+    /// Acrescenta; devolve false se já existia.
+    fn add(borrow mut self, value: T): bool {
+        if (self.index.has(value)) { return false; }
+        self.index.set(value, len(self.items));
+        self.items.push(value);
+        return true;
+    }
+    /// Remove; devolve false se não existia. O(1) esperado.
+    fn remove(borrow mut self, value: T): bool {
+        if (!self.index.has(value)) { return false; }
+        val at = self.index.get(value);
+        val last = self.items.pop();
+        self.index.remove(value);
+        if (at < len(self.items)) { self.items[at] = last; self.index.set(last, at); }
+        return true;
+    }
+    /// Elemento na posição i (0 <= i < size()).
+    fn get(borrow self, i: int): T { return self.items[i]; }
+    /// Esvazia o conjunto.
+    fn clear(borrow mut self): void { self.items.clear(); self.index.clear(); }
+}
+
+/// Dicionário que preserva a ordem de inserção e se percorre por índice:
+///   for (i in 0..m.size()) { print(m.key_at(i), m.value_at(i)); }
+/// Trocar o valor de uma chave existente não muda sua posição.
+public final class OrderedMap<K, V> {
+    private own keys: Array<K>;
+    private own values: Array<V>;
+    private own index: HashMap<K, int>;
+
+    fn init(borrow mut self): void { self.keys = new Array<K>(); self.values = new Array<V>(); self.index = new HashMap<K, int>(); }
+    fn size(borrow self): int { return len(self.keys); }
+    fn has(borrow self, key: K): bool { return self.index.has(key); }
+    /// Grava ou substitui. O(1) esperado.
+    fn set(borrow mut self, key: K, value: V): void {
+        if (self.index.has(key)) { self.values[self.index.get(key)] = value; return; }
+        self.index.set(key, len(self.keys));
+        self.keys.push(key); self.values.push(value);
+    }
+    /// Valor da chave; chave ausente encerra com erro (use get_or ou has).
+    fn get(borrow self, key: K): V { return self.values[self.index.get(key)]; }
+    /// Valor da chave ou `fallback`.
+    fn get_or(borrow self, key: K, fallback: V): V {
+        if (!self.index.has(key)) { return fallback; }
+        return self.values[self.index.get(key)];
+    }
+    /// Posição da chave na ordem de inserção, ou -1.
+    fn position(borrow self, key: K): int { return self.index.get_or(key, -1); }
+    fn key_at(borrow self, i: int): K { return self.keys[i]; }
+    fn value_at(borrow self, i: int): V { return self.values[i]; }
+    /// Remove preservando a ordem dos demais. O(n): reindexa os seguintes.
+    fn remove(borrow mut self, key: K): bool {
+        if (!self.index.has(key)) { return false; }
+        val at = self.index.get(key);
+        self.index.remove(key);
+        self.keys.remove(at); self.values.remove(at);
+        for (i in at..len(self.keys)) { self.index.set(self.keys[i], i); }
+        return true;
+    }
+    fn clear(borrow mut self): void { self.keys.clear(); self.values.clear(); self.index.clear(); }
+}
+
+/// Fila dupla: push/pop nas duas pontas em O(1) amortizado e acesso por
+/// índice em O(1). Serve como fila (push_back + pop_front) e pilha.
+public final class Deque<T> {
+    private own data: *T;
+    private let capacity: int;
+    private let head: int;
+    private let count: int;
+
+    fn init(borrow mut self): void { self.capacity = 8; self.data = alloc<T>(8); }
+    fn size(borrow self): int { return self.count; }
+    fn is_empty(borrow self): bool { return self.count == 0; }
+
+    private fn grow(borrow mut self): void {
+        val next = self.capacity * 2;
+        own data: *T = alloc<T>(next);
+        for (i in 0..self.count) { data[i] = self.data[(self.head + i) & (self.capacity - 1)]; }
+        self.data = move(data); self.capacity = next; self.head = 0;
+    }
+    fn push_back(borrow mut self, value: T): void {
+        if (self.count == self.capacity) { self.grow(); }
+        self.data[(self.head + self.count) & (self.capacity - 1)] = value; self.count++;
+    }
+    fn push_front(borrow mut self, value: T): void {
+        if (self.count == self.capacity) { self.grow(); }
+        self.head = (self.head - 1) & (self.capacity - 1);
+        self.data[self.head] = value; self.count++;
+    }
+    /// Remove do início; exige deque não vazio.
+    fn pop_front(borrow mut self): T {
+        assert(self.count > 0);
+        val v = self.data[self.head];
+        self.head = (self.head + 1) & (self.capacity - 1); self.count--;
+        return v;
+    }
+    /// Remove do fim; exige deque não vazio.
+    fn pop_back(borrow mut self): T {
+        assert(self.count > 0);
+        self.count--;
+        return self.data[(self.head + self.count) & (self.capacity - 1)];
+    }
+    fn front(borrow self): T { assert(self.count > 0); return self.data[self.head]; }
+    fn back(borrow self): T { assert(self.count > 0); return self.data[(self.head + self.count - 1) & (self.capacity - 1)]; }
+    /// Elemento i a partir do início (0 <= i < size()).
+    fn get(borrow self, i: int): T { assert(i >= 0 && i < self.count); return self.data[(self.head + i) & (self.capacity - 1)]; }
+    fn set(borrow mut self, i: int, value: T): void { assert(i >= 0 && i < self.count); self.data[(self.head + i) & (self.capacity - 1)] = value; }
+    fn clear(borrow mut self): void { self.head = 0; self.count = 0; }
+}
+
+/// Fila de prioridade: pop devolve sempre o elemento que vem primeiro
+/// segundo `before(a, b)` (true se a sai antes de b). Com `(a, b) => a < b`
+/// é um heap de mínimo; com `a > b`, de máximo. push e pop O(log n).
+public final class Heap<T> {
+    private own items: Array<T>;
+    private own before: closure(T, T): bool;
+
+    fn init(borrow mut self, own before: closure(T, T): bool): void { self.items = new Array<T>(); self.before = move(before); }
+    fn size(borrow self): int { return len(self.items); }
+    fn is_empty(borrow self): bool { return len(self.items) == 0; }
+    /// Próximo a sair, sem remover; exige heap não vazio.
+    fn peek(borrow self): T { assert(len(self.items) > 0); return self.items[0]; }
+
+    fn push(borrow mut self, value: T): void {
+        self.items.push(value);
+        let i = len(self.items) - 1;
+        while (i > 0) {
+            val parent = (i - 1) / 2;
+            if (!self.before(value, self.items[parent])) { break; }
+            self.items[i] = self.items[parent]; i = parent;
+        }
+        self.items[i] = value;
+    }
+
+    /// Remove e devolve o próximo; exige heap não vazio.
+    fn pop(borrow mut self): T {
+        assert(len(self.items) > 0);
+        val top = self.items[0];
+        val last = self.items.pop();
+        val n = len(self.items);
+        if (n > 0) {
+            let i = 0;
+            while (true) {
+                let child = 2 * i + 1;
+                if (child >= n) { break; }
+                if (child + 1 < n && self.before(self.items[child + 1], self.items[child])) { child++; }
+                if (!self.before(self.items[child], last)) { break; }
+                self.items[i] = self.items[child]; i = child;
+            }
+            self.items[i] = last;
+        }
+        return top;
+    }
+    fn clear(borrow mut self): void { self.items.clear(); }
+}
+
+pure fn mix_byte(h: u64, c: byte): u64 { return (h ^ u64(c)) * u64(0x100000001b3); }
+
+/// Dicionário com chave de texto (qualquer slice<byte>: literal,
+/// unicode::String.as_slice(), recorte de str::split_next...). O mapa guarda
+/// sua própria cópia da chave, então a origem pode mudar ou sumir depois.
+/// Ordem de inserção enquanto não houver remove (remove move o último para o
+/// lugar do removido). Busca O(tamanho da chave) esperado.
+public final class StringMap<V> {
+    private own chars: *byte;      // bytes de todas as chaves, uma atrás da outra
+    private let text_used: int;
+    private let text_cap: int;
+    private let text_dead: int;   // bytes de chaves removidas
+    private own slots: *int;      // 0 vazio, -1 removido, n = entrada n-1
+    private let slot_cap: int;
+    private let tombstones: int;
+    private own starts: Array<int>;
+    private own sizes: Array<int>;
+    private own hashes: Array<u64>;
+    private own values: Array<V>;
+
+    fn init(borrow mut self): void {
+        self.chars = alloc<byte>(64); self.text_cap = 64;
+        self.slots = alloc<int>(16); self.slot_cap = 16;
+        self.starts = new Array<int>(); self.sizes = new Array<int>(); self.hashes = new Array<u64>(); self.values = new Array<V>();
+    }
+
+    fn size(borrow self): int { return len(self.values); }
+
+    private fn hash_of(borrow self, borrow key: slice<byte>): u64 {
+        let h: u64 = u64(0xcbf29ce484222325);
+        for (i in 0..len(key)) { h = mix_byte(h, key[i]); }
+        return h;
+    }
+
+    private fn same_key(borrow self, entry: int, borrow key: slice<byte>): bool {
+        if (self.sizes[entry] != len(key)) { return false; }
+        val base = self.starts[entry];
+        for (i in 0..len(key)) { if (self.chars[base + i] != key[i]) { return false; } }
+        return true;
+    }
+
+    /// Slot da chave, ou -1.
+    private fn find_slot(borrow self, borrow key: slice<byte>, h: u64): int {
+        val mask = self.slot_cap - 1;
+        let s = int(h & u64(mask));
+        while (true) {
+            val v = self.slots[s];
+            if (v == 0) { return -1; }
+            if (v > 0 && self.hashes[v - 1] == h && self.same_key(v - 1, key)) { return s; }
+            s = (s + 1) & mask;
+        }
+        return -1;
+    }
+
+    private fn place(borrow mut self, entry: int): void {
+        val mask = self.slot_cap - 1;
+        let s = int(self.hashes[entry] & u64(mask));
+        while (self.slots[s] > 0) { s = (s + 1) & mask; }
+        if (self.slots[s] < 0) { self.tombstones--; }
+        self.slots[s] = entry + 1;
+    }
+
+    private fn rebuild(borrow mut self, capacity: int): void {
+        self.slots = alloc<int>(capacity); self.slot_cap = capacity; self.tombstones = 0;
+        for (e in 0..len(self.values)) { self.place(e); }
+    }
+
+    private fn compact_text(borrow mut self): void {
+        own fresh: *byte = alloc<byte>(self.text_cap);
+        let used = 0;
+        for (e in 0..len(self.starts)) {
+            val base = self.starts[e];
+            for (i in 0..self.sizes[e]) { fresh[used + i] = self.chars[base + i]; }
+            self.starts[e] = used; used += self.sizes[e];
+        }
+        self.chars = move(fresh); self.text_used = used; self.text_dead = 0;
+    }
+
+    private fn store_key(borrow mut self, borrow key: slice<byte>): int {
+        if (self.text_dead > 0 && self.text_dead * 2 > self.text_used) { self.compact_text(); }
+        if (len(key) > self.text_cap - self.text_used) {
+            let next = self.text_cap * 2;
+            while (next - self.text_used < len(key)) { next *= 2; }
+            own fresh: *byte = alloc<byte>(next);
+            for (i in 0..self.text_used) { fresh[i] = self.chars[i]; }
+            self.chars = move(fresh); self.text_cap = next;
+        }
+        val at = self.text_used;
+        for (i in 0..len(key)) { self.chars[at + i] = key[i]; }
+        self.text_used += len(key);
+        return at;
+    }
+
+    /// true se a chave existe.
+    fn has(borrow self, borrow key: slice<byte>): bool { return self.find_slot(key, self.hash_of(key)) >= 0; }
+
+    /// Posição da chave (0..size()-1) ou -1.
+    fn position(borrow self, borrow key: slice<byte>): int {
+        val s = self.find_slot(key, self.hash_of(key));
+        if (s < 0) { return -1; }
+        return self.slots[s] - 1;
+    }
+
+    /// Grava ou substitui o valor da chave.
+    fn set(borrow mut self, borrow key: slice<byte>, value: V): void {
+        val h = self.hash_of(key);
+        val s = self.find_slot(key, h);
+        if (s >= 0) { self.values[self.slots[s] - 1] = value; return; }
+        if ((len(self.values) + self.tombstones + 1) * 4 > self.slot_cap * 3) {
+            let capacity = self.slot_cap;
+            if ((len(self.values) + 1) * 2 > capacity) { capacity *= 2; }
+            self.rebuild(capacity);
+        }
+        val at = self.store_key(key);
+        self.starts.push(at); self.sizes.push(len(key)); self.hashes.push(h); self.values.push(value);
+        self.place(len(self.values) - 1);
+    }
+
+    /// Valor da chave; ausente encerra com erro (use get_or ou has).
+    fn get(borrow self, borrow key: slice<byte>): V {
+        val p = self.position(key);
+        assert(p >= 0);
+        return self.values[p];
+    }
+    /// Valor da chave ou `fallback`.
+    fn get_or(borrow self, borrow key: slice<byte>, fallback: V): V {
+        val p = self.position(key);
+        if (p < 0) { return fallback; }
+        return self.values[p];
+    }
+
+    /// Remove a chave; false se não existia. O(1) esperado.
+    fn remove(borrow mut self, borrow key: slice<byte>): bool {
+        val s = self.find_slot(key, self.hash_of(key));
+        if (s < 0) { return false; }
+        val entry = self.slots[s] - 1;
+        self.slots[s] = -1; self.tombstones++;
+        self.text_dead += self.sizes[entry];
+        val last = len(self.values) - 1;
+        if (entry != last) {
+            // Move a última entrada para o lugar da removida e corrige seu slot.
+            val mask = self.slot_cap - 1;
+            let t = int(self.hashes[last] & u64(mask));
+            while (self.slots[t] != last + 1) { t = (t + 1) & mask; }
+            self.slots[t] = entry + 1;
+            self.starts[entry] = self.starts[last]; self.sizes[entry] = self.sizes[last];
+            self.hashes[entry] = self.hashes[last]; self.values[entry] = self.values[last];
+        }
+        self.starts.pop(); self.sizes.pop(); self.hashes.pop(); self.values.pop();
+        return true;
+    }
+
+    /// Chave na posição i; o recorte vale até a próxima alteração do mapa.
+    fn key_at(borrow self, i: int): borrow(self) slice<byte> {
+        assert(i >= 0 && i < len(self.values));
+        return slice_of(self.chars, self.starts[i], self.sizes[i]);
+    }
+    fn value_at(borrow self, i: int): V { return self.values[i]; }
+    fn set_value_at(borrow mut self, i: int, value: V): void { self.values[i] = value; }
+
+    fn clear(borrow mut self): void {
+        for (s in 0..self.slot_cap) { self.slots[s] = 0; }
+        self.tombstones = 0; self.text_used = 0; self.text_dead = 0;
+        self.starts.clear(); self.sizes.clear(); self.hashes.clear(); self.values.clear();
+    }
+}
+
+/// Conjunto de textos (cópias próprias). Mesmas regras de StringMap.
+public final class StringSet {
+    private own map: StringMap<bool>;
+    fn init(borrow mut self): void { self.map = new StringMap<bool>(); }
+    fn size(borrow self): int { return self.map.size(); }
+    fn has(borrow self, borrow key: slice<byte>): bool { return self.map.has(key); }
+    /// Acrescenta; false se já existia.
+    fn add(borrow mut self, borrow key: slice<byte>): bool {
+        if (self.map.has(key)) { return false; }
+        self.map.set(key, true); return true;
+    }
+    fn remove(borrow mut self, borrow key: slice<byte>): bool { return self.map.remove(key); }
+    fn get(borrow self, i: int): borrow(self) slice<byte> { return self.map.key_at(i); }
+    fn clear(borrow mut self): void { self.map.clear(); }
+}
