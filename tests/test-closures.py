@@ -115,7 +115,7 @@ class Closures(base.Evolution):
             ('own f:closure():int=closure[]():int{return legacy();};', 'chamada legada'),
         ]:
             with self.subTest(body=body):
-                self.rejected('fn legacy():int{return 0;}' + main(body), message)
+                self.rejected('unsafe fn legacy():int{return 0;}' + main(body), message)
         self.rejected(main('own f:closure mut():own *int=closure mut[own b:*int=alloc<int>(1)]():own *int{return move(b);};'), 'captura de closure')
 
 

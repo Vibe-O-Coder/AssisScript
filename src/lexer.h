@@ -1,3 +1,4 @@
+#include <setjmp.h>
 /* Lexical analysis and source diagnostics. Included by the compiler driver. */
 enum {
     T_EOF=256,T_ID,T_INT,T_STR,T_CLASS,T_EXTENDS,T_FN,T_LET,T_I64,T_U8,T_BOOL,T_TEXT,T_VOID,
@@ -45,7 +46,11 @@ static const char *diagnostic_hint(const char *message){
     return "Confira o trecho indicado e consulte o manual offline e a documentação da biblioteca no VS Code.";
 }
 
+/* Inference probes (inferred safe/pure) run the regular checkers and catch the
+ * first diagnostic instead of exiting. */
+static jmp_buf *probe_jump;static Token *probe_token;static char probe_message[512];
 static _Noreturn void error(Token *t,const char *fmt,...) {
+    if(probe_jump){va_list pa;va_start(pa,fmt);vsnprintf(probe_message,sizeof(probe_message),fmt,pa);va_end(pa);probe_token=t;longjmp(*probe_jump,1);}
     char message[4096];va_list ap;va_start(ap,fmt);vsnprintf(message,sizeof(message),fmt,ap);va_end(ap);
     if(instantiation_site){size_t used=strlen(message);snprintf(message+used,sizeof(message)-used," [instância de %s em %s:%d]",instantiation_name,instantiation_site->file->path,instantiation_site->line);}
     SourceFile *file=t&&t->file?t->file:current_source;

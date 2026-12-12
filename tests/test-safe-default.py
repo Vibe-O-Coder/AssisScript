@@ -13,7 +13,10 @@ class SafeDefault(base.Evolution):
         return subprocess.run([str(base.COMPILER),*map(str,args)],input=input,capture_output=True,text=True,encoding='utf-8',timeout=30)
 
     def test_default_requires_safe_root_and_legacy_is_explicit(self):
-        self.rejected('fn main():int{return 0;}','--safe exige entrada')
+        self.rejected('unsafe fn main():int{return 0;}','--safe exige entrada')
+        # Unmarked functions (main included) are inferred safe when their bodies pass.
+        self.accepted('fn main():int{print(1);return 0;}','1\n')
+        self.rejected('fn main():int{let p:*int=alloc<int>(1);free(p);return 0;}','safe exige own/borrow')
         self.accepted('safe fn main():int{own b:*byte=alloc<byte>(2);b[1]=byte(42);print(b[1]);return 0;}','42\n')
         legacy=self.source('fn main():int{let p:*int=alloc<int>(1);p[0]=42;print(p[0]);free(p);return 0;}')
         r=self.invoke('run',legacy,'--legacy','--debug');self.assertEqual((r.returncode,r.stdout,r.stderr),(0,'42\n',''))
@@ -30,7 +33,7 @@ class SafeDefault(base.Evolution):
             ('own b:*byte=alloc<byte>(2);print(text(b));','extração de ponteiro bruto'),
             ('unsafe{let b:*byte=alloc<byte>(2);}print(text(b));','não declarada'),
         ]:
-            with self.subTest(body=body):self.rejected('fn legacy():int{return 42;}safe fn main():int{'+body+'return 0;}',message)
+            with self.subTest(body=body):self.rejected('unsafe fn legacy():int{return 42;}safe fn main():int{'+body+'return 0;}',message)
         for declaration in [
             'safe fn f(borrow s:text):int{return len(s);}',
             'safe fn f():borrow(s) text{return "a";}',

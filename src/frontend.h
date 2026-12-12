@@ -15,7 +15,7 @@ typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owne
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
 struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,replace_owned,unreachable,bounds_proven; };
-struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
+struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
 typedef struct {Token *t;Type ty;Node *value;int state;} GlobalConstant;
@@ -258,9 +258,9 @@ static Function *parse_function_named(Class *owner,Token *name){
     Function *f=mem(sizeof(*f));f->t=name?name:expect(T_ID);f->id=++next_definition;f->owner=owner;Vec previous=type_parameters;
     parse_type_params(&f->type_params);if(owner&&f->type_params.n)error(f->t,"métodos genéricos ainda não são suportados");type_parameters=owner?owner->type_params:f->type_params;expect('(');
     if(peek()->kind!=')'){do{Var *v=mem(sizeof(*v));v->ownership=parse_ownership();if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership<2)error(self,"receptor exige borrow self ou borrow mut self na primeira posição");f->receiver_mode=v->ownership;f->safe=true;}else{v->t=expect(T_ID);expect(':');v->ty=parse_type();push(&f->params,v);}}while(accept(','));}
-    expect(')');expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);
+    expect(')');bool typed=parsing_foreign||peek()->kind!='{';if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
     if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
-    f->result=parse_type();f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else f->body=block();type_parameters=previous;if(!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
+    f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else f->body=block();type_parameters=previous;if(!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
 }
 static Function *parse_function(Class *owner){return parse_function_named(owner,NULL);}
 static Node *parse_closure(Token *t){
@@ -312,6 +312,7 @@ static void parse(void){
             f->foreign_library[0]=linux_name->str;f->foreign_library[1]=windows_name->str;f->foreign_symbol=symbol->str;push(&functions,f);
         }else if(accept(T_SAFE)){expect(T_FN);Function *f=parse_function(NULL);f->safe=true;push(f->type_params.n?&generic_functions:&functions,f);
         }else if(accept(T_PURE)){expect(T_FN);Function *f=parse_function(NULL);f->pure=true;push(f->type_params.n?&generic_functions:&functions,f);
+        }else if(accept(T_UNSAFE)){expect(T_FN);Function *f=parse_function(NULL);f->explicit_unsafe=true;push(f->type_params.n?&generic_functions:&functions,f);
         }else if(accept(T_FN)){Function *f=parse_function(NULL);push(f->type_params.n?&generic_functions:&functions,f);}
         else error(peek(),"no topo use const para constante, class, struct, enum ou fn para função");
     }
@@ -912,7 +913,10 @@ static void check(void){
         for(int j=0;j<checking->params.n;j++)declare(checking->params.v[j]);
         if(checking->foreign)continue;
         chain_constructor(checking);
-        int flow=check_statement(checking->body,false);
+        /* Inferred purity was proven by the template rules; the body is checked
+         * with the ordinary rules so inference never rejects a program. */
+        bool declared_pure=checking->pure;if(checking->inferred_pure)checking->pure=false;
+        int flow=check_statement(checking->body,false);checking->pure=declared_pure;
         if(!isvoid(checking->result)&&(flow&FLOW_NORMAL))error(checking->t,"nem todos os caminhos retornam um valor com return");
     }
     instantiation_site=NULL;

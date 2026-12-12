@@ -174,10 +174,10 @@ class OwnershipFunctions(unittest.TestCase):
             ('val f:fn(int):int=legado;print(f(1));', 'chamada legada'),
             ('unsafe{own a:Array<int>=[1];let b:Array<int>=a;}', 'não pode escapar'),
         ]:
-            self.rejected('fn legado(n:int):int{return n;}' + safe_main(body), message)
+            self.rejected('unsafe fn legado(n:int):int{return n;}' + safe_main(body), message)
         self.rejected('safe fn f(p:*int):int{return p[0];}' + main(''), 'safe exige own/borrow na assinatura')
         self.rejected('safe fn f(borrow p:text):int{return len(p);}' + main(''), 'text de vida externa')
-        source = self.source(main(''))
+        source = self.source('unsafe ' + main(''))
         result = self.invoke('check', source, '--safe')
         self.assertEqual(result.returncode, 1)
         self.assertIn('--safe exige entrada', result.stderr)
@@ -186,7 +186,7 @@ class OwnershipFunctions(unittest.TestCase):
         safe_main = lambda b: main(b).replace('fn main', 'safe fn main')
         f = 'safe fn size(borrow a:Array<int>):int{return len(a);}'
         self.accepted(f + safe_main('val f:safe fn(borrow Array<int>):int=size;own a:Array<int>=[1,2];print(f(a));'), '2\n')
-        self.rejected('fn legado(n:int):int{return n;}' + main('val f:safe fn(int):int=legado;'), 'não é possível usar')
+        self.rejected('unsafe fn legado(n:int):int{return n;}' + main('val f:safe fn(int):int=legado;'), 'não é possível usar')
 
     def test_managed_functional_library_and_example(self):
         safe_main = lambda b: main(b).replace('fn main', 'safe fn main')

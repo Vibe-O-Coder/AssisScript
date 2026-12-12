@@ -89,6 +89,9 @@ test-evolution: bin/assis
 test-generics: bin/assis
 	python3 tests/test-generics.py
 
+test-readability: bin/assis
+	python3 tests/test-readability.py
+
 test-functions: bin/assis
 	python3 tests/test-functions.py
 

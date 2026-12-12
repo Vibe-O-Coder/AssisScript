@@ -74,7 +74,7 @@ static Class *instantiate_class(Class *generic,Vec arguments,Token *where,Collec
     for(int i=0;i<generic->own_methods.n;i++){
         Function *original=generic->own_methods.v[i],*f=mem(sizeof(*f));
         f->t=original->t;f->id=++next_definition;f->owner=c;f->generic=original;f->site=where;f->expansion=expansion;
-        f->private=original->private;f->pure=original->pure;f->safe=original->safe;f->receiver_mode=original->receiver_mode;f->body=clone_node(original->body);
+        f->private=original->private;f->pure=original->pure;f->safe=original->safe;f->explicit_unsafe=original->explicit_unsafe;f->inferred_pure=original->inferred_pure;f->receiver_mode=original->receiver_mode;f->body=clone_node(original->body);
         f->result_mode=original->result_mode;f->result_from=original->result_from;
         if(intrinsic&&intrinsic->map&&intrinsic->key.kind==TY_STR&&same(f->t->text,"_hash"))f->body=clone_node(text_hash_ast);
         f->result=resolve_type(original->result,generic->type_params,arguments,f->t);
@@ -135,7 +135,7 @@ static Function *instantiate_function(Function *generic,Vec arguments,Token *whe
     int expansion=parent->expansion+1;
     if(expansion>MAX_GENERIC_EXPANSION)error(where,"limite de expansão de funções genéricas (64) excedido");
     Function *f=mem(sizeof(*f));f->t=generic->t;f->id=++next_definition;f->generic=generic;f->type_args=arguments;
-    f->pure=generic->pure;f->safe=generic->safe;f->site=where;f->expansion=expansion;f->body=clone_node(generic->body);
+    f->pure=generic->pure;f->safe=generic->safe;f->explicit_unsafe=generic->explicit_unsafe;f->inferred_pure=generic->inferred_pure;f->site=where;f->expansion=expansion;f->body=clone_node(generic->body);
     f->result_mode=generic->result_mode;f->result_from=generic->result_from;
     Token *previous_site=instantiation_site;const char *previous_name=instantiation_name;instantiation_site=where;instantiation_name=generic->t->text;
     f->result=resolve_type(generic->result,generic->type_params,arguments,generic->t);
@@ -190,6 +190,13 @@ static Type template_expression_type(Node *n){
         for(int i=template_bindings.n-1;i>=0;i--){Var *v=template_bindings.v[i];if(same(v->t->text,n->t->text))return v->ty;}
         Function *f=find_fn(n->t->text);if(!f)f=find_generic_function(n->t->text);
         if(f)return n->specialized?substitute_symbolic(function_type(f),f->type_params,n->type_args):function_type(f);
+    }else if(n->kind==N_BINARY){
+        int op=n->op;if(op=='<'||op=='>'||op==T_EQ||op==T_NE||op==T_LE||op==T_GE||op==T_AND||op==T_OR)return type_bool;
+        return template_expression_type(n->a);
+    }else if(n->kind==N_UNARY&&n->op!='&'&&n->op!='*'){
+        return n->op=='!'?type_bool:template_expression_type(n->a);
+    }else if(n->kind==N_BUILTIN&&(n->op==T_I64||n->op==T_U8||n->op==T_BOOL)){
+        return n->op==T_I64?type_i64:n->op==T_U8?type_u8:type_bool;
     }else if(n->kind==N_CALL){
         Type callee=template_expression_type(n->a);if(function_value(callee))return *callee.ref->result;
     }else if(n->kind==N_MEMBER){
@@ -220,8 +227,9 @@ static void check_template_purity(Node *n){
     if(n->kind==N_UNARY&&(n->op=='&'||n->op=='*'))error(n->t,"pure não permite ponteiros");
     if(n->kind==N_BUILTIN&&n->op!=T_I64&&n->op!=T_U8&&n->op!=T_NUMTYPE&&n->op!=T_BOOL)error(n->t,"efeito não permitido em template pure");
     if(n->kind==N_LET){
-        if(n->ownership||!pure_contract(n->decl,true))error(n->t,"local pure exige valor escalar ou função pure sem own/borrow");
-        check_template_purity(n->a);Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;push(&template_bindings,v);return;
+        Type declared=n->decl.kind==TY_INFER?template_expression_type(n->a):n->decl;
+        if(n->ownership||!pure_contract(declared,true))error(n->t,"local pure exige valor escalar ou função pure sem own/borrow");
+        check_template_purity(n->a);Var *v=mem(sizeof(*v));v->t=n->t;v->ty=declared;push(&template_bindings,v);return;
     }
     if(n->kind==N_CALL){
         Type callee=template_expression_type(n->a);
@@ -260,6 +268,32 @@ static void prepare_pending(void){
     }while(class_cursor<classes.n||function_cursor<all_functions.n);
     pending_class_cursor=class_cursor;pending_function_cursor=function_cursor;
 }
+/* A function with no safe/pure/unsafe marker is pure when its signature and body
+ * pass the template purity rules. Optimistic fixed point: every candidate starts
+ * pure and loses it when its probe fails, so mutual recursion stays pure. */
+static bool probe_purity(Function *f){
+    if(!pure_contract(f->result,true))return false;
+    jmp_buf jump,*previous=probe_jump;Token *site=instantiation_site;volatile bool ok=true;
+    int saved=template_bindings.n;template_bindings.n=0;
+    if(setjmp(jump)){ok=false;}
+    else{
+        probe_jump=&jump;
+        for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];if(v->ownership||!pure_contract(v->ty,true))longjmp(jump,1);push(&template_bindings,v);}
+        check_template_purity(f->body);
+    }
+    probe_jump=previous;instantiation_site=site;template_bindings.n=saved;return ok;
+}
+static bool purity_candidate(Function *f){
+    return !f->pure&&!f->safe&&!f->explicit_unsafe&&!f->foreign&&!f->owner&&!f->callback&&!same(f->t->text,ENTRY)&&!same(f->t->text,"main");
+}
+static void infer_purity(Vec *list){
+    for(int i=0;i<list->n;i++){Function *f=list->v[i];if(purity_candidate(f)){f->pure=true;f->inferred_pure=true;}}
+    bool changed=true;
+    while(changed){
+        changed=false;
+        for(int i=0;i<list->n;i++){Function *f=list->v[i];if(f->inferred_pure&&!probe_purity(f)){f->pure=false;f->inferred_pure=false;changed=true;}}
+    }
+}
 static void prepare_generics(void){
     /* Module names were bound to declarations before this pass. Generated
      * symbols are backend names only; cache keys remain definition identities. */
@@ -285,4 +319,5 @@ static void prepare_generics(void){
     prepare_pending();
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;signature(f);}
     instantiation_site=NULL;
+    infer_purity(&functions);
 }

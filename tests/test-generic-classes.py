@@ -36,7 +36,7 @@ class GenericClasses(unittest.TestCase):
                       'fn aplicar(v:T):T{return self.f(v);}'
                       'fn get():pure fn(T):T{return self.f;}}' + main(
             'let a:Aplicar<int>=new Aplicar<int>(dobro);print(a.aplicar(21),a.get()(6));free(a);'), '42 12\n')
-        self.rejected('fn comum(v:int):int{return v;}class C<T>{let f:pure fn(T):T;}' + main(
+        self.rejected('unsafe fn comum(v:int):int{return v;}class C<T>{let f:pure fn(T):T;}' + main(
             'let c:C<int>=new C<int>();c.f=comum;'), 'não é possível usar')
 
     def test_generic_inheritance_virtual_dispatch_and_upcasts(self):

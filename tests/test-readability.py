@@ -1,0 +1,68 @@
+"""Readability inference (3.3 alpha.18): local types, generic arguments,
+inferred safe/pure, unsafe fn and main without a return type.
+Runs in the default safe profile, without --legacy."""
+import importlib
+import subprocess
+import unittest
+
+base = importlib.import_module('test-evolution')
+
+
+class Readability(unittest.TestCase):
+    setUp = base.Evolution.setUp
+    source = base.Evolution.source
+    accepted = base.Evolution.accepted
+    rejected = base.Evolution.rejected
+
+    def invoke(self, *args, input=None):
+        base.INVOCATIONS += 1
+        return subprocess.run([str(base.COMPILER), *map(str, args)], input=input,
+                              capture_output=True, text=True, encoding='utf-8', timeout=30)
+
+    def test_local_types_are_inferred(self):
+        self.accepted('fn main(): int { let x = 2; val s = "Assis"; x += 3; print(x, s); return 0; }', '5 Assis\n')
+        self.accepted('struct P { let x: int; let y: int; }'
+                      'fn main(): int { own p = new P(1, 2); own xs = [10, 20, 30]; print(p.x + p.y, len(xs), xs[2]); return 0; }',
+                      '3 3 30\n')
+        self.rejected('fn main(): int { let n = null; return 0; }', 'inferir o tipo de null')
+        self.rejected('fn main(): int { own xs = []; return 0; }', '[] vazio')
+        self.rejected('fn main(): int { let x = 2; x = "a"; return 0; }', 'não é possível usar')
+
+    def test_generic_arguments_are_inferred(self):
+        self.accepted('import "std/algorithms.assis";\n'
+                      'fn double(n: int): int { return n * 2; }\n'
+                      'fn even(n: int): bool { return n % 2 == 0; }\n'
+                      'fn add(a: int, b: int): int { return a + b; }\n'
+                      'fn main(): int { own xs = [1, 2, 3, 4]; own f = filter_own(xs, even); own ys = map_own(f, double);'
+                      ' print(ys[1], fold_borrow(ys, 0, add)); return 0; }', '8 12\n')
+        self.rejected('fn f<T>(): int { return 0; } fn main(): int { print(f()); return 0; }', 'não foi possível deduzir T')
+
+    def test_pure_and_safe_are_inferred(self):
+        # double is inferred pure, so it is accepted where pure fn is required.
+        self.accepted('fn double(v: int): int { return v * 2; }'
+                      'pure fn apply(f: pure fn(int): int, v: int): int { return f(v); }'
+                      'fn main(): int { print(apply(double, 21)); return 0; }', '42\n')
+        self.accepted('fn fact(n: int): int { if (n < 2) { return 1; } return n * fact(n - 1); }'
+                      'fn show(x: int) { print("valor", x); }'
+                      'fn main(): int { show(fact(5)); return 0; }', 'valor 120\n')
+        # An explicit pure contract still rejects effects.
+        self.rejected('fn noisy(n: int): int { print(n); return n; } pure fn p(n: int): int { return noisy(n); }'
+                      'fn main(): int { return 0; }', 'pure não permite função com efeitos')
+
+    def test_unsafe_functions_name_the_cause(self):
+        raw = 'fn raw(): int { let p: *int = alloc<int>(1); p[0] = 3; let v: int = p[0]; free(p); return v; }'
+        self.rejected(raw + 'fn main(): int { print(raw()); return 0; }', 'raw não é safe; causa em')
+        self.rejected(raw + 'fn middle(): int { return raw(); } fn main(): int { print(middle()); return 0; }',
+                      'middle não é safe porque chama raw')
+        self.accepted('unsafe ' + raw + 'fn main(): int { unsafe { print(raw()); } return 0; }', '3\n')
+        self.rejected('unsafe fn main(): int { return 0; }', '--safe exige entrada')
+
+    def test_main_without_return_type(self):
+        self.accepted('fn main() { print("Assis, mundo."); let x = 40; print("Resposta:", x + 2); }',
+                      'Assis, mundo.\nResposta: 42\n')
+
+
+if __name__ == '__main__':
+    program = unittest.main(exit=False, verbosity=2)
+    print(f'ASSIS readability: {base.INVOCATIONS} invocações; {base.COMPILER}')
+    raise SystemExit(not program.result.wasSuccessful())
