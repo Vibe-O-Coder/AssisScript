@@ -1,5 +1,9 @@
 # AssisScript — linguagem atual (3.3.0-alpha.15)
 
+> **Começando agora?** Leia o [Guia do AssisScript](guia/README.md): ele explica
+> cada recurso em ordem, com exemplos verificados pelo compilador. Esta página
+> continua como resumo técnico dos contratos.
+
 A linguagem compila programas tipados para executáveis nativos x86_64. O perfil
 seguro é o padrão. Comece por funções, valores e controle de fluxo; depois
 aprenda propriedade, empréstimos, classes e closures. Código bruto e FFI são

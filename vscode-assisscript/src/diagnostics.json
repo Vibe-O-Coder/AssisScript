@@ -1,0 +1,73 @@
+{
+  "$comment": "Explicações simples para mensagens do compilador. 'pattern' é uma expressão regular aplicada à mensagem; 'anchor' aponta para docs/guia/ERROS-COMUNS.md; 'fixes' lista as correções rápidas oferecidas (implementadas em src/fixes.js). Se o texto de uma mensagem mudar no compilador, atualize o padrão aqui.",
+  "genericHints": [
+    "Confira o trecho indicado e consulte o manual offline e a documentação da biblioteca no VS Code.",
+    "Encerre o empréstimo anterior em um bloco antes de mutar, mover ou liberar o proprietário."
+  ],
+  "rules": [
+    {
+      "id": "e-safe-main",
+      "pattern": "exige entrada declarada safe fn",
+      "explanation": "A função main precisa ser declarada como `safe fn main(): int`, para que o programa inteiro tenha memória verificada.",
+      "fixes": ["add-safe-main"]
+    },
+    {
+      "id": "e-unsafe",
+      "pattern": "chamada legada em safe exige unsafe",
+      "explanation": "A função chamada não é safe nem pure. Marque-a como safe/pure, se for sua, ou envolva só esta chamada em `unsafe { ... }`.",
+      "fixes": ["wrap-unsafe"]
+    },
+    {
+      "id": "e-own-borrow",
+      "pattern": "safe exige own/borrow",
+      "explanation": "Em safe, todo recurso (struct, classe, coleção, closure, buffer) precisa dizer quem é o dono. Use `own` para a variável que cria o recurso, `borrow` para parâmetros que só leem, `borrow mut` para parâmetros que alteram e `borrow nome: slice<byte>` para texto.",
+      "fixes": ["let-to-own"]
+    },
+    {
+      "id": "e-movido",
+      "pattern": "uso de proprietário movido ou liberado",
+      "explanation": "Esta variável já entregou seu recurso com move(...). Use a variável que recebeu o recurso, ou faça o move só depois do último uso. Se a função chamada só lê, mude o parâmetro dela para borrow e não use move."
+    },
+    {
+      "id": "e-borrow-ativo",
+      "pattern": "borrow ativo",
+      "explanation": "Ainda existe um empréstimo (borrow) deste recurso. Termine o empréstimo antes: coloque a variável borrow num bloco { ... } que acabe antes desta linha."
+    },
+    {
+      "id": "e-pure",
+      "pattern": "efeito não permitido em pure",
+      "explanation": "Funções pure não podem imprimir, ler arquivos, alocar nem chamar funções não pure. Devolva o valor e faça o efeito em quem chama, ou troque pure por safe."
+    },
+    {
+      "id": "e-imutavel",
+      "pattern": "vínculo imutável não pode ser reatribuído",
+      "explanation": "A variável foi declarada com val (ou const) e não pode mudar. Declare com let se ela precisa mudar.",
+      "fixes": ["val-to-let"]
+    },
+    {
+      "id": "e-bool",
+      "pattern": "condição deve ser bool",
+      "explanation": "if, while e for só aceitam bool. Compare explicitamente, por exemplo `if (x != 0)`."
+    },
+    {
+      "id": "e-tipo",
+      "pattern": "não é possível usar .+ como ",
+      "explanation": "Não há conversão automática de tipos, nem entre números. Converta explicitamente: byte(x), int(x), f64(x)."
+    },
+    {
+      "id": "e-slice-retorno",
+      "pattern": "slice exige retorno borrow",
+      "explanation": "Uma fatia é uma visão da memória de outro valor; o retorno precisa dizer de quem, por exemplo `fn nome(borrow self): borrow(self) slice<byte>`."
+    },
+    {
+      "id": "e-colecao-text",
+      "pattern": "coleções sem text de vida externa",
+      "explanation": "Array<text> e HashMap<text, ...> guardam textos cuja memória o compilador não controla. Use chaves numéricas ou unicode::String."
+    },
+    {
+      "id": "e-esperado",
+      "pattern": "^esperado ",
+      "explanation": "Erro de sintaxe. Confira a linha anterior (falta de ; costuma aparecer aqui), parênteses e chaves. Variantes de enum sem dados usam (): new Forma.Vazio()."
+    }
+  ]
+}

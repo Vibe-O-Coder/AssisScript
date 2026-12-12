@@ -60,7 +60,7 @@ function harness(documents, settings = {}) {
         return child;
     };
     const context = { extensionPath, subscriptions: [] };
-    const sandbox = { require(name) { if (name === 'vscode') return vscode; if (name === 'node:child_process') return { spawn }; if (name === './language') return language; if(name === './htdl') return settings.htdlCheck?{check:settings.htdlCheck}:require('../src/htdl'); return require(name); }, module: { exports: {} }, setTimeout, clearTimeout, queueMicrotask, process, AbortController };
+    const sandbox = { require(name) { if (name === 'vscode') return vscode; if (name === 'node:child_process') return { spawn }; if (name === './language') return language; if (name === './help') return require('../src/help'); if(name === './htdl') return settings.htdlCheck?{check:settings.htdlCheck}:require('../src/htdl'); return require(name); }, module: { exports: {} }, setTimeout, clearTimeout, queueMicrotask, process, AbortController };
     vm.runInNewContext(fs.readFileSync(path.join(extensionPath, 'src/extension.js'), 'utf8'), sandbox);
     sandbox.module.exports.activate(context);
     return { commands, providers, diagnostics, calls, dispose() { for (const item of context.subscriptions) item.dispose(); } };
@@ -126,5 +126,17 @@ test('provedor de hover mostra assinatura concreta e abre o manual offline', asy
         await h.commands.get('assisscript.documentation')();
         assert(h.calls.some(c => c.command === 'markdown.showPreview' && fs.existsSync(c.target.fsPath)));
         assert(h.commands.has('assisscript.icons'));
+    } finally { h.dispose(); }
+});
+test('hover de palavra-chave mostra a explicação didática do guia', () => {
+    const source = 'safe fn main(): int { own a: Array<int> = [1]; return 0; }';
+    const entry = doc(path.join(temp, 'assis.assis'), source), h = harness([entry]);
+    try {
+        const hover = h.providers.Hover.provideHover(entry, source.indexOf('own') + 1);
+        assert.match(hover.contents.value, /dona do recurso/);
+        assert.match(hover.contents.value, /assisscript\.openGuide/);
+        assert.equal(JSON.stringify(hover.contents.isTrusted), JSON.stringify({ enabledCommands: ['assisscript.openGuide'] }));
+        const builtin = h.providers.Hover.provideHover(entry, source.indexOf('main') + 1);
+        assert(builtin, 'main tem ajuda');
     } finally { h.dispose(); }
 });

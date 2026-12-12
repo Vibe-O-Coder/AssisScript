@@ -1,0 +1,93 @@
+# 2. Valores e tipos
+
+## Três formas de dar nome a um valor
+
+```assis
+const LIMITE: int = 10;
+
+safe fn main(): int {
+    let pontos: int = 0;
+    pontos += 5;
+    val nome: text = "Miyabi";
+    print(nome, pontos, LIMITE);
+    return 0;
+}
+```
+
+| Palavra | Pode mudar? | Quando usar |
+|---|---|---|
+| `let` | Sim | Contadores, acumuladores, qualquer coisa que muda. |
+| `val` | Não | Valores calculados que não devem mudar depois. Prefira `val` sempre que possível. |
+| `const` | Não, e é calculada na compilação | Números, `bool` e textos fixos, como limites e configurações. |
+
+Toda declaração tem tipo explícito, no formato `nome: Tipo = valor`.
+
+Uma `const` pode ficar no topo do arquivo (visível em todo ele) ou dentro de um
+bloco (visível dali até o fim do bloco). Use `public const` para exportá-la de
+um módulo ([capítulo 10](10-modulos-e-pacotes.md)).
+
+## Tipos básicos
+
+| Tipo | O que guarda |
+|---|---|
+| `int` (ou `i64`) | Inteiro com sinal de 64 bits. |
+| `i8`, `i16`, `i32` | Inteiros com sinal menores. |
+| `byte` (ou `u8`), `u16`, `u32`, `u64` | Inteiros sem sinal. |
+| `f32`, `f64` | Números reais (ponto flutuante IEEE). |
+| `bool` | `true` ou `false`. |
+| `text` | Texto UTF-8 fixo, como `"olá"`. |
+| `void` | "Nada": usado só como retorno de funções que não devolvem valor. |
+
+```assis
+safe fn main(): int {
+    val preco: f64 = 19.90;
+    val ativo: bool = true;
+    val letra: byte = 'A';
+    val grande: int = 1_000_000;
+    val mascara: int = 0xFF;
+    print(ativo, letra, grande, mascara, preco > 10.0);
+    return 0;
+}
+```
+
+- `'A'` é um **byte** (o número 65), não um texto. Caracteres com acento
+  ocupam mais de um byte e precisam ser texto: `"é"`.
+- `_` pode separar dígitos: `1_000_000`. Prefixos `0x` e `0b` funcionam.
+
+## Conversões são sempre explícitas
+
+O compilador nunca converte números sozinho. Use o nome do tipo como função:
+
+```assis
+safe fn main(): int {
+    val total: int = 300;
+    val pequeno: i32 = i32(total);
+    val baixo: byte = byte(total);
+    val real: f64 = f64(total) / 7.0;
+    print(pequeno, baixo, real > 42.0);
+    return 0;
+}
+```
+
+`byte(300)` resulta 44: conversões para tipos menores guardam os bits de baixo.
+Aritmética inteira "dá a volta" no estouro (overflow modular) e a divisão
+inteira corta a parte decimal em direção a zero.
+
+Condições também precisam de `bool`: `if (x)` com `x: int` é erro; escreva
+`if (x != 0)`.
+
+## Imprimir números reais
+
+`print` mostra um `f64` em hexadecimal exato (por exemplo `0x1.3e66666666666p+4`),
+para não esconder arredondamentos. Para mostrar casas decimais, use
+`unicode::String.append_decimal`, explicado no [capítulo 7](07-colecoes-e-texto.md).
+
+## Comentários
+
+`// até o fim da linha` e `/* bloco */`. Blocos podem ser aninhados.
+`///` logo acima de uma função vira documentação: aparece ao passar o mouse
+no VS Code e no `assis doc`.
+
+## Próximo passo
+
+[Controle de fluxo](03-controle-de-fluxo.md).

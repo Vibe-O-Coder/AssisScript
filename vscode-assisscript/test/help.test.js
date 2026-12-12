@@ -1,0 +1,64 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const help = require('../src/help');
+const rules = require('../src/diagnostics.json').rules;
+const snippets = require('../snippets/assis.json');
+const manifest = require('../package.json');
+const docs = path.resolve(__dirname, '../../docs');
+
+test('cada palavra do guia tem título, explicação e link para uma página existente', () => {
+    for (const [word, entry] of Object.entries(help.guide)) {
+        assert(entry.title && entry.summary, word);
+        assert(entry.doc, `${word} sem doc`);
+        assert(fs.existsSync(path.join(docs, entry.doc.split('#')[0])), `${word}: ${entry.doc} não existe`);
+    }
+});
+
+test('hover de palavra-chave mostra explicação simples, exemplo, detalhe técnico e link do guia', () => {
+    const markdown = help.keywordMarkdown('own');
+    assert.match(markdown, /dona do recurso/);
+    assert.match(markdown, /```assisscript\n/);
+    assert.match(markdown, /Detalhes técnicos/);
+    assert.match(markdown, /command:assisscript\.openGuide\?/);
+    assert.equal(help.keywordMarkdown('palavra_que_nao_existe'), '');
+    assert(help.helpWords().includes('closure') && help.helpWords().includes('try_new'));
+});
+
+test('cada regra de erro aponta para uma seção de ERROS-COMUNS.md', () => {
+    const page = fs.readFileSync(path.join(docs, 'guia', 'ERROS-COMUNS.md'), 'utf8');
+    for (const rule of rules) {
+        assert.doesNotThrow(() => new RegExp(rule.pattern), rule.id);
+        assert(page.includes(`id="${rule.id}"`), `${rule.id} sem seção`);
+    }
+});
+
+test('mensagens reais do compilador recebem explicação e perdem a dica genérica', () => {
+    const generic = 'Encerre o empréstimo anterior em um bloco antes de mutar, mover ou liberar o proprietário.';
+    const own = help.explain('safe exige own/borrow; operação legada exige unsafe { ... }', generic);
+    assert.equal(own.rule.id, 'e-own-borrow'); assert.equal(own.hint, undefined); assert.match(own.explanation, /own/);
+    const moved = help.explain('uso de proprietário movido ou liberado: a', 'Use o novo proprietário após move; não reutilize um recurso consumido.');
+    assert.equal(moved.rule.id, 'e-movido'); assert.match(moved.hint, /novo proprietário/);
+    assert.equal(help.explain('mensagem desconhecida', 'dica').hint, 'dica');
+});
+
+test('correções rápidas produzem o texto esperado', () => {
+    const lines = ['fn main(): int {', '    let p: Ponto = new Ponto(1, 2);', '    val x: int = 1;', '    x = 2;', '    print(legado(1));', '}'];
+    const apply = fix => { const copy = [...lines]; copy[fix.line] = copy[fix.line].slice(0, fix.start) + fix.text + copy[fix.line].slice(fix.end); return copy[fix.line]; };
+    assert.equal(apply(help.quickFixes('--safe exige entrada declarada safe fn (padrão)', lines, 0)[0]), 'safe fn main(): int {');
+    assert.equal(apply(help.quickFixes('safe exige own/borrow; operação legada exige unsafe { ... }', lines, 1)[0]), '    own p: Ponto = new Ponto(1, 2);');
+    assert.equal(apply(help.quickFixes('vínculo imutável não pode ser reatribuído: x', lines, 3)[0]), '    let x: int = 1;');
+    assert.equal(apply(help.quickFixes('chamada legada em safe exige unsafe { ... }', lines, 4)[0]), '    unsafe { print(legado(1)); }');
+    assert.deepEqual(help.quickFixes('condição deve ser bool', lines, 0), []);
+});
+
+test('snippets têm descrição e o passo a passo aponta para arquivos existentes', () => {
+    for (const [name, snippet] of Object.entries(snippets)) assert(snippet.description, `${name} sem descrição`);
+    const root = path.resolve(__dirname, '..');
+    for (const walkthrough of manifest.contributes.walkthroughs || []) for (const step of walkthrough.steps) {
+        if (step.media?.markdown) assert(fs.existsSync(path.join(root, step.media.markdown)), step.media.markdown);
+    }
+    assert(manifest.contributes.commands.some(c => c.command === 'assisscript.openGuide'));
+});

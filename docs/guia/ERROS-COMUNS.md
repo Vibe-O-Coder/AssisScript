@@ -1,0 +1,130 @@
+# Erros comuns do compilador
+
+O compilador mostra o arquivo, a linha, a coluna e a mensagem. Esta página
+explica as mensagens mais frequentes em linguagem simples. A extensão do VS Code
+mostra essas explicações direto no erro (configuração
+`assisscript.explainErrors`).
+
+Cada seção tem um identificador estável (`#e-...`) usado pela extensão.
+
+<a id="e-safe-main"></a>
+## `--safe exige entrada declarada safe fn`
+
+**O que significa:** a função `main` não tem `safe`. Desde a alpha.12, a entrada
+precisa ser `safe` para que o programa inteiro tenha memória verificada.
+
+**Como corrigir:** escreva `safe fn main(): int`. A correção rápida do VS Code
+faz isso. Para código antigo que ainda usa memória manual, use `--legacy`
+(ou `assisscript.legacyMode`).
+
+<a id="e-own-borrow"></a>
+## `safe exige own/borrow`
+
+**O que significa:** em `safe`, todo recurso na memória (struct, classe,
+coleção, closure, buffer) precisa dizer quem é o dono. Aparece quando se usa
+`let` para guardar um `new`, ou quando um parâmetro de recurso não tem `borrow`
+nem `own`.
+
+**Como corrigir:**
+
+- Variável que cria o recurso: `own p: Ponto = new Ponto(1, 2);`
+- Parâmetro que só lê: `safe fn f(borrow p: Ponto)`
+- Parâmetro que altera: `safe fn f(borrow mut p: Ponto)`
+- Texto como parâmetro: `safe fn f(borrow nome: slice<byte>)`
+
+Veja o [capítulo 5](05-memoria.md).
+
+<a id="e-movido"></a>
+## `uso de proprietário movido ou liberado`
+
+**O que significa:** a variável já entregou seu recurso com `move(...)` (ou ele
+foi liberado), e o código tentou usá-la depois.
+
+**Como corrigir:** use a variável que recebeu o recurso, ou só faça o `move`
+depois do último uso. Se a função chamada só precisa ler, mude o parâmetro dela
+para `borrow` e não use `move`.
+
+<a id="e-borrow-ativo"></a>
+## `não é possível mover/liberar proprietário com borrow ativo`
+
+**O que significa:** há um empréstimo (`borrow`) do recurso ainda vivo, e o
+código tentou mover, alterar ou liberar o dono.
+
+**Como corrigir:** termine o empréstimo antes. Coloque a variável `borrow` num
+bloco `{ ... }` que acabe antes do `move`, ou reorganize a ordem das linhas.
+
+<a id="e-unsafe"></a>
+## `chamada legada em safe exige unsafe { ... }`
+
+**O que significa:** a função chamada não é `safe` nem `pure` (é código legado
+ou uma biblioteca antiga), então o compilador não pode garantir a segurança da
+chamada.
+
+**Como corrigir:** se a função é sua, marque-a com `safe` ou `pure`. Se é de
+uma biblioteca, envolva só a chamada em `unsafe { ... }`. A correção rápida do
+VS Code faz isso na linha.
+
+<a id="e-pure"></a>
+## `efeito não permitido em pure`
+
+**O que significa:** uma função `pure` tentou imprimir, ler arquivo, alocar ou
+chamar algo que não é `pure`.
+
+**Como corrigir:** tire o efeito da função (devolva o valor e imprima em quem
+chama) ou troque `pure` por `safe`.
+
+<a id="e-imutavel"></a>
+## `vínculo imutável não pode ser reatribuído`
+
+**O que significa:** a variável foi declarada com `val` ou `const` e o código
+tentou mudar seu valor.
+
+**Como corrigir:** declare com `let` se ela precisa mudar. A correção rápida
+faz a troca.
+
+<a id="e-bool"></a>
+## `condição deve ser bool`
+
+**O que significa:** `if`, `while` e `for` só aceitam `bool`. Números não viram
+verdadeiro/falso sozinhos.
+
+**Como corrigir:** compare explicitamente: `if (x != 0)`, `if (lista_vazia == false)`.
+
+<a id="e-tipo"></a>
+## `não é possível usar X como Y`
+
+**O que significa:** o valor tem um tipo e o lugar espera outro. Não há
+conversão automática, nem entre números.
+
+**Como corrigir:** converta explicitamente: `byte(valor)`, `f64(valor)`,
+`int(valor)`. Literais inteiros são `int`; para um campo `byte`, escreva
+`byte(255)`.
+
+<a id="e-slice-retorno"></a>
+## `slice exige retorno borrow com origem explícita`
+
+**O que significa:** uma função devolve uma fatia (`slice<byte>`), que é só uma
+visão de memória de outra pessoa. O compilador precisa saber de quem.
+
+**Como corrigir:** declare a origem: `fn nome(borrow self): borrow(self) slice<byte>`.
+Veja [OWNERSHIP-FUNCOES.md](../OWNERSHIP-FUNCOES.md).
+
+<a id="e-colecao-text"></a>
+## `safe exige coleções sem text de vida externa`
+
+**O que significa:** `Array<text>` e `HashMap<text, ...>` guardam referências a
+textos cuja memória o compilador não controla.
+
+**Como corrigir:** use chaves numéricas, ou guarde o texto em
+`unicode::String`/coleções de `owned`. Veja [COLECOES.md](../COLECOES.md).
+
+<a id="e-esperado"></a>
+## `esperado X; encontrado Y`
+
+**O que significa:** erro de sintaxe. Falta um símbolo, como `;`, `)` ou `}`,
+ou há uma palavra no lugar errado.
+
+**Como corrigir:** olhe a coluna indicada e a linha anterior. Causas comuns:
+`;` esquecido no fim da linha anterior, variante de enum sem `()`
+(`new Forma.Vazio()`), ou uma palavra que não é aceita naquele ponto (por exemplo,
+`defer` só aceita `free(...)`).

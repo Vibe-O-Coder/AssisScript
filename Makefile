@@ -39,6 +39,11 @@ test: bin/assis
 	sh tests/test.sh
 	sh tests/test-modules.sh
 
+# Compiles every example of docs/guia, the editor hover help and the snippets.
+test-guide: bin/assis
+	python3 tools/check-guide-examples.py --compiler bin/assis
+	node --test vscode-assisscript/test/help.test.js
+
 build/pe_probe: tests/pe_probe.c
 	mkdir -p build
 	$(CC) -O2 -std=c11 -Wall -Wextra -Wno-misleading-indentation tests/pe_probe.c -o build/pe_probe

@@ -14,7 +14,7 @@ assert len(optional) <= 63, 'Native optional-library mask supports at most 63 li
 assert all(re.fullmatch('[a-z_][a-z_0-9]*', item['name']) for item in catalog['libraries'])
 names = [item['name'] for item in optional]
 files = {'bin/assis.exe', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.md', 'README.en.md', 'README.pt-BR.md', 'README.es.md', 'docs/LICENSE', 'stdlib/catalogo.json', 'stdlib/catalogo.sh',
-         'tools/assis-lsp.js', 'tools/htdl-check.assis', 'vscode-assisscript/src/htdl.js', 'vscode-assisscript/src/language.js', 'vscode-assisscript/src/reference.json', 'vscode-assisscript/package.json'}
+         'tools/assis-lsp.js', 'tools/htdl-check.assis', 'vscode-assisscript/src/htdl.js', 'vscode-assisscript/src/language.js', 'vscode-assisscript/src/reference.json', 'vscode-assisscript/src/help.js', 'vscode-assisscript/src/guide.json', 'vscode-assisscript/src/diagnostics.json', 'vscode-assisscript/package.json'}
 files.update('stdlib/'+item['name']+'.assis' for item in catalog['libraries'] if item['required'])
 for name, suffixes in [('docs', {'.md', '.json', '.ebnf', '.txt', '.htdl', '.fxs', '.sscr', '.assis', '.py'}), ('exemplos', {'.assis', '.pillow', '.pkg', '.lock', '.htdl', '.fxs', '.sscr', '.assr'}),
                        ('assets', {'.ico', '.png', '.icns', '.svg', '.json'}), ('benchmarks/resultados', {'.md', '.json'})]:

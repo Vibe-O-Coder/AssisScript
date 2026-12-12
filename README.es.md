@@ -4,6 +4,8 @@ Perfil experimental de desarrollo: `--target page-asv2` compila páginas escalar
 
 [English](README.md) · [Português (Brasil)](README.pt-BR.md)
 
+**Aprende el lenguaje:** empieza por la [guía de AssisScript](docs/guia/README.md) (en portugués), con capítulos cortos y ejemplos verificados por el compilador, la [referencia rápida](docs/guia/REFERENCIA-RAPIDA.md) y los [errores comunes](docs/guia/ERROS-COMUNS.md).
+
 AssisScript es un lenguaje nativo experimental y la base de un proyecto de **nuevo ecosistema Web**. Genera ejecutables para Linux x86_64, Windows x64 y macOS x86_64 experimental. El navegador, HTDL, los estilos y el motor de búsqueda son proyectos futuros.
 
 La implementación usa asistencia de IA (**GPT-6.1 Sol, razonamiento Extra Alto**). La idea, dirección y estructura fueron concebidas por humanos, con ayuda de IA para sugerencias. La revisión y las decisiones permanecen bajo dirección humana.
