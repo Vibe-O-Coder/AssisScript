@@ -78,6 +78,27 @@ class Readability(unittest.TestCase):
                       'fn main() { let xs = [1, 2]; let r = make(move(xs)); { let v = inspect(r); print(len(v)); } }', '2\n')
         self.rejected('fn f(a: Array<int>, b: Array<int>): borrow Array<int> { return a; } fn main() { }', 'ambíguo')
 
+    def test_short_closures(self):
+        self.accepted('fn main() { val k = 3; let f = (x: int) => x * k; print(f(5)); }', '15\n')
+        self.accepted('import "std/algorithms.assis";\n'
+                      'fn main() { let xs = [1, 2, 3, 4]; let ev = filter_own(xs, n => n % 2 == 0);'
+                      ' let ys = map_own(ev, n => n * 10); print(ys[1], fold_borrow(ys, 0, (a, b) => a + b)); }', '40 60\n')
+        self.accepted('import "std/iterators.assis";\n'
+                      'fn main() { val offset = 2; print(iterators::reduce_with(new iterators::Range(0, 3, 1), 0,'
+                      ' x => x + offset, x => x < 4, (sum, x) => sum + x)); }', '5\n')
+        self.accepted('fn apply(borrow f: closure(int): int, v: int): int { return f(v); }'
+                      'fn main() { let xs = [5, 6]; print(apply(i => xs[i] * 2, 1)); }', '12\n')
+        self.accepted('fn main() { let xs = [5, 6]; let f = move (i: int) => xs[i]; print(f(0)); }', '5\n')
+        self.accepted('fn each(borrow f: closure(int): void) { f(1); f(2); } fn main() { each(x => print("item", x)); }',
+                      'item 1\nitem 2\n')
+        self.rejected('fn main() { let f = x => x; }', 'não foi possível deduzir o tipo de x')
+        self.rejected('pure fn apply(f: pure fn(int): int): int { return f(1); }'
+                      'fn main() { val k = 2; print(apply(x => x + k)); }', 'destino exige fn sem capturas')
+
+    def test_mut_parameter_and_mutating_methods(self):
+        self.accepted('fn clear(list: Array<int>) { list.clear(); } fn add(mut list: Array<int>, v: int) { list.push(v); }'
+                      'fn main() { let xs = [1, 2]; clear(xs); add(xs, 7); print(len(xs), xs[0]); }', '1 7\n')
+
     def test_main_without_return_type(self):
         self.accepted('fn main() { print("Assis, mundo."); let x = 40; print("Resposta:", x + 2); }',
                       'Assis, mundo.\nResposta: 42\n')

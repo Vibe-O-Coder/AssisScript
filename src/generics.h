@@ -317,6 +317,7 @@ static void prepare_generics(void){
         }
     }
     prepare_pending();
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;apply_implicit_receiver(f);}
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;apply_implicit_modes(f);}
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;signature(f);}
     instantiation_site=NULL;
