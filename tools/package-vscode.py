@@ -24,11 +24,18 @@ output.parent.mkdir(exist_ok=True)
 
 # Mirror the release policy enforced by tools/verify-release.py: raw evidence
 # logs, nested archives, bytecode and build/historical folders stay out of the VSIX.
+# Raw ecosystem evidence (docs/ecossistema/evidencias: transcripts, preserved
+# baselines such as preserved-original.json) stays in git for the verifiers but
+# not in packages; tools/verify-v1-policy.py rejects '-original.' names.
+EVIDENCE_PREFIX = ("ecossistema", "evidencias")
+
+
 def package_file(file, directory):
     excluded_parts = {"build", "historical", "__pycache__", "node_modules"}
     excluded_suffixes = {".7z", ".zip", ".vsix", ".tar", ".gz", ".log", ".tmp", ".pyc"}
     return (file.is_file() and file.suffix.lower() not in excluded_suffixes
-            and excluded_parts.isdisjoint(file.relative_to(directory).parts))
+            and excluded_parts.isdisjoint(file.relative_to(directory).parts)
+            and file.relative_to(directory).parts[:2] != EVIDENCE_PREFIX)
 
 
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>

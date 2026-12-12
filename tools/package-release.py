@@ -14,6 +14,10 @@ def included(file):
     relative = file.relative_to(root)
     if not file.is_file() or any(part in {"build", ".git", "__pycache__", "node_modules", "historical"} for part in relative.parts):
         return False
+    # Raw ecosystem evidence stays in git for the verifiers, not in the user
+    # package (it holds names like preserved-original.json that the v1 policy rejects).
+    if relative.parts[:3] == ("docs", "ecossistema", "evidencias"):
+        return False
     if relative.parts[0] == "dist":
         return file.name == f"assisscript-{version}.vsix"
     # Archive files in a working copy are never source inputs. A previous
