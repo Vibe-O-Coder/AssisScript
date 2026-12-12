@@ -16,10 +16,16 @@ args = parser.parse_args()
 EXCLUDED_SUFFIXES = {".7z", ".zip", ".tar", ".gz", ".vsix", ".log", ".tmp", ".pyc"}
 EXCLUDED_DIRS = {"build", "historical", "__pycache__", "node_modules", ".git"}
 
+# Raw ecosystem evidence (measurement transcripts, preserved baselines such as
+# preserved-original.json) stays in git for the verifiers; packages for users
+# leave it out, and tools/verify-v1-policy.py rejects '-original.' names.
+EVIDENCE_PREFIX = ("ecossistema", "evidencias")
+
 def packaged(file, base):
     relative = file.relative_to(base)
     return (file.is_file() and file.suffix.lower() not in EXCLUDED_SUFFIXES
-            and not EXCLUDED_DIRS.intersection(relative.parts))
+            and not EXCLUDED_DIRS.intersection(relative.parts)
+            and relative.parts[:2] != EVIDENCE_PREFIX)
 compiler_names = ["assis", "assis.exe", "assis-linux-arm64", "assis-macos-x64", "assis-macos-arm64"]
 for name in compiler_names[:2]:
     source = args.bin_dir / name
