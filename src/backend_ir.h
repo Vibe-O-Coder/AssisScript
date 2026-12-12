@@ -30,7 +30,7 @@ typedef struct {
     int id,label,terminator,yes,no;Token *site;BackendValue *condition;
     Vec instructions,cases,arguments;bool scheduled,return_saved;
 } BackendBlock;
-typedef struct {Function *source;Vec blocks,layout;BackendScope *scope;int proven_bounds;} BackendFunction;
+typedef struct {Function *source;Vec blocks,layout;BackendScope *scope;int proven_bounds,inline_state;} BackendFunction;
 typedef struct {
     BackendFunction *function;BackendScope *scope;BackendBlock *last;
     Vec cleanups;BackendBlock *again,*end;int loop_base;

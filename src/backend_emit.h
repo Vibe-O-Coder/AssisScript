@@ -1,16 +1,31 @@
 /* x86_64 selection for the complete typed IR. No Node or AST traversal. */
+static int inline_self_slot=-1;
 static void backend_emit_value(BackendValue *v);
 static bool backend_constant_value(BackendValue *v,uint64_t *bits){
     if(v->kind==BV_CONSTANT){*bits=v->bits;return true;}
     if(v->kind==BV_SCALAR&&v->scalar->kind==IV_CONSTANT){*bits=v->scalar->value;return true;}return false;
 }
+static bool backend_plain_field_load(BackendValue *v);
+static void backend_field_into(int reg,BackendValue *v);
 static bool backend_operand_rcx(BackendValue *v){
     uint64_t bits;if(backend_constant_value(v,&bits)){immediate(RCX,bits);return true;}
+    if(backend_plain_field_load(v)){backend_field_into(RCX,v);return true;}
     if(v->kind==BV_LOCAL){load_local(RCX,v->local);return true;}
     if(v->kind==BV_SCALAR)return ir_operand_rcx(v->scalar);return false;
 }
+/* A word field of `self` or of a non-inline local whose address needs no
+ * null check: `mov reg,[base+off]`, no trap, no effect besides the read. */
+static bool backend_plain_field_load(BackendValue *v){
+    if(v->kind!=BV_LOAD||inline_type(v->type)||value_size(v->type)!=8||v->a->kind!=BV_ADDR_FIELD)return false;
+    BackendValue *base=v->a->a;return base->kind==BV_SELF;
+}
+static void backend_field_into(int reg,BackendValue *v){
+    if(inline_self_slot>=0){INS(0x48,0x8b);u8(&code,0x85+(unsigned)reg*8);u32(&code,(uint32_t)(-8*(inline_self_slot+1)));}
+    else{INS(0x48,0x8b);u8(&code,0x45+(unsigned)reg*8);u8(&code,0xf8);}
+    INS(0x48,0x8b);u8(&code,0x80+(unsigned)(reg*9));u32(&code,(uint32_t)v->a->offset);
+}
 static bool backend_rcx_able(BackendValue *v){
-    uint64_t bits;if(backend_constant_value(v,&bits)||v->kind==BV_LOCAL)return true;
+    uint64_t bits;if(backend_constant_value(v,&bits)||v->kind==BV_LOCAL||backend_plain_field_load(v))return true;
     if(v->kind!=BV_SCALAR)return false;IRExpr *e=v->scalar;if(e->kind==IV_CONSTANT||e->kind==IV_LOCAL)return true;
     int budget=24;return ir_fits_scratch(e,(int)(sizeof(ir_scratch)/sizeof(*ir_scratch)),&budget);
 }
@@ -106,7 +121,85 @@ static bool backend_final_method(Function *callee,int slot){
     }
     return true;
 }
+/* Inline expansion of small direct (or devirtualized) calls. The callee's
+ * locals are remapped into a reserved region of the caller frame for the
+ * duration of the expansion and kept in memory there; its blocks are emitted
+ * with fresh labels and `return` jumps to the end of the expansion. Only
+ * callees without cleanups, tail calls, text length caches or inline-value
+ * results qualify, so no hidden frame state is involved. One level only. */
+static int inline_depth,inline_base;
+static void backend_emit_blocks(BackendFunction *f);
+static int backend_count_value(BackendValue *v,int budget){
+    if(!v||budget<0)return budget;budget--;
+    budget=backend_count_value(v->a,budget);budget=backend_count_value(v->b,budget);budget=backend_count_value(v->c,budget);
+    for(int i=0;i<v->arguments.n&&budget>=0;i++)if(v->arguments.v[i]!=v->a)budget=backend_count_value(v->arguments.v[i],budget);
+    return budget;
+}
+static bool backend_inline_body(BackendFunction *f){
+    if(f->inline_state)return f->inline_state>0;
+    Function *s=f->source;bool ok=!s->foreign&&!s->callback&&!inline_type(s->result)&&f->blocks.n<=12;int budget=64;
+    for(int i=0;ok&&i<s->vars.n;i++){Var *v=s->vars.v[i];if(v->length_slot>=0)ok=false;}
+    for(int i=0;ok&&i<f->blocks.n;i++){
+        BackendBlock *b=f->blocks.v[i];if(b->terminator==BT_TAIL||b->return_saved)ok=false;
+        if(b->condition)budget=backend_count_value(b->condition,budget);
+        for(int j=0;ok&&j<b->instructions.n;j++){
+            BackendInstruction *op=b->instructions.v[j];
+            switch(op->kind){
+            case BI_SITE:case BI_SCOPE_BEGIN:case BI_SCOPE_END:break;
+            case BI_EVAL:case BI_STORE_LOCAL:budget=backend_count_value(op->value,budget);break;
+            case BI_STORE_MEMORY:if(op->replace)ok=false;budget=backend_count_value(op->value,budget);budget=backend_count_value(op->address,budget);break;
+            case BI_SAVE_RETURN:if(op->preserve)ok=false;budget=backend_count_value(op->value,budget);break;
+            default:ok=false;
+            }
+        }
+    }
+    if(budget<0)ok=false;f->inline_state=ok?1:-1;return ok;
+}
+static bool backend_final_method(Function *callee,int slot);
+static BackendFunction *backend_inline_target(BackendValue *v,Function *caller){
+    if(!optimize||debug_symbols||target_arm64||v->kind!=BV_CALL||v->temp||!v->callee||v->callee==caller)return NULL;
+    if(v->mode==BC_VIRTUAL){if(!backend_final_method(v->callee,v->offset))return NULL;}
+    else if(v->mode!=BC_DIRECT&&v->mode!=BC_SUPER)return NULL;
+    if(v->mode==BC_DIRECT&&v->callee->owner)return NULL;
+    BackendFunction *f=backend_function(v->callee);return backend_inline_body(f)?f:NULL;
+}
+static int backend_inline_words_value(BackendValue *v,Function *caller,int words){
+    if(!v)return words;
+    BackendFunction *target=v->kind==BV_CALL?backend_inline_target(v,caller):NULL;
+    if(target){int need=target->source->slots+(target->source->owner?1:0);if(need>words)words=need;}
+    words=backend_inline_words_value(v->a,caller,words);words=backend_inline_words_value(v->b,caller,words);words=backend_inline_words_value(v->c,caller,words);
+    for(int i=0;i<v->arguments.n;i++)words=backend_inline_words_value(v->arguments.v[i],caller,words);
+    return words;
+}
+static int backend_inline_words(Function *caller){
+    if(!optimize||debug_symbols||target_arm64||caller->foreign)return 0;
+    BackendFunction *f=backend_function(caller);int words=0;
+    for(int i=0;i<f->blocks.n;i++){
+        BackendBlock *b=f->blocks.v[i];words=backend_inline_words_value(b->condition,caller,words);
+        for(int j=0;j<b->arguments.n;j++)words=backend_inline_words_value(b->arguments.v[j],caller,words);
+        for(int j=0;j<b->instructions.n;j++){BackendInstruction *op=b->instructions.v[j];words=backend_inline_words_value(op->value,caller,words);words=backend_inline_words_value(op->address,caller,words);for(int k=0;k<op->values.n;k++)words=backend_inline_words_value(op->values.v[k],caller,words);}
+    }
+    return words;
+}
+typedef struct {int slot,reg;} InlineSaved;
+static void backend_emit_inline(BackendValue *v,BackendFunction *target){
+    Function *callee=target->source;bool receiver=v->mode!=BC_DIRECT;int n=v->arguments.n;
+    if(receiver){backend_emit_value(v->a);INS(0x50);}
+    for(int i=0;i<n;i++){backend_emit_value(v->arguments.v[i]);INS(0x50);}
+    if(receiver){load_stack(RAX,n*8);nonnull(v->site);}
+    InlineSaved *saved=mem((size_t)(callee->vars.n+1)*sizeof(*saved));
+    for(int i=0;i<callee->vars.n;i++){Var *x=callee->vars.v[i];saved[i].slot=x->slot;saved[i].reg=x->reg;x->slot=inline_base+x->slot;x->reg=-1;}
+    for(int i=n-1;i>=0;i--){INS(0x58);store_local(callee->params.v[i]);}
+    if(receiver){INS(0x58);INS(0x48,0x89,0x85);u32(&code,(uint32_t)(-8*(inline_base+1)));}
+    int outer_return=return_label,outer_self=inline_self_slot;
+    return_label=new_label();inline_self_slot=receiver?inline_base:-1;inline_depth++;
+    backend_emit_blocks(target);mark(return_label,&code);
+    inline_depth--;return_label=outer_return;inline_self_slot=outer_self;
+    for(int i=0;i<callee->vars.n;i++){Var *x=callee->vars.v[i];x->slot=saved[i].slot;x->reg=saved[i].reg;}
+    free(saved);
+}
 static void backend_emit_call(BackendValue *v){
+    if(!inline_depth){BackendFunction *target=backend_inline_target(v,generating);if(target){backend_emit_inline(v,target);return;}}
     if(v->mode==BC_CLOSURE){
         backend_emit_value(v->a);
         if(v->temp){INS(0x50);local_address(RAX,v->temp);INS(0x50);load_stack(RAX,8);}
@@ -207,7 +300,7 @@ static void backend_emit_value(BackendValue *v){
     case BV_CONSTANT:immediate(RAX,v->bits);break;
     case BV_STRING:load_label(string_label(v->text,v->length));break;
     case BV_LOCAL:load_local(RAX,v->local);break;
-    case BV_SELF:INS(0x48,0x8b,0x45,0xf8);break;
+    case BV_SELF:if(inline_self_slot>=0){INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(-8*(inline_self_slot+1)));}else{INS(0x48,0x8b,0x45,0xf8);}break;
     case BV_FUNCTION:load_label(v->mode?v->callee->callback_label:v->callee->label);break;
     case BV_ADDR_LOCAL:local_address(RAX,v->local);break;
     case BV_ADDR_FIELD:{
@@ -216,11 +309,17 @@ static void backend_emit_value(BackendValue *v){
          * local made only to read this field is the local itself. */
         if(base->kind==BV_MATERIALIZE&&base->a->kind==BV_LOCAL)base=base->a;
         if(!v->nonnull&&base->kind==BV_LOCAL&&inline_type(base->local->ty)&&value_type(base->local->ty)){INS(0x48,0x8d,0x85);u32(&code,(uint32_t)(-8*(base->local->slot+1)+v->offset));break;}
-        backend_emit_value(v->a);if(v->nonnull)nonnull(v->site);if(v->offset){INS(0x48,0x05);u32(&code,(uint32_t)v->offset);}break;
+        /* `self` is never null: every call site checks its receiver. */
+        backend_emit_value(v->a);if(v->nonnull&&v->a->kind!=BV_SELF)nonnull(v->site);if(v->offset){INS(0x48,0x05);u32(&code,(uint32_t)v->offset);}break;
     }
     case BV_ADDR_INDEX:backend_emit_index_address(v);break;
     case BV_ADDR_DEREF:backend_emit_value(v->a);nonnull(v->site);break;
-    case BV_LOAD:backend_emit_value(v->a);load_value(v->type);break;
+    case BV_LOAD:
+        if(backend_plain_field_load(v)){backend_field_into(RAX,v);break;}
+        if(v->a->kind==BV_ADDR_FIELD&&!inline_type(v->type)&&value_size(v->type)==8&&v->a->offset){
+            BackendValue *f=v->a;backend_emit_value(f->a);if(f->nonnull&&f->a->kind!=BV_SELF)nonnull(f->site);INS(0x48,0x8b,0x80);u32(&code,(uint32_t)f->offset);break;
+        }
+        backend_emit_value(v->a);load_value(v->type);break;
     case BV_TAKE:backend_emit_value(v->a);movreg(RDX,RAX);load_value(v->type);INS(0x48,0xc7,0x02);u32(&code,0);break;
     case BV_UNARY:
         backend_emit_value(v->a);if(v->op=='-'){if(floating(v->a->type)){immediate(RCX,v->a->type.kind==TY_F32?UINT64_C(0x80000000):UINT64_C(0x8000000000000000));INS(0x48,0x31,0xc8);}else{INS(0x48,0xf7,0xd8);}}
@@ -348,7 +447,8 @@ static bool backend_rotatable(BackendBlock *test,BackendBlock *from){
     for(int i=0;i<test->instructions.n;i++)if(((BackendInstruction*)test->instructions.v[i])->kind!=BI_SITE)return false;
     return test->yes<=from->id;
 }
-static void backend_emit_function(BackendFunction *f){
+static void backend_emit_function(BackendFunction *f){backend_emit_blocks(f);}
+static void backend_emit_blocks(BackendFunction *f){
     for(int i=0;i<f->blocks.n;i++)((BackendBlock*)f->blocks.v[i])->label=new_label();
     for(int i=0;i<f->layout.n;i++){
         BackendBlock *b=f->layout.v[i];mark(b->label,&code);for(int j=0;j<b->instructions.n;j++)backend_emit_instruction(b->instructions.v[j]);
@@ -366,7 +466,7 @@ static void backend_emit_function(BackendFunction *f){
         }
         case BT_BRANCH:backend_emit_false(b->condition,((BackendBlock*)f->blocks.v[b->no])->label);if(f->blocks.v[b->yes]!=next)branch(((BackendBlock*)f->blocks.v[b->yes])->label);break;
         case BT_MATCH:backend_emit_value(b->condition);for(int j=0;j<b->cases.n;j++){BackendCase *choice=b->cases.v[j];INS(0x48,0x81,0x38);u32(&code,(uint32_t)choice->tag);branch_if(0x84,((BackendBlock*)f->blocks.v[choice->target])->label);}panic_at(10,b->site);break;
-        case BT_RETURN:if(b->return_saved){INS(0x58);}branch(return_label);break;
+        case BT_RETURN:if(b->return_saved){INS(0x58);}if(next)branch(return_label);break;
         case BT_TAIL:for(int j=0;j<b->arguments.n;j++){backend_emit_value(b->arguments.v[j]);INS(0x50);}for(int j=b->arguments.n-1;j>=0;j--){INS(0x58);store_local(f->source->params.v[j]);}branch(generating_body);break;
         case BT_TRAP:case BT_UNREACHABLE:panic_at(7,b->site);break;
         default:fatal("IR: terminador inválido");
