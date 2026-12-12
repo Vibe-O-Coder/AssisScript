@@ -8,7 +8,7 @@ Experimental development profile: `--target page-asv2` compiles scalar int/bool 
 
 AssisScript is an experimental native language and the foundation of a proposed **new Web ecosystem**. It compiles directly to Linux x64/ARM64 ELF, Windows x64 PE and experimental macOS x64/ARM64 Mach-O executables. The browser, HTDL, style system and search engine are future ecosystem projects.
 
-Development uses AI assistance (**GPT-6.1 Sol, Extra High reasoning / Extra Alto**). The concept, direction and structure were designed by humans, with AI assistance for suggestions. Humans remain responsible for reviewing and directing the implementation.
+Development uses AI assistance (**GPT-6.1 Sol, Extra High reasoning / Extra Alto**, **Claude Opus 5.5 Extra High reasoning**). The concept, direction and structure were designed by humans, with AI assistance for suggestions. Humans remain responsible for reviewing and directing the implementation.
 
 Current development build **3.3.0-alpha.17**. See the [validation report](docs/relatorios/2026-11-28-ime-migracao-alpha17.md) and [ecosystem roadmap](docs/ecossistema/PROGRESSO.md).
 
