@@ -175,7 +175,20 @@ static void load_prelude(Vec *out){
         char *dir=path_join(compiler_directory,"../stdlib"),*found=module_candidate(dir,names[i]+4);free(dir);
         if(!found){dir=path_join(compiler_directory,"../share/assisscript/stdlib");found=module_candidate(dir,names[i]+4);free(dir);}
         if(!found){if(i==0&&!prelude.n)return;continue;}
-        Token *where=out->v[0];load_module(found,where,false,&prelude,1);free(found);
+        Token *where=out->v[0];Vec loaded={0};load_module(found,where,false,&loaded,1);free(found);
+        /* Transitive imports (fmt -> parse) may name a module the program
+         * already holds from another path: keep the program's copy. */
+        for(int k=0;k<loaded.n;){
+            SourceFile *f=((Token*)loaded.v[k])->file;int end=k;bool clash=false;
+            while(end<loaded.n&&((Token*)loaded.v[end])->file==f){
+                Token *a=loaded.v[end];
+                if(a->kind==T_NAMESPACE&&end+1<loaded.n){Token *b=loaded.v[end+1];for(int m=0;m+1<out->n;m++){Token *c=out->v[m],*d=out->v[m+1];if(c->kind==T_NAMESPACE&&d->kind==T_ID&&same(d->text,b->text)){clash=true;break;}}}
+                end++;
+            }
+            if(!clash)for(int m=k;m<end;m++)push(&prelude,loaded.v[m]);
+            k=end;
+        }
+        free(loaded.v);
     }
     prelude_string_loaded=true;prelude_tokens=prelude.n;
     for(int i=0;i<out->n;i++)push(&prelude,out->v[i]);
