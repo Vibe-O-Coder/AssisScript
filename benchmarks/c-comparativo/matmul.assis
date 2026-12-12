@@ -1,0 +1,19 @@
+safe fn main(): int {
+    let n: int = 700;
+    own a: Array<f64> = []; own b: Array<f64> = []; own c: Array<f64> = [];
+    let i: int = 0;
+    while (i < n * n) { a.push(f64(i % 7) * 0.5); b.push(f64(i % 5) * 0.25); c.push(0.0); i += 1; }
+    i = 0;
+    while (i < n) {
+        let k: int = 0;
+        while (k < n) {
+            let aik: f64 = a[i * n + k]; let j: int = 0;
+            while (j < n) { c[i * n + j] = c[i * n + j] + aik * b[k * n + j]; j += 1; }
+            k += 1;
+        }
+        i += 1;
+    }
+    let s: f64 = 0.0; i = 0;
+    while (i < n * n) { s = s + c[i]; i += 1; }
+    print(int(s)); return 0;
+}

@@ -1,0 +1,11 @@
+value struct P { let x: int; let y: int; }
+class Acc {
+    let sum: int;
+    fn init(borrow mut self): void { self.sum = 0; }
+    fn add(borrow mut self, p: P): void { self.sum += p.x * p.y; }
+}
+safe fn main(): int {
+    own acc: Acc = new Acc(); let i: int = 0;
+    while (i < 100000000) { acc.add(new P(i & 255, 3)); i += 1; }
+    print(acc.sum); return 0;
+}
