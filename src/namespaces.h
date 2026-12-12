@@ -57,6 +57,7 @@ static void scan_namespaces(void){
     }
     tokens=filtered;
 }
+static bool trait_arg_visible(const char *qualified,Token *where);
 static char *module_name(const char *name,Token *where,bool type){
     ModuleSymbol *found=NULL;
     if(!strstr(name,"::")&&where->file->space){
@@ -68,7 +69,7 @@ static char *module_name(const char *name,Token *where,bool type){
     /* Prelude: a bare `String` is unicode::String unless a module declares one. */
     if(!found&&type&&same(name,"String"))for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"unicode::String")){found=s;break;}}
     if(!found)return (char*)name;
-    if(!found->exported&&found->token->file!=where->file)error(where,"símbolo privado do módulo: %s",found->qualified);
+    if(!found->exported&&found->token->file!=where->file&&!(where->file&&where->file->internal)&&!trait_arg_visible(found->qualified,where))error(where,"símbolo privado do módulo: %s",found->qualified);
     return found->qualified;
 }
 static Type module_type(Type t,Token *where){
@@ -83,6 +84,20 @@ static Type module_type(Type t,Token *where){
         Class *element_class=element.kind==TY_OBJ&&!element.depth&&element.name?find_class(element.name):NULL;
         if(element.kind==TY_OBJ&&!element.depth&&element.name&&(same(element.name,"unicode::String")||(element_class&&element_class->trait)))
             for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"owned::OwnedArray")){t.name=s->qualified;break;}}
+    }
+    /* Prelude: HashMap<String, V> keeps its own copy of each key, which the
+     * intrinsic map cannot do for owned texts: it is collections::StringMap<V>
+     * (set/get/get_or/has/remove/size, key_at/value_at by index), or
+     * owned::OwnedStringMap<V> when V has an owner (String, class, trait). */
+    if(t.kind==TY_APPLY&&!t.depth&&same(t.name,"HashMap")&&t.ref->arguments.n==2){
+        Type key=*(Type*)t.ref->arguments.v[0];
+        if(key.kind==TY_OBJ&&!key.depth&&key.name&&same(key.name,"unicode::String")){
+            Type value=*(Type*)t.ref->arguments.v[1];Class *value_class=value.kind==TY_OBJ&&!value.depth&&value.name?find_class(value.name):NULL;
+            /* Owned values (String, classes, traits) need owned::OwnedStringMap. */
+            const char *target=value.kind==TY_OBJ&&!value.depth&&value.name&&!(value_class&&value_class->value)?"owned::OwnedStringMap":"collections::StringMap";
+            for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,target)){
+                t.name=s->qualified;Type value=*(Type*)t.ref->arguments.v[1];*(Type*)t.ref->arguments.v[0]=value;t.ref->arguments.n=1;break;}}
+        }
     }
     return t;
 }

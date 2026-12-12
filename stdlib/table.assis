@@ -1,0 +1,175 @@
+namespace table;
+
+import "std/unicode.assis";
+import "std/binary.assis";
+
+// Dados em tabela (CSV, TSV ou outro separador ASCII) lidos de slice<byte>,
+// em código safe. Os campos ficam numa cópia própria, sem aspas e com ""
+// já trocado por ", e são devolvidos como recortes borrow da tabela.
+
+/// Lista de inteiros que cresce (uso interno).
+final class Ints {
+    private own data: *int;
+    private let count: int;
+    private let capacity: int;
+    fn init(borrow mut self): void { self.capacity = 16; self.data = alloc<int>(16); }
+    fn size(borrow self): int { return self.count; }
+    fn get(borrow self, i: int): int { return self.data[i]; }
+    fn push(borrow mut self, value: int): void {
+        if (self.count == self.capacity) {
+            val c = self.capacity * 2;
+            own bigger: *int = alloc<int>(c);
+            for (i in 0..self.count) { bigger[i] = self.data[i]; }
+            self.data = move(bigger);
+            self.capacity = c;
+        }
+        self.data[self.count] = value;
+        self.count++;
+    }
+}
+
+/// Tabela lida por parse_csv. Linhas e colunas começam em 0; cada linha pode
+/// ter uma quantidade diferente de campos.
+public final class Table {
+    private own cells: binary::Buffer;
+    private own ends: Ints;       // fim de cada campo em cells
+    private own firsts: Ints;     // primeiro campo de cada linha
+    private let error: int;
+
+    fn init(borrow mut self, borrow entrada: slice<byte>, separador: byte): void {
+        self.cells = new binary::Buffer();
+        self.ends = new Ints();
+        self.firsts = new Ints();
+        self.error = -1;
+        val sep = separador;
+        if (int(sep) == 0 || int(sep) >= 128 || sep == '"' || sep == byte(10) || sep == byte(13)) { self.error = 0; return; }
+        val n = len(entrada);
+        if (n == 0) { return; }
+        let i = 0;
+        self.firsts.push(0);
+        while (true) {
+            if (i < n && entrada[i] == '"') {
+                i++;
+                let closed = false;
+                while (i < n) {
+                    if (entrada[i] == '"') {
+                        if (i + 1 < n && entrada[i + 1] == '"') { self.cells.push('"'); i += 2; }
+                        else { i++; closed = true; break; }
+                    } else { self.cells.push(entrada[i]); i++; }
+                }
+                if (!closed) { self.error = i; return; }
+            } else {
+                while (i < n && entrada[i] != sep && entrada[i] != byte(10) && entrada[i] != byte(13)) {
+                    if (entrada[i] == '"') { self.error = i; return; }
+                    self.cells.push(entrada[i]);
+                    i++;
+                }
+            }
+            self.ends.push(self.cells.size());
+            if (i == n) { return; }
+            if (entrada[i] == sep) { i++; continue; }
+            if (entrada[i] == byte(13)) {
+                if (i + 1 >= n || entrada[i + 1] != byte(10)) { self.error = i; return; }
+                i++;
+            } else if (entrada[i] != byte(10)) { self.error = i; return; }
+            i++;
+            if (i == n) { return; }
+            self.firsts.push(self.ends.size());
+        }
+    }
+
+    /// true se a entrada inteira era válida.
+    fn ok(borrow self): bool { return self.error < 0; }
+    /// Offset (byte) do primeiro erro, ou -1. Com separador inválido, 0.
+    fn error_at(borrow self): int { return self.error; }
+    /// Quantidade de linhas (0 se inválida).
+    fn rows(borrow self): int { if (self.error >= 0) { return 0; } return self.firsts.size(); }
+    /// Quantidade de campos da linha; 0 se a linha não existe.
+    fn columns(borrow self, linha: int): int {
+        if (linha < 0 || linha >= self.rows()) { return 0; }
+        let last = self.ends.size();
+        if (linha + 1 < self.firsts.size()) { last = self.firsts.get(linha + 1); }
+        return last - self.firsts.get(linha);
+    }
+    /// Campo (linha, coluna) sem aspas; vazio se não existe.
+    fn field(borrow self, linha: int, coluna: int): borrow(self) slice<byte> {
+        if (coluna < 0 || coluna >= self.columns(linha)) { return self.cells.range(0, 0); }
+        val k = self.firsts.get(linha) + coluna;
+        let start = 0;
+        if (k > 0) { start = self.ends.get(k - 1); }
+        return self.cells.range(start, self.ends.get(k) - start);
+    }
+    /// Coluna cujo campo na linha 0 (cabeçalho) é nome; -1 se não existe.
+    fn column_of(borrow self, borrow nome: slice<byte>): int {
+        for (c in 0..self.columns(0)) {
+            val f = self.field(0, c);
+            if (len(f) == len(nome)) {
+                let same = true;
+                for (i in 0..len(f)) { if (f[i] != nome[i]) { same = false; break; } }
+                if (same) { return c; }
+            }
+        }
+        return -1;
+    }
+}
+
+/// Lê CSV (RFC 4180): campos entre aspas com "" para aspas, quebras de linha
+/// dentro de aspas, fim de linha LF ou CRLF, campos vazios preservados. Um \n
+/// final não cria linha vazia. separador deve ser ASCII e não pode ser aspas,
+/// CR nem LF (use ',' para CSV, ';' comum no Brasil, '\t' para TSV).
+public safe fn parse_csv(borrow entrada: slice<byte>, separador: byte): own Table { return new Table(entrada, separador); }
+
+/// Acrescenta campo a out, entre aspas só se precisar (contém separador,
+/// aspas, CR ou LF). false se separador é inválido.
+public safe fn append_csv_field(borrow mut out: unicode::String, borrow campo: slice<byte>, separador: byte): bool {
+    if (int(separador) == 0 || int(separador) >= 128 || separador == '"' || separador == byte(10) || separador == byte(13)) { return false; }
+    let quote = false;
+    for (i in 0..len(campo)) {
+        val c = campo[i];
+        if (c == separador || c == '"' || c == byte(10) || c == byte(13)) { quote = true; break; }
+    }
+    if (!quote) { return out.append(campo); }
+    own buf: *byte = alloc<byte>(len(campo) * 2 + 2);
+    let n = 0;
+    buf[n] = '"'; n++;
+    for (i in 0..len(campo)) {
+        if (campo[i] == '"') { buf[n] = '"'; n++; }
+        buf[n] = campo[i]; n++;
+    }
+    buf[n] = '"'; n++;
+    return out.append(slice_of(buf, 0, n));
+}
+
+/// Monta CSV linha a linha num unicode::String, com CRLF no fim de cada linha.
+///
+///     own w = new table::CsvWriter(',');
+///     w.field("nome"); w.field("cidade"); w.end_row();
+///     w.field("Ana"); w.field("São Paulo, SP"); w.end_row();
+///     print(w.output());
+public final class CsvWriter {
+    private own out: unicode::String;
+    private let separador: byte;
+    private let started: bool;
+    private let fields: int;
+    private let first_empty: bool;
+    private let broken: bool;
+    fn init(borrow mut self, separador: byte): void { self.out = new unicode::String(); self.separador = separador; }
+    /// Próximo campo da linha atual.
+    fn field(borrow mut self, borrow campo: slice<byte>): void {
+        if (self.started) { own sep: *byte = alloc<byte>(1); sep[0] = self.separador; if (!self.out.append(slice_of(sep, 0, 1))) { self.broken = true; } }
+        self.started = true;
+        if (self.fields == 0) { self.first_empty = len(campo) == 0; }
+        self.fields++;
+        val s = self.separador;
+        if (!append_csv_field(self.out, campo, s)) { self.broken = true; }
+    }
+    /// Fecha a linha atual. Uma linha de um só campo vazio sai como "" para
+    /// não virar linha em branco.
+    fn end_row(borrow mut self): void {
+        if (self.fields == 1 && self.first_empty) { self.out.append("\"\""); }
+        self.out.append("\r\n"); self.started = false; self.fields = 0;
+    }
+    /// false se um campo não era UTF-8 ou o separador é inválido.
+    fn ok(borrow self): bool { return !self.broken; }
+    fn output(borrow self): borrow(self) slice<byte> { return self.out.as_slice(); }
+}

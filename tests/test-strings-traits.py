@@ -1,5 +1,6 @@
 """String in the prelude (+, +=, comparisons, "${...}", Array<String>, fields)
-and traits (implements, default methods, <T: Trait> bounds, Array<Trait>).
+and traits (implements, default methods, <T: Trait> bounds, Array<Trait>,
+generic traits such as Comparavel<T>).
 Runs in the default safe profile, also under --debug (leak check)."""
 import importlib
 import subprocess
@@ -26,6 +27,40 @@ class StringsTraits(unittest.TestCase):
         result = self.invoke('run', path, '--debug')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stdout)
+
+    def test_hashmap_with_string_keys(self):
+        # HashMap<String, V> guarda uma cópia de cada chave: escalar vira
+        # collections::StringMap<V>, valor com dono vira owned::OwnedStringMap<V>.
+        self.both('trait Forma { fn area(self): f64; }\n'
+                  'class Quadrado implements Forma { let l: f64; fn init(mut self, l: f64) { self.l = l; } fn area(self): f64 { return self.l * self.l; } }\n'
+                  'fn contar(borrow texto: slice<byte>): HashMap<String, int> {\n'
+                  '    let m = new HashMap<String, int>(); let inicio = 0;\n'
+                  '    for (i in 0..len(texto) + 1) { if (i == len(texto) || texto[i] == \' \') {\n'
+                  '        if (i > inicio) { val p = slice_of(texto, inicio, i - inicio); m.set(p, m.get_or(p, 0) + 1); } inicio = i + 1; } }\n'
+                  '    return m;\n'
+                  '}\n'
+                  'fn main() {\n'
+                  '    own m = contar("o rato roeu a roupa do rei de roma o rato");\n'
+                  '    let chave: String = "ra" + "to";\n'
+                  '    print(len(m), m.get(chave), m.get_or("gato", 0), m.has("rei"), m.remove("rei"), m.has("rei"), len(m));\n'
+                  '    let nomes = new HashMap<String, String>();\n'
+                  '    nomes.set("ana", "Ana Lima"); nomes.set("bia", "Beatriz"); nomes.set("ana", "Ana " + "Souza");\n'
+                  '    print(len(nomes), nomes.get("ana"), nomes.has("bia"));\n'
+                  '    print(nomes.remove("ana"));\n'
+                  '    print(len(nomes), nomes.key_at(0), nomes.value_at(0));\n'
+                  '    let formas = new HashMap<String, Forma>(); formas.set("q", new Quadrado(3.0));\n'
+                  '    print(formas.get("q").area());\n'
+                  '}\n',
+                  '9 2 0 true true false 8\n2 Ana Souza true\ntrue\n1 bia Beatriz\n9\n')
+
+    def test_print_f64_shortest_decimal(self):
+        self.both('fn main() {\n'
+                  '    print(1.5, 0.1 + 0.2, 1e300, 2.0 / 3.0, 3.0, 5e-324, -0.0);\n'
+                  '    let x: f32 = f32(0.1); print(x);\n'
+                  '    val z = 0.0; print(z / z, 1.0 / z, -1.0 / z);\n'
+                  '    write(2.5, " ", 1e21); print("");\n'
+                  '}\n',
+                  '1.5 0.30000000000000004 1e+300 0.6666666666666666 3 5e-324 -0\n0.10000000149011612\nNaN inf -inf\n2.5 1e+21\n')
 
     def test_concat_interpolation_and_append(self):
         self.both('fn main() {\n'
@@ -158,6 +193,67 @@ class StringsTraits(unittest.TestCase):
                   '    for (f in cena.figuras) { print(f.rotulo("fig")); }\n'
                   '}\n',
                   'r: 16\nfig: 6\nfig: 16\n')
+
+    GENERIC = ('trait Comparavel<T> {\n'
+               '    fn compare(self, other: T): int;\n'
+               '    fn maior_que(self, other: T): bool { return self.compare(other) > 0; }\n'
+               '}\n')
+
+    def test_generic_traits(self):
+        # Cada uso Comparavel<X> vira um trait concreto; <T: Comparavel<T>>
+        # confere na instanciação que a classe implementa Comparavel<ela mesma>.
+        self.both(self.GENERIC +
+                  'trait Par<A, B> { fn primeiro(self): A; fn segundo(self): B; }\n'
+                  'class Ponto implements Comparavel<Ponto> { let x: int; fn init(mut self, x: int) { self.x = x; }\n'
+                  '    fn compare(self, other: Ponto): int { return self.x - other.x; } }\n'
+                  'class Nota implements Comparavel<int> { let v: int; fn init(mut self, v: int) { self.v = v; }\n'
+                  '    fn compare(self, other: int): int { return self.v - other; } }\n'
+                  'class Peso implements Comparavel<int>, Par<int, String> { let kg: int; fn init(mut self, kg: int) { self.kg = kg; }\n'
+                  '    fn compare(self, other: int): int { return 2 * self.kg - other; }\n'
+                  '    fn primeiro(self): int { return self.kg; } fn segundo(self): String { return "peso ${self.kg}"; } }\n'
+                  'fn maior<T: Comparavel<T>>(a: T, b: T): int { if (a.compare(b) >= 0) { return 1; } return 2; }\n'
+                  'fn acima(c: Comparavel<int>, limite: int): bool { return c.maior_que(limite); }\n'
+                  'fn mostrar(p: Par<int, String>) { print(p.primeiro()); print(p.segundo()); }\n'
+                  'fn main() {\n'
+                  '    val p = new Ponto(3); val q = new Ponto(7);\n'
+                  '    print(maior(p, q)); print(maior(q, p)); print(p.maior_que(q));\n'
+                  '    val n = new Nota(9); print(acima(n, 5)); print(acima(n, 12));\n'
+                  '    val lista: Array<Comparavel<int>> = [new Nota(5), new Peso(5)];\n'
+                  '    for (c in lista) { print(c.compare(4)); }\n'
+                  '    val w = new Peso(2); mostrar(w);\n'
+                  '}\n',
+                  '2\n1\nfalse\ntrue\nfalse\n1\n6\n2\npeso 2\n')
+
+    def test_generic_traits_across_modules(self):
+        # A instância mora no módulo do template; argumentos privados do
+        # módulo que usa continuam válidos ali.
+        self.source('namespace ordem;\npublic ' + self.GENERIC +
+                    'public fn maior<T: Comparavel<T>>(a: T, b: T): int { if (a.compare(b) >= 0) { return 1; } return 2; }\n',
+                    'ordem.assis')
+        self.source('namespace app;\nimport "ordem.assis";\n'
+                    'class Ponto implements ordem::Comparavel<Ponto> { let x: int; fn init(mut self, x: int) { self.x = x; }\n'
+                    '    fn compare(self, other: Ponto): int { return self.x - other.x; } }\n'
+                    'class Nota implements ordem::Comparavel<int> { let v: int; fn init(mut self, v: int) { self.v = v; }\n'
+                    '    fn compare(self, other: int): int { return self.v - other; } }\n'
+                    'public fn rodar() {\n'
+                    '    val a = new Ponto(1); val b = new Ponto(2); print(ordem::maior(a, b));\n'
+                    '    val c: ordem::Comparavel<int> = new Nota(3); print(c.compare(1)); print(c.maior_que(5));\n'
+                    '}\n', 'app.assis')
+        self.accepted('import "app.assis";\nfn main() { app::rodar(); }\n', '2\n2\nfalse\n')
+
+    def test_generic_trait_rejections(self):
+        nota = 'class Nota implements Comparavel<int> { let v: int; fn init(mut self, v: int) { self.v = v; }\n'
+        self.rejected(self.GENERIC + nota + '    fn compare(self, other: int): int { return self.v - other; } }\n'
+                      'fn maior<T: Comparavel<T>>(a: T, b: T): int { return a.compare(b); }\n'
+                      'fn main() { val a = new Nota(1); val b = new Nota(2); print(maior(a, b)); }\n',
+                      'maior exige T: Comparavel<Nota>, mas Nota não implementa Comparavel<Nota>')
+        self.rejected(self.GENERIC + nota + '    fn compare(self, other: bool): int { return self.v; } }\nfn main() {}\n',
+                      'parâmetro other de compare deve ser int como em Comparavel<int>')
+        self.rejected(self.GENERIC + nota + '}\nfn main() {}\n', 'Nota não implementa Comparavel<int>.compare')
+        self.rejected(self.GENERIC + 'class A implements Comparavel<int, int> { fn init(self) {} }\nfn main() {}\n',
+                      'Comparavel espera 1 argumento(s) de tipo')
+        self.rejected(self.GENERIC + 'class A implements Comparavel { fn init(self) {} }\nfn main() {}\n',
+                      'trait genérico Comparavel exige argumentos de tipo')
 
     def test_trait_rejections(self):
         self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} }\nfn main() {}', 'A não implementa N.nome')

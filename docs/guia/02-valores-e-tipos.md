@@ -80,9 +80,12 @@ Condições também precisam de `bool`: `if (x)` com `x: int` é erro; escreva
 
 ## Imprimir números reais
 
-`print` mostra um `f64` em hexadecimal exato (por exemplo `0x1.3e66666666666p+4`),
-para não esconder arredondamentos. Para mostrar casas decimais, use
-`unicode::String.append_decimal`, explicado no [capítulo 7](07-colecoes-e-texto.md).
+`print` mostra um `f64` no menor decimal que, lido de volta, dá exatamente o
+mesmo número: `print(0.1 + 0.2)` mostra `0.30000000000000004`, `print(1.5)`
+mostra `1.5`, `print(3.0)` mostra `3` e `print(1e300)` mostra `1e+300` (o
+mesmo formato do JavaScript). Nada se perde: o texto é exato. Para um número
+fixo de casas (`3.14`), use `fmt::append_fixed`; veja
+[std/fmt](../BIBLIOTECA-fmt.md).
 
 ## Comentários
 

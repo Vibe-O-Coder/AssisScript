@@ -27,7 +27,7 @@ class Slices(base.Evolution):
         self.accepted('value struct V{let n:int;let f:f64;}' + 'safe ' + main(
             'own b:*V=alloc<V>(2);b[1]=new V(42,1.5);borrow s:slice<V>=slice_of(b,1,1);print(s[0].n,s[0].f);'
             'own w:*u16=alloc<u16>(3);w[2]=u16(65535);borrow q:slice<u16>=slice_of(w,2,1);print(int(q[0]));'),
-            '42 0x1.8000000000000p+0\n65535\n')
+            '42 1.5\n65535\n')
 
     def test_lifetime_and_exclusivity_rejections(self):
         for body, message in [

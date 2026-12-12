@@ -62,7 +62,7 @@ def main():
          'let n:int=0;for(let i:int=0;i<4;++i){if(i==1){continue;}n++;}print(a,b,n);',
          0, '-128 18446744073709551615 3\n'),
         ('ieee', '', 'let z:f64=0.0;let n:f64=z/z;if(n!=n&&!(n<z)){print(42);}let f:f32=f32(1.5);f*=f32(2.0);print(f);',
-         0, '42\n0x1.8000000000000p+1\n'),
+         0, '42\n3\n'),
         ('ownership', '', 'own a:Array<int>=[1,2,3];a.push(4);let sum:int=0;'
          'for(let i:int=0;i<len(a);i+=1){own p:*int=alloc<int>(1);p[0]=a[i];sum+=p[0];}print(sum);', 0, '10\n'),
         ('lazy', '', 'let z:int=0;let no:bool=false;let yes:bool=true;'

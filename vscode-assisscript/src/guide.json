@@ -239,7 +239,7 @@
     },
     "print": {
       "title": "print: escreve e pula linha",
-      "summary": "Escreve os argumentos separados por espaço e termina com quebra de linha. Aceita números, `bool`, texto e `slice<byte>`. `f64` sai em hexadecimal exato; para mostrar em decimal use `\"${x}\"`.",
+      "summary": "Escreve os argumentos separados por espaço e termina com quebra de linha. Aceita números, `bool`, texto e `slice<byte>`. `f64` sai no menor decimal exato (`0.1 + 0.2` mostra `0.30000000000000004`).",
       "example": "print(\"total:\", 42, true);",
       "doc": "guia/07-colecoes-e-texto.md#mostrar-na-tela"
     },
@@ -311,7 +311,7 @@
     },
     "f64": {
       "title": "f64: número real de 64 bits",
-      "summary": "Ponto flutuante IEEE (precisão dupla). Conversões são explícitas: `f64(inteiro)`. `print` mostra em hexadecimal exato; para mostrar em decimal use `\"${x}\"`.",
+      "summary": "Ponto flutuante IEEE (precisão dupla). Conversões são explícitas: `f64(inteiro)`. `print` mostra o menor decimal que volta ao mesmo valor (`1.5`, `3`, `1e+300`).",
       "example": "val media: f64 = f64(7) / 2.0;\nprint(media > 3.0);",
       "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
     },

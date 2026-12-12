@@ -151,13 +151,17 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
  * namespace declares its own String (std/strings.assis has a legacy one). */
 static bool prelude_string_loaded;static int prelude_tokens;
 static void load_prelude(Vec *out){
-    bool wanted=false,own_string=false;SourceFile *file=NULL;bool spaced=false;
+    bool wanted=false,own_string=false,string_map=false;SourceFile *file=NULL;bool spaced=false;
     for(int i=0;i<out->n;i++){
         Token *t=out->v[i];
         if(t->file!=file){file=t->file;spaced=t->kind==T_NAMESPACE;}
         if(t->kind==T_INTERP)wanted=true;
+        /* print/write of f64 goes through fmt::append_f64 (shortest decimal). */
+        if(!target_page&&(t->kind==T_REAL||(t->kind==T_NUMTYPE&&(same(t->text,"f64")||same(t->text,"f32")))))wanted=true;
         if(t->kind==T_ID&&same(t->text,"trait")&&i+1<out->n&&((Token*)out->v[i+1])->kind==T_ID)wanted=true; /* Array<Trait> uses owned::OwnedArray */
         if(t->kind==T_STR&&((i&&((Token*)out->v[i-1])->kind=='+')||(i+1<out->n&&(((Token*)out->v[i+1])->kind=='+'))))wanted=true;
+        /* HashMap<String, V> is collections::StringMap<V> (see module_type). */
+        if(t->kind==T_ID&&same(t->text,"HashMap")&&i+2<out->n&&((Token*)out->v[i+1])->kind=='<'&&((Token*)out->v[i+2])->kind==T_ID&&same(((Token*)out->v[i+2])->text,"String"))string_map=true;
         if(t->kind==T_ID&&same(t->text,"String")){
             Token *before=i?out->v[i-1]:NULL;
             if(before&&(before->kind==T_CLASS||before->kind==T_STRUCT||before->kind==T_ENUM)){if(!spaced)own_string=true;}
@@ -165,9 +169,10 @@ static void load_prelude(Vec *out){
         }
     }
     if(!wanted||own_string)return;
-    const char *names[]={"std/unicode.assis","std/owned.assis","std/fmt.assis"},*spaces[]={"unicode","owned","fmt"};
+    const char *names[]={"std/unicode.assis","std/owned.assis","std/fmt.assis","std/collections.assis"},*spaces[]={"unicode","owned","fmt","collections"};
     Vec prelude={0};
     for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+        if(same(spaces[i],"collections")&&!string_map)continue;
         /* A copy of the module already in the program (another stdlib path,
          * e.g. a test that checks stdlib/unicode.assis itself) wins. */
         bool present=false;for(int k=0;k+1<out->n;k++){Token *a=out->v[k],*b=out->v[k+1];if(a->kind==T_NAMESPACE&&b->kind==T_ID&&same(b->text,spaces[i]))present=true;}

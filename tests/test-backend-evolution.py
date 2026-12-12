@@ -77,7 +77,7 @@ class BackendEvolution(base.Evolution):
             'let a:i8=i8(127);a+=i8(1);a*=i8(3);a/=i8(-1);'
             'let u:u64=u64(0xffffffffffffffff);u>>=63;u<<=63;'
             'let f:f32=f32(16777216.0);f+=f32(1.0);f-=f32(16777216.0);'
-            'print(a,u,f);'), '5\n-128 9223372036854775808 0x0.0000000000000p+0\n')
+            'print(a,u,f);'), '5\n-128 9223372036854775808 0\n')
 
     def test_ieee_branches_and_owned_cleanup_at_loop_exits(self):
         self.accepted(main('let z:f64=0.0;let nan:f64=z/z;let score:int=0;'

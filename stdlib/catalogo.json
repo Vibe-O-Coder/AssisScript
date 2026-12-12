@@ -79,8 +79,8 @@
       "name": "json",
       "required": false,
       "doc": "BIBLIOTECA-json.md",
-      "description": "Lexer, validador e strings JSON UTF-8 com limites.",
-      "dependencies": []
+      "description": "JSON UTF-8: Document (árvore com get/at/string/number), Writer, lexer, validador e quote.",
+      "dependencies": ["unicode", "parse", "fmt"]
     },
     {
       "name": "time",
@@ -579,8 +579,8 @@
       "name": "fs",
       "required": false,
       "doc": "BIBLIOTECA-fs.md",
-      "description": "Arquivos em código safe: ler texto inteiro, gravar, acrescentar, apagar e renomear.",
-      "dependencies": ["unicode"]
+      "description": "Arquivos e pastas em código safe: texto e binário inteiros, gravar, acrescentar, apagar, renomear, tamanho, criar e listar pastas.",
+      "dependencies": ["unicode", "binary"]
     },
     {
       "name": "binary",
@@ -632,6 +632,16 @@
       "dependencies": [
         "unicode",
         "parse"
+      ]
+    },
+    {
+      "name": "table",
+      "required": false,
+      "doc": "BIBLIOTECA-table.md",
+      "description": "CSV/TSV em código safe: ler para Table (campos sem aspas) e escrever com CsvWriter.",
+      "dependencies": [
+        "unicode",
+        "binary"
       ]
     }
   ]

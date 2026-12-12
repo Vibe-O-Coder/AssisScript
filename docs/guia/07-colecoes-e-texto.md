@@ -49,8 +49,45 @@ fn main() {
 - `get_or(chave, padrao)` devolve `padrao` quando a chave não existe.
 - `has(chave)`, `remove(chave)` e `keys()` completam o básico.
 
-Para chaves de **texto lido em tempo de execução** (uma palavra de um
-arquivo, um `unicode::String`), use `collections::StringMap`, mais abaixo.
+### Chaves de texto: `HashMap<String, V>`
+
+Com `String` como chave, o mapa guarda uma cópia de cada chave, então a
+chave pode vir de qualquer lugar (um literal, um `String`, um pedaço de um
+arquivo):
+
+```assis
+fn contar(texto: slice<byte>): HashMap<String, int> {
+    let contagem = new HashMap<String, int>();
+    let inicio = 0;
+    for (i in 0..len(texto) + 1) {
+        if (i == len(texto) || texto[i] == ' ') {
+            if (i > inicio) {
+                val palavra = slice_of(texto, inicio, i - inicio);
+                contagem.set(palavra, contagem.get_or(palavra, 0) + 1);
+            }
+            inicio = i + 1;
+        }
+    }
+    return contagem;
+}
+
+fn main() {
+    own contagem = contar("o rato roeu a roupa do rei de roma o rato");
+    print(contagem.get("rato"), len(contagem));
+    for (i in 0..len(contagem)) { print(contagem.key_at(i), contagem.value_at(i)); }
+
+    let nomes = new HashMap<String, String>();
+    nomes.set("ana", "Ana Lima");
+    print(nomes.get("ana"));
+}
+```
+
+- Mesmos métodos: `set`, `get`, `get_or`, `has`, `remove`, `len(m)`; percorra
+  com `key_at(i)` e `value_at(i)` (ordem de inserção até o primeiro `remove`).
+- Valor com dono (`String`, classe, trait): `get` devolve um empréstimo e não há
+  `get_or`. Não misture `remove` (que muda o mapa) e `get` na mesma instrução.
+- Por baixo, é `collections::StringMap<V>` (valores simples) ou
+  `owned::OwnedStringMap<V>` (valores com dono).
 
 ## Texto
 

@@ -1,6 +1,7 @@
 namespace fs;
 
 import "std/unicode.assis";
+import "std/binary.assis";
 
 // Arquivos em código safe, com caminhos em slice<byte> (literais, val com
 // literal ou unicode::String.as_slice()). Falhas devolvem false ou null;
@@ -125,4 +126,352 @@ public safe fn rename(borrow origem: slice<byte>, borrow destino: slice<byte>): 
         p[a] = byte(0); q[b] = byte(0);
         return file_replace(text(p), text(q)) == 0;
     }
+}
+
+/// Lê o arquivo inteiro, como bytes sem validar UTF-8, para out (limpo antes).
+/// false se não abre ou se a leitura falha.
+public safe fn read_binary(borrow caminho: slice<byte>, borrow mut out: binary::Buffer): bool {
+    out.clear();
+    own f: File = open(caminho, READ);
+    if (f == null) { return false; }
+    own chunk: *byte = alloc<byte>(65536);
+    while (true) {
+        val got = file_read(f, chunk, 65536);
+        if (got < 0) { return false; }
+        if (got == 0) { return true; }
+        out.append(slice_of(chunk, 0, got));
+    }
+    return false;
+}
+
+/// Cria ou trunca caminho e grava os bytes inteiros (sem exigir UTF-8).
+public safe fn write_binary(borrow caminho: slice<byte>, borrow dados: slice<byte>): bool { return write_with(caminho, dados, WRITE); }
+
+/// Copia caminho para p (len + 1 bytes) com o zero final. false se há byte zero no meio.
+safe fn c_path(borrow caminho: slice<byte>, borrow mut p: *byte): bool {
+    for (i in 0..len(caminho)) { if (caminho[i] == byte(0)) { return false; } p[i] = caminho[i]; }
+    p[len(caminho)] = byte(0);
+    return true;
+}
+
+/// true se caminho é um arquivo comum (ou outro que não seja pasta).
+public safe fn is_file(borrow caminho: slice<byte>): bool { return native_kind(caminho) == 1; }
+/// true se caminho é uma pasta.
+public safe fn is_dir(borrow caminho: slice<byte>): bool { return native_kind(caminho) == 2; }
+/// Tamanho do arquivo em bytes; -1 se não existe ou é pasta.
+public safe fn size(borrow caminho: slice<byte>): int { return native_size(caminho); }
+/// Cria a pasta (a pasta de cima precisa existir). false se já existe ou falhou.
+public safe fn make_dir(borrow caminho: slice<byte>): bool { return native_make_dir(caminho); }
+/// Apaga uma pasta vazia. false se não existe, não está vazia ou falhou.
+public safe fn remove_dir(borrow caminho: slice<byte>): bool { return native_remove_dir(caminho); }
+
+/// Entradas de uma pasta, uma por vez, sem "." e "..", na ordem do sistema
+/// (não ordenada). Fechada sozinha quando o dono sai do escopo.
+///
+///     own pasta = fs::open_dir("dados");
+///     let nome = new unicode::String();
+///     while (pasta.next(nome)) { print(nome); }
+public final class Dir {
+    private let handle: u64;
+    private own data: *byte;
+    private let pending: bool;
+    fn init(borrow mut self, borrow caminho: slice<byte>): void {
+        self.data = alloc<byte>(600);
+        val h = native_dir_open(caminho, self.data);
+        self.handle = h;
+        self.pending = FIRST_PENDING && h != u64(0);
+    }
+    /// false se a pasta não pôde ser aberta.
+    fn is_open(borrow self): bool { return self.handle != u64(0); }
+    /// Próximo nome em out (limpo antes). false no fim ou se a pasta não abriu.
+    fn next(borrow mut self, borrow mut out: unicode::String): bool {
+        while (self.handle != u64(0)) {
+            val first = self.pending;
+            self.pending = false;
+            val h = self.handle;
+            if (!native_dir_next(h, self.data, first, out)) { return false; }
+            val n = out.size();
+            val dots = n > 0 && n <= 2 && out.as_slice()[0] == '.' && (n == 1 || out.as_slice()[1] == '.');
+            if (!dots) { return true; }
+        }
+        out.clear();
+        return false;
+    }
+    fn drop(borrow mut self): void { if (self.handle != u64(0)) { native_dir_close(self.handle); self.handle = u64(0); } }
+}
+
+/// Abre a pasta para percorrer com next(). Confira is_open() para saber se abriu.
+public safe fn open_dir(borrow caminho: slice<byte>): own Dir { return new Dir(caminho); }
+
+platform("linux") {
+    extern("libc.so.6","unused.dll","access") fn c_access(borrow path:*byte,mode:i32):i32;
+    extern("libc.so.6","unused.dll","open") fn c_open(borrow path:*byte,flags:i32):i32;
+    extern("libc.so.6","unused.dll","lseek") fn c_lseek(fd:i32,offset:int,whence:i32):int;
+    extern("libc.so.6","unused.dll","close") fn c_close(fd:i32):i32;
+    extern("libc.so.6","unused.dll","mkdir") fn c_mkdir(borrow path:*byte,mode:u32):i32;
+    extern("libc.so.6","unused.dll","rmdir") fn c_rmdir(borrow path:*byte):i32;
+    extern("libc.so.6","unused.dll","opendir") fn c_opendir(borrow path:*byte):u64;
+    extern("libc.so.6","unused.dll","readdir") fn c_readdir(dir:u64):*byte;
+    extern("libc.so.6","unused.dll","closedir") fn c_closedir(dir:u64):i32;
+    // Deslocamento de d_name em struct dirent nesta plataforma.
+    const NAME_AT: int = 19;
+    safe fn native_kind(borrow caminho: slice<byte>): int {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return 0; }
+        unsafe {
+            if (c_access(p, i32(0)) != i32(0)) { return 0; }
+            val d = c_opendir(p);
+            if (d != u64(0)) { let ignored = c_closedir(d); return 2; }
+        }
+        return 1;
+    }
+    safe fn native_size(borrow caminho: slice<byte>): int {
+        if (native_kind(caminho) != 1) { return -1; }
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return -1; }
+        let size = -1;
+        unsafe {
+            val fd = c_open(p, i32(0));
+            if (fd >= i32(0)) { size = c_lseek(fd, 0, i32(2)); let ignored = c_close(fd); }
+        }
+        return size;
+    }
+    safe fn native_make_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_mkdir(p, u32(511)) == i32(0); }
+    }
+    safe fn native_remove_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_rmdir(p) == i32(0); }
+    }
+    const FIRST_PENDING: bool = false;
+    safe fn native_dir_open(borrow caminho: slice<byte>, borrow mut data: *byte): u64 {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return u64(0); }
+        unsafe { return c_opendir(p); }
+    }
+    /// Copia o nome da próxima entrada para out; false no fim.
+    safe fn native_dir_next(handle: u64, borrow mut data: *byte, first: bool, borrow mut out: unicode::String): bool {
+        own name: *byte = alloc<byte>(1024);
+        let size = -1;
+        unsafe {
+            let entry: *byte = c_readdir(handle);
+            if (entry == null) { return false; }
+            size = 0;
+            while (size < 1024 && entry[NAME_AT + size] != byte(0)) { name[size] = entry[NAME_AT + size]; size++; }
+        }
+        out.clear();
+        return out.append(slice_of(name, 0, size));
+    }
+    safe fn native_dir_close(handle: u64): void { unsafe { let ignored = c_closedir(handle); } }
+}
+platform("macos-arm64") {
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","access") fn c_access(borrow path:*byte,mode:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","open") fn c_open(borrow path:*byte,flags:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","lseek") fn c_lseek(fd:i32,offset:int,whence:i32):int;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","close") fn c_close(fd:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","mkdir") fn c_mkdir(borrow path:*byte,mode:u32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","rmdir") fn c_rmdir(borrow path:*byte):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","opendir") fn c_opendir(borrow path:*byte):u64;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","readdir") fn c_readdir(dir:u64):*byte;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","closedir") fn c_closedir(dir:u64):i32;
+    // Deslocamento de d_name em struct dirent nesta plataforma.
+    const NAME_AT: int = 21;
+    safe fn native_kind(borrow caminho: slice<byte>): int {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return 0; }
+        unsafe {
+            if (c_access(p, i32(0)) != i32(0)) { return 0; }
+            val d = c_opendir(p);
+            if (d != u64(0)) { let ignored = c_closedir(d); return 2; }
+        }
+        return 1;
+    }
+    safe fn native_size(borrow caminho: slice<byte>): int {
+        if (native_kind(caminho) != 1) { return -1; }
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return -1; }
+        let size = -1;
+        unsafe {
+            val fd = c_open(p, i32(0));
+            if (fd >= i32(0)) { size = c_lseek(fd, 0, i32(2)); let ignored = c_close(fd); }
+        }
+        return size;
+    }
+    safe fn native_make_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_mkdir(p, u32(511)) == i32(0); }
+    }
+    safe fn native_remove_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_rmdir(p) == i32(0); }
+    }
+    const FIRST_PENDING: bool = false;
+    safe fn native_dir_open(borrow caminho: slice<byte>, borrow mut data: *byte): u64 {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return u64(0); }
+        unsafe { return c_opendir(p); }
+    }
+    /// Copia o nome da próxima entrada para out; false no fim.
+    safe fn native_dir_next(handle: u64, borrow mut data: *byte, first: bool, borrow mut out: unicode::String): bool {
+        own name: *byte = alloc<byte>(1024);
+        let size = -1;
+        unsafe {
+            let entry: *byte = c_readdir(handle);
+            if (entry == null) { return false; }
+            size = 0;
+            while (size < 1024 && entry[NAME_AT + size] != byte(0)) { name[size] = entry[NAME_AT + size]; size++; }
+        }
+        out.clear();
+        return out.append(slice_of(name, 0, size));
+    }
+    safe fn native_dir_close(handle: u64): void { unsafe { let ignored = c_closedir(handle); } }
+}
+platform("macos-x64") {
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","access") fn c_access(borrow path:*byte,mode:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","open") fn c_open(borrow path:*byte,flags:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","lseek") fn c_lseek(fd:i32,offset:int,whence:i32):int;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","close") fn c_close(fd:i32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","mkdir") fn c_mkdir(borrow path:*byte,mode:u32):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","rmdir") fn c_rmdir(borrow path:*byte):i32;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","opendir$INODE64") fn c_opendir(borrow path:*byte):u64;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","readdir$INODE64") fn c_readdir(dir:u64):*byte;
+    extern("/usr/lib/libSystem.B.dylib","unused.dll","closedir") fn c_closedir(dir:u64):i32;
+    // Deslocamento de d_name em struct dirent nesta plataforma.
+    const NAME_AT: int = 21;
+    safe fn native_kind(borrow caminho: slice<byte>): int {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return 0; }
+        unsafe {
+            if (c_access(p, i32(0)) != i32(0)) { return 0; }
+            val d = c_opendir(p);
+            if (d != u64(0)) { let ignored = c_closedir(d); return 2; }
+        }
+        return 1;
+    }
+    safe fn native_size(borrow caminho: slice<byte>): int {
+        if (native_kind(caminho) != 1) { return -1; }
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return -1; }
+        let size = -1;
+        unsafe {
+            val fd = c_open(p, i32(0));
+            if (fd >= i32(0)) { size = c_lseek(fd, 0, i32(2)); let ignored = c_close(fd); }
+        }
+        return size;
+    }
+    safe fn native_make_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_mkdir(p, u32(511)) == i32(0); }
+    }
+    safe fn native_remove_dir(borrow caminho: slice<byte>): bool {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return false; }
+        unsafe { return c_rmdir(p) == i32(0); }
+    }
+    const FIRST_PENDING: bool = false;
+    safe fn native_dir_open(borrow caminho: slice<byte>, borrow mut data: *byte): u64 {
+        own p: *byte = alloc<byte>(len(caminho) + 1);
+        if (!c_path(caminho, p)) { return u64(0); }
+        unsafe { return c_opendir(p); }
+    }
+    /// Copia o nome da próxima entrada para out; false no fim.
+    safe fn native_dir_next(handle: u64, borrow mut data: *byte, first: bool, borrow mut out: unicode::String): bool {
+        own name: *byte = alloc<byte>(1024);
+        let size = -1;
+        unsafe {
+            let entry: *byte = c_readdir(handle);
+            if (entry == null) { return false; }
+            size = 0;
+            while (size < 1024 && entry[NAME_AT + size] != byte(0)) { name[size] = entry[NAME_AT + size]; size++; }
+        }
+        out.clear();
+        return out.append(slice_of(name, 0, size));
+    }
+    safe fn native_dir_close(handle: u64): void { unsafe { let ignored = c_closedir(handle); } }
+}
+platform("windows-x64") {
+    extern("unused.so","KERNEL32.dll","MultiByteToWideChar") fn c_wide(page:u32,flags:u32,borrow input:*byte,size:i32,borrow mut output:*u16,capacity:i32):i32;
+    extern("unused.so","KERNEL32.dll","WideCharToMultiByte") fn c_narrow(page:u32,flags:u32,borrow input:*u16,size:i32,borrow mut output:*byte,capacity:i32,default_char:u64,used:u64):i32;
+    extern("unused.so","KERNEL32.dll","GetFileAttributesExW") fn c_attributes(borrow name:*u16,level:i32,borrow mut data:*byte):i32;
+    extern("unused.so","KERNEL32.dll","CreateDirectoryW") fn c_create_dir(borrow name:*u16,security:u64):i32;
+    extern("unused.so","KERNEL32.dll","RemoveDirectoryW") fn c_remove_dir(borrow name:*u16):i32;
+    extern("unused.so","KERNEL32.dll","FindFirstFileW") fn c_find_first(borrow name:*u16,borrow mut data:*byte):u64;
+    extern("unused.so","KERNEL32.dll","FindNextFileW") fn c_find_next(handle:u64,borrow mut data:*byte):i32;
+    extern("unused.so","KERNEL32.dll","FindClose") fn c_find_close(handle:u64):i32;
+    const FIRST_PENDING: bool = true;
+    /// caminho em UTF-16 com zero final em out (capacidade len + 3); com padrao, acrescenta "\*".
+    safe fn wide_path(borrow caminho: slice<byte>, padrao: bool, borrow mut out: *u16): bool {
+        val n = len(caminho);
+        if (n == 0) { return false; }
+        own p: *byte = alloc<byte>(n + 1);
+        if (!c_path(caminho, p)) { return false; }
+        let units = 0;
+        unsafe { units = int(c_wide(u32(65001), u32(8), p, i32(n), out, i32(n))); }
+        if (units <= 0) { return false; }
+        if (padrao) { out[units] = u16(92); out[units + 1] = u16(42); units += 2; }
+        out[units] = u16(0);
+        return true;
+    }
+    safe fn native_attributes(borrow caminho: slice<byte>, borrow mut data: *byte): bool {
+        own name: *u16 = alloc<u16>(len(caminho) + 3);
+        if (!wide_path(caminho, false, name)) { return false; }
+        unsafe { return c_attributes(name, i32(0), data) != i32(0); }
+    }
+    safe fn native_kind(borrow caminho: slice<byte>): int {
+        own data: *byte = alloc<byte>(36);
+        if (!native_attributes(caminho, data)) { return 0; }
+        if ((binary::u32_le(slice_of(data, 0, 36), 0) & 16) != 0) { return 2; }
+        return 1;
+    }
+    safe fn native_size(borrow caminho: slice<byte>): int {
+        own data: *byte = alloc<byte>(36);
+        if (!native_attributes(caminho, data)) { return -1; }
+        val view = slice_of(data, 0, 36);
+        if ((binary::u32_le(view, 0) & 16) != 0) { return -1; }
+        return (binary::u32_le(view, 28) << 32) | binary::u32_le(view, 32);
+    }
+    safe fn native_make_dir(borrow caminho: slice<byte>): bool {
+        own name: *u16 = alloc<u16>(len(caminho) + 3);
+        if (!wide_path(caminho, false, name)) { return false; }
+        unsafe { return c_create_dir(name, u64(0)) != i32(0); }
+    }
+    safe fn native_remove_dir(borrow caminho: slice<byte>): bool {
+        own name: *u16 = alloc<u16>(len(caminho) + 3);
+        if (!wide_path(caminho, false, name)) { return false; }
+        unsafe { return c_remove_dir(name) != i32(0); }
+    }
+    safe fn native_dir_open(borrow caminho: slice<byte>, borrow mut data: *byte): u64 {
+        own name: *u16 = alloc<u16>(len(caminho) + 3);
+        if (!wide_path(caminho, true, name)) { return u64(0); }
+        let handle = u64(0);
+        unsafe { handle = c_find_first(name, data); }
+        if (handle == u64(0) - u64(1)) { return u64(0); }
+        return handle;
+    }
+    /// WIN32_FIND_DATAW: cFileName (260 unidades UTF-16) começa no byte 44.
+    safe fn native_dir_next(handle: u64, borrow mut data: *byte, first: bool, borrow mut out: unicode::String): bool {
+        if (!first) { unsafe { if (c_find_next(handle, data) == i32(0)) { return false; } } }
+        own name: *u16 = alloc<u16>(260);
+        let units = 0;
+        while (units < 260) {
+            val unit = int(data[44 + 2 * units]) | (int(data[45 + 2 * units]) << 8);
+            if (unit == 0) { break; }
+            name[units] = u16(unit);
+            units++;
+        }
+        out.clear();
+        if (units == 0) { return true; }
+        own encoded: *byte = alloc<byte>(units * 3);
+        let size = 0;
+        unsafe { size = int(c_narrow(u32(65001), u32(0), name, i32(units), encoded, i32(units * 3), u64(0), u64(0))); }
+        if (size <= 0) { return false; }
+        return out.append(slice_of(encoded, 0, size));
+    }
+    safe fn native_dir_close(handle: u64): void { unsafe { let ignored = c_find_close(handle); } }
 }

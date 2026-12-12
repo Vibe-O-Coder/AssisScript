@@ -583,7 +583,6 @@ static void parse(void){
              * without body are required; methods with body are copied into
              * classes that do not write their own. */
             take();Class *c=mem(sizeof(*c));c->trait=true;c->t=expect(T_ID);c->id=++next_definition;
-            if(peek()->kind=='<')error(peek(),"trait genérico ainda não é suportado");
             if(same(c->t->text,"Array")||same(c->t->text,"HashMap")||same(c->t->text,"String"))error(c->t,"nome reservado");
             expect('{');
             while(peek()->kind!='}'&&peek()->kind!=T_EOF){
@@ -1527,6 +1526,10 @@ static int check_statement(Node *n,bool scoped){
     case N_PRINT:
         for(int i=0;i<n->items.n;i++){
             Node *a=n->items.v[i];Type ty=check_expr(a);
+            /* f64/f32 print as the shortest decimal that reads back exactly
+             * (fmt::append_f64, like Python's repr); hexadecimal only when
+             * std/fmt is unavailable (legacy std/strings programs, pages). */
+            if(floating(ty)&&find_fn("fmt::append_f64")&&find_class(STRING_CLASS)){Node *b=string_builder(NULL,a->t);string_push(b,a);n->items.v[i]=a=b;ty=a->ty;}
             if(object(ty)&&!value_type(ty)){
                 Function *view=find_method(find_class(ty.name),"as_slice",NULL);
                 if(view&&view->receiver_mode==2&&!view->params.n&&view->result_mode==2&&view->result_from==-1&&slice_type(view->result)&&equal_type(slice_element(view->result),type_u8)){
