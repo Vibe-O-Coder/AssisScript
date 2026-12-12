@@ -19,7 +19,7 @@ test('cada palavra do guia tem título, explicação e link para uma página exi
 
 test('hover de palavra-chave mostra explicação simples, exemplo, detalhe técnico e link do guia', () => {
     const markdown = help.keywordMarkdown('own');
-    assert.match(markdown, /dona do recurso/);
+    assert.match(markdown, /dono do recurso/);
     assert.match(markdown, /```assisscript\n/);
     assert.match(markdown, /Detalhes técnicos/);
     assert.match(markdown, /command:assisscript\.openGuide\?/);

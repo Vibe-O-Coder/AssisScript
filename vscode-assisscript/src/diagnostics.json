@@ -11,6 +11,11 @@
       "explanation": "A função chamada faz algo que o compilador não consegue verificar; a mensagem aponta a linha da causa. Corrija a causa (por exemplo, use own/borrow na assinatura), ou declare a função como `unsafe fn` e chame-a dentro de `unsafe { ... }`."
     },
     {
+      "id": "e-borrow-ambiguo",
+      "pattern": "retorno borrow sem origem é ambíguo",
+      "explanation": "A função devolve um empréstimo e tem mais de um parâmetro emprestado. Diga de qual deles o resultado depende: `: borrow(self) T` ou `: borrow(nome) T`."
+    },
+    {
       "id": "e-safe-main",
       "pattern": "exige entrada declarada safe fn",
       "explanation": "A entrada main precisa ser segura. Escreva só `fn main()` (o compilador confere a segurança) ou `safe fn main()`; não use `unsafe fn main`.",
@@ -29,7 +34,7 @@
     {
       "id": "e-own-borrow",
       "pattern": "safe exige own/borrow",
-      "explanation": "Todo recurso (struct, classe, coleção, closure, buffer) precisa dizer quem é o dono. Use `own` para a variável que cria o recurso, `borrow` para parâmetros que só leem, `borrow mut` para parâmetros que alteram e `borrow nome: slice<byte>` para texto.",
+      "explanation": "O compilador não conseguiu deduzir quem é dono deste recurso. Tire o tipo escrito (`let p = new Ponto(1, 2);`) ou troque `let` por `own`; texto como parâmetro usa `nome: slice<byte>`; parâmetro alterado só por métodos usa `borrow mut`.",
       "fixes": [
         "let-to-own"
       ]

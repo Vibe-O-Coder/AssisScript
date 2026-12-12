@@ -9,7 +9,7 @@ começam com `std/` vêm da biblioteca padrão:
 import "std/algorithms.assis";
 
 fn main() {
-    own valores = [3, 1, 2];
+    let valores = [3, 1, 2];
     sort(valores);
     print(valores[0], valores[1], valores[2]);
 }

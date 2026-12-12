@@ -21,17 +21,17 @@ sozinho) ou `safe fn main()`. A correção rápida do VS Code faz isso. Para có
 <a id="e-own-borrow"></a>
 ## `safe exige own/borrow`
 
-**O que significa:** em `safe`, todo recurso na memória (struct, classe,
-coleção, closure, buffer) precisa dizer quem é o dono. Aparece quando se usa
-`let` para guardar um `new`, ou quando um parâmetro de recurso não tem `borrow`
-nem `own`.
+**O que significa:** o compilador não conseguiu deduzir quem é dono de um
+recurso. Os casos mais comuns: `let` com tipo escrito guardando um `new`
+(`let p: Ponto = new Ponto(1, 2);`), um parâmetro `text`, ou uma função de
+biblioteca padrão antiga.
 
 **Como corrigir:**
 
-- Variável que cria o recurso: `own p: Ponto = new Ponto(1, 2);`
-- Parâmetro que só lê: `fn f(borrow p: Ponto)`
-- Parâmetro que altera: `fn f(borrow mut p: Ponto)`
-- Texto como parâmetro: `fn f(borrow nome: slice<byte>)`
+- Tire o tipo (`let p = new Ponto(1, 2);`) ou troque `let` por `own`. A correção
+  rápida do VS Code faz a troca.
+- Texto como parâmetro: `fn f(nome: slice<byte>)`.
+- Parâmetro alterado só por métodos: `fn f(borrow mut lista: Array<int>)`.
 
 Veja o [capítulo 5](05-memoria.md).
 
@@ -57,13 +57,22 @@ foi liberado), e o código tentou usá-la depois.
 depois do último uso. Se a função chamada só precisa ler, mude o parâmetro dela
 para `borrow` e não use `move`.
 
+<a id="e-borrow-ambiguo"></a>
+## `retorno borrow sem origem é ambíguo`
+
+**O que significa:** a função devolve um empréstimo (`: borrow T`) e tem mais
+de um parâmetro emprestado (ou `self` e outro parâmetro), então o compilador não
+sabe de qual deles o resultado depende.
+
+**Como corrigir:** diga a origem: `: borrow(self) T` ou `: borrow(nome) T`.
+
 <a id="e-borrow-ativo"></a>
 ## `não é possível mover/liberar proprietário com borrow ativo`
 
 **O que significa:** há um empréstimo (`borrow`) do recurso ainda vivo, e o
 código tentou mover, alterar ou liberar o dono.
 
-**Como corrigir:** termine o empréstimo antes. Coloque a variável `borrow` num
+**Como corrigir:** termine o empréstimo antes. Coloque a variável emprestada num
 bloco `{ ... }` que acabe antes do `move`, ou reorganize a ordem das linhas.
 
 <a id="e-unsafe"></a>
@@ -122,7 +131,7 @@ conversão automática, nem entre números.
 **O que significa:** uma função devolve uma fatia (`slice<byte>`), que é só uma
 visão de memória de outra pessoa. O compilador precisa saber de quem.
 
-**Como corrigir:** declare a origem: `fn nome(borrow self): borrow(self) slice<byte>`.
+**Como corrigir:** declare a origem: `fn nome(self): borrow(self) slice<byte>`.
 Veja [OWNERSHIP-FUNCOES.md](../OWNERSHIP-FUNCOES.md).
 
 <a id="e-colecao-text"></a>

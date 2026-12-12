@@ -29,3 +29,11 @@
 - Novos snippets `safe`, `unsafefn`; `fn` e `test` não exigem marcador.
 - Erro "X não é safe; causa em ..." ganha explicação; a correção rápida de
   `main` remove um `unsafe` explícito.
+
+## Donos e empréstimos deduzidos (PR 26, fase 3)
+
+- Capítulo 5 reescrito: `let` sobre valor novo é dono, sobre recurso existente
+  é empréstimo; parâmetros sem modo são empréstimos (exclusivos quando
+  atribuídos, posse quando devolvidos); `return dono` entrega sozinho.
+- Métodos usam `self` / `mut self`; hover, snippets e referência rápida atualizados.
+- Erro "retorno borrow sem origem é ambíguo" explicado.

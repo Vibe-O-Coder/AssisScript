@@ -133,7 +133,7 @@ test('hover de palavra-chave mostra a explicação didática do guia', () => {
     const entry = doc(path.join(temp, 'assis.assis'), source), h = harness([entry]);
     try {
         const hover = h.providers.Hover.provideHover(entry, source.indexOf('own') + 1);
-        assert.match(hover.contents.value, /dona do recurso/);
+        assert.match(hover.contents.value, /dono do recurso/);
         assert.match(hover.contents.value, /assisscript\.openGuide/);
         assert.equal(JSON.stringify(hover.contents.isTrusted), JSON.stringify({ enabledCommands: ['assisscript.openGuide'] }));
         const builtin = h.providers.Hover.provideHover(entry, source.indexOf('main') + 1);

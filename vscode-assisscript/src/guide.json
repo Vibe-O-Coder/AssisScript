@@ -16,7 +16,7 @@
     "safe": {
       "title": "safe: função com efeitos verificados",
       "summary": "Nível de efeito: a função imprime, usa arquivos ou aloca memória, tudo verificado pelo compilador. É deduzido sozinho; escrever `safe fn` vira uma promessa: se a função ficar insegura, o erro aparece nela.",
-      "example": "safe fn saudar(borrow nome: slice<byte>) {\n    print(\"Olá,\", nome);\n}",
+      "example": "safe fn saudar(nome: slice<byte>) {\n    print(\"Olá,\", nome);\n}",
       "doc": "guia/04-funcoes-e-efeitos.md#safe-pure-e-unsafe-o-que-a-função-pode-fazer"
     },
     "pure": {
@@ -50,32 +50,32 @@
       "doc": "guia/02-valores-e-tipos.md"
     },
     "own": {
-      "title": "own: esta variável é dona do recurso",
-      "summary": "O dono libera o recurso sozinho quando sai do bloco (inclusive em `return`, `break` e `continue`). Não há coletor de lixo nem `free` em código seguro. Um recurso tem exatamente um dono; para entregá-lo a outro, use `move`. O tipo vem do valor: `own p = new Ponto(1, 2);`.",
-      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main() {\n    own p = new Ponto(1, 2);\n    print(p.x);\n}",
+      "title": "own: dono do recurso",
+      "summary": "O dono libera o recurso sozinho quando sai do bloco (inclusive em `return`, `break` e `continue`). Normalmente não é preciso escrever `own`: `let p = new Ponto(1, 2);` já torna `p` dono, porque o valor é novo. Escreva `own` para deixar explícito, num `let` com tipo escrito ou num parâmetro que fica com o recurso (`fn consumir(own p: Ponto)`).",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn consumir(own p: Ponto): int {\n    return p.x;\n}\n\nfn main() {\n    let p = new Ponto(1, 2);\n    print(consumir(move(p)));\n}",
       "doc": "guia/05-memoria.md#own-o-dono"
     },
     "borrow": {
       "title": "borrow: empréstimo para leitura",
-      "summary": "Usa um recurso sem ser dono. Vários `borrow` podem existir ao mesmo tempo, mas ninguém altera o recurso enquanto isso. Em parâmetros: a função só lê o que recebe e o chamador continua dono. Para alterar, use `borrow mut`.",
-      "example": "struct Ponto { let x: int; let y: int; }\n\nfn mostrar(borrow p: Ponto) {\n    print(p.x, p.y);\n}",
+      "summary": "Usa um recurso sem ser dono; vários empréstimos podem coexistir, mas ninguém altera o recurso enquanto isso. É o padrão: um parâmetro de recurso sem modo (`fn mostrar(p: Ponto)`) e `let leitura = p;` já são empréstimos. Escreva `borrow` para deixar explícito.",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn mostrar(p: Ponto) {\n    print(p.x, p.y);\n}",
       "doc": "guia/05-memoria.md#borrow-emprestar-para-leitura"
     },
     "mut": {
-      "title": "borrow mut: empréstimo para alterar",
-      "summary": "Empréstimo exclusivo: permite alterar o recurso, e enquanto ele existe ninguém mais (nem o dono) mexe no recurso. Em métodos, `borrow mut self` indica que o método altera o objeto.",
-      "example": "struct Ponto { let x: int; let y: int; }\n\nfn mover(borrow mut p: Ponto, dx: int) {\n    p.x += dx;\n}",
+      "title": "mut: acesso exclusivo para alterar",
+      "summary": "`borrow mut` é um empréstimo exclusivo: permite alterar o recurso, e enquanto ele existe ninguém mais mexe nele. É deduzido quando o corpo atribui através do parâmetro (`p.x += 1`). Escreva `borrow mut` quando a alteração for só por métodos (`lista.clear()`). Em métodos, `mut self` deixa visível que o método altera o objeto.",
+      "example": "fn limpar(borrow mut lista: Array<int>) {\n    lista.clear();\n}",
       "doc": "guia/05-memoria.md#borrow-mut-emprestar-para-alterar"
     },
     "move": {
       "title": "move: transfere a posse",
-      "summary": "`move(x)` entrega o recurso de `x` para outra variável, parâmetro `own` ou retorno. Depois disso, `x` não pode mais ser usado.",
-      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main() {\n    own a = new Ponto(1, 2);\n    own b = move(a);\n    print(b.x);\n}",
+      "summary": "`move(x)` entrega o recurso de `x` para outra variável, parâmetro ou retorno. Depois disso, `x` não pode mais ser usado. `return dono_local` entrega sozinho, sem precisar de `move`.",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main() {\n    let a = new Ponto(1, 2);\n    let b = move(a);\n    print(b.x);\n}",
       "doc": "guia/05-memoria.md#move-transferir-a-posse"
     },
     "new": {
       "title": "new: cria um valor",
-      "summary": "Cria struct, classe, coleção ou variante de enum. Os argumentos preenchem os campos na ordem (ou vão para `init`, em classes). Recursos criados com `new` precisam de um dono `own`.",
+      "summary": "Cria struct, classe, coleção ou variante de enum. Os argumentos preenchem os campos na ordem (ou vão para `init`, em classes). `let x = new ...` torna `x` dono do recurso.",
       "example": "own lista: Array<int> = new Array<int>();\nlista.push(1);\nprint(len(lista));",
       "doc": "guia/06-tipos-compostos.md"
     },
@@ -87,13 +87,13 @@
     },
     "struct": {
       "title": "struct: registro com campos",
-      "summary": "Agrupa campos com nome. Vive no heap e precisa de dono (`own`). Os campos podem mudar. Para registros pequenos copiados como números, use `value struct`.",
+      "summary": "Agrupa campos com nome. Vive no heap; a variável que o cria (`let p = new Pessoa(...)`) é a dona. Os campos podem mudar. Para registros pequenos copiados como números, use `value struct`.",
       "example": "struct Pessoa {\n    let idade: int;\n    let altura: f64;\n}",
       "doc": "guia/06-tipos-compostos.md#struct-um-registro-com-campos"
     },
     "value": {
       "title": "value struct: registro copiado por valor",
-      "summary": "Não aloca memória: é copiado inteiro a cada atribuição, como um `int`. Não precisa de `own` e pode ser usado em funções `pure`. Ideal para pontos, cores e medidas. Os campos não mudam depois de criados.",
+      "summary": "Não aloca memória: é copiado inteiro a cada atribuição, como um `int`. Não tem dono e pode ser usado em funções `pure`. Ideal para pontos, cores e medidas. Os campos não mudam depois de criados.",
       "example": "value struct Cor { let r: int; let g: int; let b: int; }",
       "doc": "guia/06-tipos-compostos.md#value-struct-um-registro-copiado-como-número"
     },
@@ -111,50 +111,50 @@
     },
     "class": {
       "title": "class: dados com comportamento",
-      "summary": "Campos (`let`), construtor (`init`) e métodos. Cada método diz como usa o objeto: `borrow self` só lê, `borrow mut self` altera. Herança com `extends`; métodos são virtuais.",
-      "example": "class Conta {\n    private let saldo: int;\n    fn init(borrow mut self, inicial: int) { self.saldo = inicial; }\n    fn consultar(borrow self): int { return self.saldo; }\n}",
+      "summary": "Campos (`let`), construtor (`init`) e métodos. Todo método recebe `self`; se altera campos, o acesso exclusivo é deduzido (escreva `mut self` para deixar visível). Herança com `extends`; métodos são virtuais.",
+      "example": "class Conta {\n    private let saldo: int;\n    fn init(mut self, inicial: int) { self.saldo = inicial; }\n    fn consultar(self): int { return self.saldo; }\n}",
       "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
     },
     "init": {
       "title": "init: construtor da classe",
-      "summary": "Chamado por `new Classe(args)`. Recebe `borrow mut self` e inicializa os campos. Numa classe derivada, `super.init(...)` deve ser a primeira instrução.",
-      "example": "class Contador {\n    let valor: int;\n    fn init(borrow mut self, inicio: int) { self.valor = inicio; }\n}",
+      "summary": "Chamado por `new Classe(args)`. Recebe `mut self` e inicializa os campos. Numa classe derivada, `super.init(...)` deve ser a primeira instrução.",
+      "example": "class Contador {\n    let valor: int;\n    fn init(mut self, inicio: int) { self.valor = inicio; }\n}",
       "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
     },
     "self": {
       "title": "self: o próprio objeto",
-      "summary": "Dentro de um método, `self` é o objeto em que o método foi chamado. O primeiro parâmetro do método declara o acesso: `borrow self` (só leitura) ou `borrow mut self` (alteração).",
-      "example": "class Contador {\n    let valor: int;\n    fn init(borrow mut self) { self.valor = 0; }\n    fn somar(borrow mut self) { self.valor += 1; }\n}",
+      "summary": "Dentro de um método, `self` é o objeto em que o método foi chamado. Ele é o primeiro parâmetro: `self` (o compilador deduz se o método só lê ou altera) ou `mut self` (alteração, escrita à mão).",
+      "example": "class Contador {\n    let valor: int;\n    fn init(mut self) { self.valor = 0; }\n    fn somar(mut self) { self.valor += 1; }\n}",
       "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
     },
     "extends": {
       "title": "extends: herança",
       "summary": "`class Gato extends Animal` herda campos e métodos de `Animal`. Métodos com a mesma assinatura substituem os da base. `super.metodo()` chama a versão da base.",
-      "example": "class Animal {\n    fn som(borrow self): int { return 0; }\n}\nclass Gato extends Animal {\n    fn som(borrow self): int { return 1; }\n}",
+      "example": "class Animal {\n    fn som(self): int { return 0; }\n}\nclass Gato extends Animal {\n    fn som(self): int { return 1; }\n}",
       "doc": "guia/06-tipos-compostos.md#herança"
     },
     "super": {
       "title": "super: a classe base",
       "summary": "`super.init(...)` chama o construtor da base (primeira instrução do `init`). `super.metodo(...)` chama a implementação da base de um método sobrescrito.",
-      "example": "class Animal {\n    let patas: int;\n    fn init(borrow mut self, patas: int) { self.patas = patas; }\n}\nclass Gato extends Animal {\n    fn init(borrow mut self) { super.init(4); }\n}",
+      "example": "class Animal {\n    let patas: int;\n    fn init(mut self, patas: int) { self.patas = patas; }\n}\nclass Gato extends Animal {\n    fn init(mut self) { super.init(4); }\n}",
       "doc": "guia/06-tipos-compostos.md#herança"
     },
     "private": {
       "title": "private: só a própria classe acessa",
       "summary": "Um campo ou método `private` só pode ser usado dentro da classe que o declara. Nem subclasses nem outras funções do arquivo têm acesso.",
-      "example": "class Conta {\n    private let saldo: int;\n    fn init(borrow mut self) { self.saldo = 0; }\n}",
+      "example": "class Conta {\n    private let saldo: int;\n    fn init(mut self) { self.saldo = 0; }\n}",
       "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
     },
     "final": {
       "title": "final class: não pode ser herdada",
       "summary": "Impede que outras classes estendam esta. Só uma `final class` pode declarar `drop`, chamado automaticamente quando o objeto é liberado.",
-      "example": "final class Arquivo {\n    let aberto: bool;\n    fn init(borrow mut self) { self.aberto = true; }\n    fn drop(borrow mut self) { print(\"fechando\"); }\n}",
+      "example": "final class Arquivo {\n    let aberto: bool;\n    fn init(mut self) { self.aberto = true; }\n    fn drop(mut self) { print(\"fechando\"); }\n}",
       "doc": "guia/06-tipos-compostos.md#herança"
     },
     "drop": {
       "title": "drop: executado ao liberar o objeto",
-      "summary": "`fn drop(borrow mut self): void` numa `final class` roda automaticamente quando o dono sai de escopo, antes de liberar os campos `own`. Não pode ser chamado à mão.",
-      "example": "final class Recurso {\n    let id: int;\n    fn init(borrow mut self, id: int) { self.id = id; }\n    fn drop(borrow mut self) { print(\"liberando\", self.id); }\n}",
+      "summary": "`fn drop(mut self)` numa `final class` roda automaticamente quando o dono sai de escopo, antes de liberar os campos que o objeto possui. Não pode ser chamado à mão.",
+      "example": "final class Recurso {\n    let id: int;\n    fn init(mut self, id: int) { self.id = id; }\n    fn drop(mut self) { print(\"liberando\", self.id); }\n}",
       "doc": "guia/06-tipos-compostos.md#herança"
     },
     "is": {
@@ -165,8 +165,8 @@
     },
     "as": {
       "title": "as: converte a referência para um tipo derivado",
-      "summary": "`obj as Gato` devolve a mesma referência vista como `Gato`, ou `null` se o objeto não for um `Gato`. Não copia nem transfere posse; em código seguro, guarde o resultado num `borrow`.",
-      "example": "class Animal { fn som(borrow self): int { return 0; } }\nclass Gato extends Animal { fn som(borrow self): int { return 1; } }\n\nfn main() {\n    own bicho: Animal = new Gato();\n    if (bicho is Gato) {\n        borrow gato = bicho as Gato;\n        print(gato.som());\n    }\n}",
+      "summary": "`obj as Gato` devolve a mesma referência vista como `Gato`, ou `null` se o objeto não for um `Gato`. Não copia nem transfere posse; guarde o resultado num `let` (empréstimo).",
+      "example": "class Animal { fn som(borrow self): int { return 0; } }\nclass Gato extends Animal { fn som(borrow self): int { return 1; } }\n\nfn main() {\n    own bicho: Animal = new Gato();\n    if (bicho is Gato) {\n        let gato = bicho as Gato;\n        print(gato.som());\n    }\n}",
       "doc": "guia/06-tipos-compostos.md#herança"
     },
     "closure": {
@@ -275,14 +275,14 @@
     },
     "text": {
       "title": "text: texto fixo",
-      "summary": "Texto UTF-8 imutável, como os literais `\"olá\"`. Para receber texto numa função, use `borrow nome: slice<byte>`; para montar texto em tempo de execução, use `unicode::String`.",
+      "summary": "Texto UTF-8 imutável, como os literais `\"olá\"`. Para receber texto numa função, use `nome: slice<byte>`; para montar texto em tempo de execução, use `unicode::String`.",
       "example": "val nome: text = \"Ana\";\nprint(nome);",
       "doc": "guia/07-colecoes-e-texto.md#texto"
     },
     "slice": {
       "title": "slice<T>: visão emprestada de uma sequência",
-      "summary": "Endereço + tamanho de um pedaço de memória de outra pessoa, com limites verificados. Sempre emprestado (`borrow`). `slice<byte>` é a forma de receber texto em funções; literais são aceitos direto.",
-      "example": "fn contar(borrow texto: slice<byte>): int {\n    return len(texto);\n}",
+      "summary": "Endereço + tamanho de um pedaço de memória de outra pessoa, com limites verificados. Sempre emprestado. `slice<byte>` é a forma de receber texto em funções (`fn f(nome: slice<byte>)`); literais são aceitos direto.",
+      "example": "fn contar(texto: slice<byte>): int {\n    return len(texto);\n}",
       "doc": "guia/07-colecoes-e-texto.md#receber-texto-numa-função"
     },
     "int": {
@@ -323,14 +323,14 @@
     },
     "try_alloc": {
       "title": "try_alloc<T>(n): alocação que pode falhar",
-      "summary": "Reserva `n` elementos zerados ou devolve `null` (tamanho inválido ou sistema sem memória). Guarde em `own` e teste `null` antes de usar.",
+      "summary": "Reserva `n` elementos zerados ou devolve `null` (tamanho inválido ou sistema sem memória). Teste `null` antes de usar.",
       "example": "own buffer: *int = try_alloc<int>(4);\nif (buffer != null) { buffer[0] = 1; }",
       "doc": "guia/09-erros.md#falta-de-memória-recuperável"
     },
     "try_new": {
       "title": "try_new: criação que pode falhar",
       "summary": "Como `new`, mas devolve `null` se o sistema recusar memória, em vez de encerrar o programa.",
-      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main(): int {\n    own p = try_new Ponto(1, 2);\n    if (p == null) { return 1; }\n    print(p.x);\n    return 0;\n}",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main(): int {\n    let p = try_new Ponto(1, 2);\n    if (p == null) { return 1; }\n    print(p.x);\n    return 0;\n}",
       "doc": "guia/09-erros.md#falta-de-memória-recuperável"
     }
   }

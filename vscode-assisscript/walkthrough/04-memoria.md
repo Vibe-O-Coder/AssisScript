@@ -1,7 +1,8 @@
-# own, borrow e move
+# Donos, empréstimos e move
 
 Não há coletor de lixo. Cada recurso tem **um dono** e é liberado quando o dono
-sai do bloco.
+sai do bloco. Na maior parte do código o compilador deduz quem é dono e quem só
+pegou emprestado; as palavras abaixo deixam isso explícito.
 
 | Palavra | Pense em um livro |
 |---|---|
@@ -13,10 +14,10 @@ sai do bloco.
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-fn mostrar(borrow p: Ponto) { print(p.x, p.y); }
+fn mostrar(p: Ponto) { print(p.x, p.y); }
 
 fn main() {
-    own p = new Ponto(1, 2);
+    let p = new Ponto(1, 2);
     mostrar(p);
 }
 ```

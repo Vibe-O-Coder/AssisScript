@@ -29,13 +29,14 @@ correspondente em `diagnostics.json` e a seção de [Erros comuns](ERROS-COMUNS.
 | Argumentos genéricos deduzidos (`primeiro(3, 7)` em vez de `primeiro::<int>(3, 7)`) | PR 26 | Cap. 4, snippets |
 | `safe`/`pure` deduzidos; marcador escrito vira promessa; `unsafe fn` para baixo nível | PR 26 | Cap. 1, 4; `guide.json` (`fn`, `safe`, `pure`, `unsafe`); erro `e-nao-safe` |
 | `fn main() { }` sem retorno; `: void` opcional | PR 26 | Todo o guia, snippets |
+| `let` sobre recurso novo = dono; sobre recurso existente = empréstimo; parâmetro sem modo = empréstimo (exclusivo se atribui, posse se devolve); `return dono` move sozinho | PR 26 (fase 3) | Cap. 4, 5, 6, 7; `guide.json` (`own`, `borrow`, `mut`, `move`); snippets |
+| `self` / `mut self` em vez de `borrow self` / `borrow mut self` | PR 26 (fase 3) | Cap. 6; `guide.json` (`self`, `class`, `init`, `drop`); snippets de classe |
 
 ## Pontos em revisão
 
 | Tema | Hoje | Onde aparece |
 |---|---|---|
-| `own`/`borrow` em parâmetros e variáveis | `borrow p: Ponto` em todo parâmetro de recurso; `own` ao criar | Cap. 4, 5, 6, 7; `guide.json` (`own`, `borrow`, `mut`, `move`); snippets `fnborrow`, `fnmut`, `own`. |
-| `borrow self` / `borrow mut self` em métodos | Obrigatório em todo método de classe | Cap. 6; `guide.json` (`self`, `class`, `init`); snippets de classe. |
+| Mutação só por método | `borrow mut lista` ainda é obrigatório quando o parâmetro só é alterado por métodos (`lista.clear()`); `mut lista` não é aceito | Cap. 5, 7; `guide.json` (`mut`); snippet `fnmut`; referência rápida. |
 | Closures | `closure [val k: int = k](x: int): int { ... }` com capturas explícitas | Cap. 8; `guide.json` (`closure`); snippets `closure`, `closuremut`. |
 | Empréstimos até o fim do bloco | Bloco `{ }` para encerrar um `borrow` antes de `move` | Cap. 5 ("Empréstimos e blocos"); erro `e-borrow-ativo`. |
 | Texto em parâmetros | `borrow nome: slice<byte>` | Cap. 4, 7; `guide.json` (`text`, `slice`). |

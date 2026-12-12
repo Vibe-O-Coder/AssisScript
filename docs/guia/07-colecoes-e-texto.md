@@ -4,7 +4,7 @@
 
 ```assis
 fn main() {
-    own numeros = [10, 20, 30];
+    let numeros = [10, 20, 30];
     numeros.push(40);
     numeros[0] += 1;
     print("tamanho:", len(numeros), "último:", numeros.pop());
@@ -28,13 +28,15 @@ fn main() {
 guardar recursos com dono, use `owned::OwnedArray<T>` (veja
 [COLECOES.md](../COLECOES.md)).
 
-Passe listas para funções com `borrow` (só ler) ou `borrow mut` (alterar).
+Passe listas para funções normalmente: o parâmetro é um empréstimo. Para uma
+função que altera a lista com métodos (`push`, `clear`...), escreva
+`borrow mut lista: Array<int>`.
 
 ## HashMap<K, V>: dicionário
 
 ```assis
 fn main() {
-    own idade_por_id = new HashMap<int, int>();
+    let idade_por_id = new HashMap<int, int>();
     idade_por_id.set(1, 30);
     idade_por_id.set(2, 25);
     print(idade_por_id.get(1));
@@ -74,7 +76,7 @@ fn main() {
 import "std/unicode.assis";
 
 fn main() {
-    own frase = new unicode::String();
+    let frase = new unicode::String();
     assert(frase.append("Preço: R$ "));
     assert(frase.append_decimal(19.9, 2));
     print(frase);
@@ -88,7 +90,7 @@ com casas decimais. Interpolação (`"Olá {nome}"`) ainda não existe.
 ### Receber texto numa função
 
 ```assis
-fn contar_a(borrow texto: slice<byte>): int {
+fn contar_a(texto: slice<byte>): int {
     let total = 0;
     for (let i = 0; i < len(texto); i++) {
         if (texto[i] == 'a') { total++; }

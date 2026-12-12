@@ -45,13 +45,13 @@ fn main() {
 
 ```assis
 fn dobro(x: int): int { return x * 2; }
-fn mostrar(borrow lista: Array<int>) { print(len(lista)); }
+fn mostrar(lista: Array<int>) { print(len(lista)); }
 fn limpar(borrow mut lista: Array<int>) { lista.clear(); }
 fn primeiro<T>(a: T, b: T): T { return a; }
 unsafe fn legado(x: int): int { return x; }
 
 fn main() {
-    own lista = [1, 2];
+    let lista = [1, 2];
     mostrar(lista);
     limpar(lista);
     print(dobro(2), primeiro(1, 2));
@@ -63,11 +63,11 @@ fn main() {
 
 | Forma | Significado |
 |---|---|
-| `own x: T = new T(...)` | `x` é dono; libera no fim do bloco. |
-| `borrow x: T` | Leitura emprestada. |
-| `borrow mut x: T` | Alteração exclusiva emprestada. |
+| `let x = new T(...)` | `x` é dono (valor novo); libera no fim do bloco. Explícito: `own`. |
+| `let l = x;` / `fn f(x: T)` | Empréstimo para leitura. Explícito: `borrow`. |
+| `fn f(x: T) { x.campo = ...; }` | Empréstimo exclusivo deduzido. Explícito: `borrow mut` (obrigatório se só chama métodos). |
 | `move(x)` | Transfere a posse; `x` não pode mais ser usado. |
-| `fn f(): own T` | Devolve um recurso novo. |
+| `fn f(): T { let x = ...; return x; }` | Devolve um recurso novo. Explícito: `: own T`. |
 | `try_alloc<T>(n)`, `try_new T(...)` | Alocação que devolve `null` em vez de falhar. |
 
 ## Tipos compostos
@@ -79,8 +79,8 @@ enum Forma { Circulo(int); Vazio; }
 
 class Conta {
     private let saldo: int;
-    fn init(borrow mut self, inicial: int) { self.saldo = inicial; }
-    fn consultar(borrow self): int { return self.saldo; }
+    fn init(mut self, inicial: int) { self.saldo = inicial; }
+    fn consultar(self): int { return self.saldo; }
 }
 
 fn area(f: Forma): int {
@@ -91,15 +91,15 @@ fn area(f: Forma): int {
 }
 
 fn main() {
-    own p = new Pessoa(30);
+    let p = new Pessoa(30);
     val q = new Ponto(1, 2);
-    own c = new Conta(10);
+    let c = new Conta(10);
     print(p.idade, q.x, c.consultar(), area(new Forma.Circulo(2)));
 }
 ```
 
 Herança: `class Gato extends Animal`, `super.init(...)`, `obj is Tipo`,
-`obj as Tipo`, `final class`, `fn drop(borrow mut self): void`.
+`obj as Tipo`, `final class`, `fn drop(mut self)`. Métodos recebem `self` (ou `mut self`).
 
 ## Coleções e texto
 
@@ -107,11 +107,11 @@ Herança: `class Gato extends Animal`, `super.init(...)`, `obj is Tipo`,
 import "std/unicode.assis";
 
 fn main() {
-    own lista = [1, 2, 3];
+    let lista = [1, 2, 3];
     lista.push(4);
-    own mapa = new HashMap<int, int>();
+    let mapa = new HashMap<int, int>();
     mapa.set(1, 10);
-    own s = new unicode::String();
+    let s = new unicode::String();
     assert(s.append("total: "));
     s.append_int(len(lista));
     print(s, mapa.get_or(2, 0));

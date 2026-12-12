@@ -1,127 +1,144 @@
-# 5. Memória: own, borrow e move
+# 5. Memória: donos, empréstimos e move
 
 AssisScript não tem coletor de lixo e você não chama `free` em código seguro.
 Em vez disso, cada recurso na memória (struct, classe, coleção, buffer) tem
 **exatamente um dono**. Quando o dono sai de escopo, o recurso é liberado.
 
-É a mesma ideia de Rust e dos `unique_ptr` de C++, com palavras-chave
-explícitas em vez de símbolos.
+É a mesma ideia de Rust e dos `unique_ptr` de C++. A diferença é que, na
+maior parte do código, você não escreve nada: o compilador deduz quem é dono e
+quem só pegou emprestado. As palavras `own`, `borrow` e `move` existem para os
+casos em que você quer (ou precisa) deixar isso explícito.
 
 ## A analogia do livro
 
 Pense num livro:
 
-- **`own`**: o livro é seu. Quando você vai embora (fim do bloco), ele é
-  descartado.
-- **`borrow`**: alguém lê o livro enquanto você continua dono. Várias pessoas
-  podem ler ao mesmo tempo, mas ninguém escreve nele.
-- **`borrow mut`**: uma pessoa pega o livro para anotar. Enquanto isso, mais
-  ninguém, nem você, mexe nele.
-- **`move`**: você dá o livro para outra pessoa. Ele deixa de ser seu.
+- **Dono** (`own`): o livro é seu. Quando você vai embora (fim do bloco), ele
+  é descartado.
+- **Empréstimo** (`borrow`): alguém lê o livro enquanto você continua dono.
+  Várias pessoas podem ler ao mesmo tempo, mas ninguém escreve nele.
+- **Empréstimo para alterar** (`borrow mut`): uma pessoa pega o livro para
+  anotar. Enquanto isso, mais ninguém, nem você, mexe nele.
+- **Entregar** (`move`): você dá o livro para outra pessoa. Ele deixa de ser seu.
 
-## own: o dono
+## O dono
 
 ```assis
 struct Ponto { let x: int; let y: int; }
 
 fn main() {
-    own p = new Ponto(1, 2);
+    let p = new Ponto(1, 2);
     print(p.x, p.y);
 }
 ```
 
-`new` cria o recurso e `own` guarda o dono. No `return`, `p` sai de escopo e o
-`Ponto` é liberado. Isso vale para qualquer saída: `return`, `break`,
+`let p = new Ponto(...)` cria o recurso, e `p` vira o dono porque o valor é
+novo (vem de `new`, de uma lista `[...]`, de uma alocação, de uma função que
+devolve um recurso novo ou de `move(...)`). No fim de `main`, `p` sai de escopo
+e o `Ponto` é liberado. Isso vale para qualquer saída: `return`, `break`,
 `continue` ou fim do bloco.
 
-Recursos precisam de `own` ou `borrow`. Usar `let` para guardar um `new` é
-erro (`safe exige own/borrow`); a correção rápida do VS Code troca `let` por `own`.
+A forma explícita, equivalente, é `own p = new Ponto(1, 2);`.
 
-## borrow: emprestar para leitura
+## Emprestar para leitura
 
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-fn mostrar(borrow p: Ponto) {
+fn mostrar(p: Ponto) {
     print(p.x, p.y);
 }
 
 fn main() {
-    own p = new Ponto(1, 2);
+    let p = new Ponto(1, 2);
     mostrar(p);
     mostrar(p);
 }
 ```
 
-`mostrar` só lê o ponto. Na chamada você passa `p` normalmente; o empréstimo
-termina quando a função retorna, e `main` continua dona.
+Um parâmetro de recurso sem nada escrito é um **empréstimo**: `mostrar` só lê
+o ponto, e `main` continua dona. O mesmo vale para variáveis: `let leitura = p;`
+empresta `p` em vez de copiá-lo ou roubá-lo.
 
-## borrow mut: emprestar para alterar
+A forma explícita é `fn mostrar(borrow p: Ponto)`.
+
+## Emprestar para alterar
 
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-fn mover(borrow mut p: Ponto, dx: int) {
+fn mover(p: Ponto, dx: int) {
     p.x += dx;
 }
 
 fn main() {
-    own p = new Ponto(1, 2);
+    let p = new Ponto(1, 2);
     mover(p, 10);
     print(p.x);
 }
 ```
 
-Um `borrow mut` é exclusivo: enquanto ele existe, nenhum outro empréstimo nem
-o próprio dono pode usar o recurso. Isso impede que duas partes do código
-alterem o mesmo dado ao mesmo tempo.
+Como o corpo de `mover` altera `p.x`, o compilador deduz que o empréstimo é
+exclusivo (`borrow mut`): enquanto ele existe, nenhum outro empréstimo nem o
+próprio dono pode usar o recurso. Isso impede que duas partes do código alterem
+o mesmo dado ao mesmo tempo.
 
-## move: transferir a posse
+Quando a alteração acontece só por um método (por exemplo `lista.clear()`),
+escreva o modo: `fn limpar(borrow mut lista: Array<int>)`.
+
+## Entregar: move
 
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-fn consumir(own p: Ponto): int {
-    return p.x + p.y;
+fn guardar(p: Ponto): Ponto {
+    return p;
 }
 
 fn main() {
-    own a = new Ponto(1, 2);
-    own b = move(a);
-    print(consumir(move(b)));
+    let a = new Ponto(1, 2);
+    let b = guardar(move(a));
+    print(b.x);
 }
 ```
 
-Depois de `move(a)`, `a` não pode mais ser usado. Tentar usar dá
-`uso de proprietário movido ou liberado: a`:
+`move(a)` entrega o recurso. Depois disso, `a` não pode mais ser usado. Como
+`guardar` devolve o parâmetro pelo nome, o compilador deduz que ela recebe a
+posse (`own`). Uma função que fica com o recurso sem devolvê-lo declara isso:
+`fn consumir(own p: Ponto)`.
+
+Usar `a` depois do `move` dá `uso de proprietário movido ou liberado: a`:
 
 <!-- check: fail -->
 ```assis
 struct Ponto { let x: int; let y: int; }
 
 fn main() {
-    own a: Ponto = new Ponto(1, 2);
-    own b: Ponto = move(a);
+    let a = new Ponto(1, 2);
+    let b = move(a);
     print(a.x);
 }
 ```
 
 ## Funções que devolvem recursos
 
-Quem cria um recurso dentro de uma função e o devolve usa `own` no retorno:
-
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-fn origem(): own Ponto {
-    return new Ponto(0, 0);
+fn origem(): Ponto {
+    let p = new Ponto(0, 0);
+    return p;
 }
 
 fn main() {
-    own p = origem();
+    let p = origem();
     print(p.x);
 }
 ```
+
+`return p` com um dono local entrega o recurso sozinho; não precisa de `move`.
+O retorno é deduzido como novo (`own`). Se a função devolver algo que pertence
+a um parâmetro, o retorno é deduzido como empréstimo desse parâmetro.
 
 ## Empréstimos e blocos
 
@@ -133,12 +150,12 @@ cedo, coloque-o num bloco `{ }`:
 struct Ponto { let x: int; let y: int; }
 
 fn main() {
-    own p = new Ponto(1, 2);
+    let p = new Ponto(1, 2);
     {
-        borrow leitura = p;
+        let leitura = p;
         print(leitura.x);
     }
-    own outro = move(p);
+    let outro = move(p);
     print(outro.y);
 }
 ```
@@ -146,24 +163,20 @@ fn main() {
 Sem o bloco, `move(p)` daria `não é possível mover/liberar proprietário com
 borrow ativo`.
 
-## O que não precisa de own/borrow
+## O que não precisa de nada disso
 
 Valores simples são copiados: `int`, `f64`, `bool`, `byte`, `value struct` e
-enums sem recursos. Para eles use `let`, `val` ou parâmetros comuns.
+enums sem recursos.
 
 ## Resumo
 
-| Você quer... | Escreva |
-|---|---|
-| Criar e ser dono | `own x = new Tipo(...);` |
-| Só ler numa função | `fn f(borrow x: Tipo)` |
-| Alterar numa função | `fn f(borrow mut x: Tipo)` |
-| Entregar para sempre | `f(move(x))` com `fn f(own x: Tipo)` |
-| Devolver um recurso novo | `fn criar(): own Tipo` |
-
-> As palavras `own`/`borrow`/`borrow mut` em toda declaração são uma das
-> partes da sintaxe em revisão; o objetivo é o compilador deduzir os casos
-> óbvios. Veja [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md).
+| Você quer... | Escreva | Forma explícita |
+|---|---|---|
+| Criar e ser dono | `let x = new Tipo(...);` | `own x = ...` |
+| Emprestar para ler | `let l = x;` / `fn f(x: Tipo)` | `borrow` |
+| Alterar numa função | `fn f(x: Tipo) { x.campo = ...; }` | `borrow mut` (obrigatório se só chamar métodos) |
+| Entregar | `f(move(x))` | `fn f(own x: Tipo)` se `f` não devolve `x` |
+| Devolver um recurso novo | `fn criar(): Tipo { let x = ...; return x; }` | `: own Tipo` |
 
 Para retornos emprestados com vida explícita (`borrow(self) Tipo`), `defer` e
 memória manual, consulte [MEMORIA-OWNERSHIP.md](../MEMORIA-OWNERSHIP.md) e

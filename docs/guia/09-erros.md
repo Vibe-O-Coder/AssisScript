@@ -54,7 +54,7 @@ quer tratar essa falha, use as versões `try_`, que devolvem `null`:
 
 ```assis
 fn main(): int {
-    own buffer = try_alloc<int>(4);
+    let buffer = try_alloc<int>(4);
     if (buffer == null) {
         print("sem memória");
         return 1;

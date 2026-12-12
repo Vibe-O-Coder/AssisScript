@@ -9,14 +9,14 @@ struct Pessoa {
 }
 
 fn main() {
-    own p = new Pessoa(30, 1.75);
+    let p = new Pessoa(30, 1.75);
     p.idade += 1;
     print(p.idade);
 }
 ```
 
 `new Pessoa(30, 1.75)` preenche os campos na ordem em que foram declarados.
-Um `struct` vive na memória dinâmica (heap), por isso usa `own`.
+Um `struct` vive na memória dinâmica (heap): `p` é o dono e o libera no fim do bloco.
 
 ## value struct: um registro copiado como número
 
@@ -35,14 +35,14 @@ fn main() {
 ```
 
 `value struct` não aloca memória: é copiado inteiro a cada atribuição, como um
-`int`. Por isso não precisa de `own` e pode ser usado em funções `pure`. Use para
+`int`. Por isso não tem dono e pode ser usado em funções `pure`. Use para
 dados pequenos (pontos, cores, medidas). Seus campos não mudam depois de criados.
 
 | | `struct` | `value struct` |
 |---|---|---|
 | Onde vive | Heap | Inline (pilha/registradores) |
 | Atribuição | Transfere ou empresta | Copia |
-| Precisa de `own` | Sim | Não |
+| Tem dono | Sim | Não (é copiado) |
 | Campos mudam | Sim | Não |
 
 ## enum e match
@@ -86,53 +86,51 @@ dados e `match (move(x))` os consome. Veja
 class Conta {
     private let saldo: int;
 
-    fn init(borrow mut self, inicial: int) {
+    fn init(mut self, inicial: int) {
         self.saldo = inicial;
     }
 
-    fn depositar(borrow mut self, valor: int) {
+    fn depositar(mut self, valor: int) {
         self.saldo += valor;
     }
 
-    fn consultar(borrow self): int {
+    fn consultar(self): int {
         return self.saldo;
     }
 }
 
 fn main() {
-    own conta = new Conta(100);
+    let conta = new Conta(100);
     conta.depositar(50);
     print(conta.consultar());
 }
 ```
 
 - `init` é o construtor, chamado por `new Conta(100)`.
-- `self` é o próprio objeto. Todo método diz como usa o objeto:
-  `borrow self` só lê; `borrow mut self` altera.
+- `self` é o próprio objeto e vem como primeiro parâmetro de todo método. Se o
+  método altera um campo, o compilador deduz que ele precisa de acesso exclusivo;
+  escreva `mut self` quando quiser deixar isso visível (como no `init`).
 - `private` esconde o campo de fora da classe.
-
-> O `borrow self`/`borrow mut self` obrigatório em cada método está entre as
-> partes em revisão (veja [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md)).
 
 ### Herança
 
 ```assis
 class Animal {
     let patas: int;
-    fn init(borrow mut self, patas: int) { self.patas = patas; }
-    fn som(borrow self): int { return 0; }
+    fn init(mut self, patas: int) { self.patas = patas; }
+    fn som(self): int { return 0; }
 }
 
 class Gato extends Animal {
-    fn init(borrow mut self) { super.init(4); }
-    fn som(borrow self): int { return 1; }
+    fn init(mut self) { super.init(4); }
+    fn som(self): int { return 1; }
 }
 
 fn main() {
     own bicho: Animal = new Gato();
     print(bicho.patas, bicho.som());
     if (bicho is Gato) {
-        borrow gato = bicho as Gato;
+        let gato = bicho as Gato;
         print(gato.som());
     }
 }
@@ -143,7 +141,7 @@ fn main() {
 - `super.init(...)` chama o construtor da base; deve ser a primeira instrução.
 - `is` testa o tipo real do objeto; `as` converte a referência (ou dá `null`).
 - `final class` impede herança. Uma `final class` pode ter
-  `fn drop(borrow mut self): void`, chamado automaticamente ao liberar.
+  `fn drop(mut self)`, chamado automaticamente ao liberar.
 
 Classes genéricas (`class Caixa<T>`) seguem as regras do
 [capítulo 4](04-funcoes-e-efeitos.md#generics).

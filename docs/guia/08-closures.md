@@ -9,7 +9,7 @@ criá-la.
 ```assis
 fn main() {
     val bonus = 10;
-    own somar_bonus = closure [val bonus: int = bonus](x: int): int {
+    let somar_bonus = closure [val bonus: int = bonus](x: int): int {
         return x + bonus;
     };
     print(somar_bonus(5));
@@ -19,13 +19,13 @@ fn main() {
 A linha longa tem quatro partes:
 
 ```text
-own somar_bonus  =  closure [val bonus: int = bonus]  (x: int): int  { return x + bonus; };
+let somar_bonus  =  closure [val bonus: int = bonus]  (x: int): int  { return x + bonus; };
 └ 1. variável ─┘    └───── 2. capturas ──────────┘  └ 3. parâmetros ┘ └──── 4. corpo ────┘
 ```
 
-1. **Variável.** Closures são recursos, por isso a variável é `own`. O tipo
+1. **Variável.** A closure é um recurso novo, e a variável vira sua dona. O tipo
    (`closure(int): int`, "recebe `int` e devolve `int`") vem do valor; escreva-o
-   quando quiser, como em `own somar_bonus: closure(int): int = ...`. Ele é
+   quando quiser, como em `own somar_bonus: closure(int): int = ...` (com tipo escrito, use `own`). Ele é
    obrigatório em parâmetros de função.
 2. **Capturas.** Entre `[ ]` ficam os dados que a closure leva. Cada captura
    tem nome, tipo e valor inicial: `val bonus: int = bonus` copia o `bonus` de
@@ -41,7 +41,7 @@ use o snippet `closure` do VS Code, que já insere essa estrutura.
 
 ```assis
 fn main() {
-    own dobrar = closure [](x: int): int { return x * 2; };
+    let dobrar = closure [](x: int): int { return x * 2; };
     print(dobrar(21));
 }
 ```
@@ -60,12 +60,12 @@ veja [funções como valores](04-funcoes-e-efeitos.md#funções-como-valores).
 ## Passar uma closure para uma função
 
 ```assis
-fn aplicar(borrow f: closure(int): int, x: int): int {
+fn aplicar(f: closure(int): int, x: int): int {
     return f(x);
 }
 
 fn main() {
-    own triplo = closure [](x: int): int { return x * 3; };
+    let triplo = closure [](x: int): int { return x * 3; };
     print(aplicar(triplo, 7));
 }
 ```

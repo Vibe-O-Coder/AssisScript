@@ -86,36 +86,35 @@ Se uma função sem marcador fizer algo inseguro sem perceber, quem a chama
 recebe um erro que aponta a causa: `cru não é safe; causa em arquivo:linha: ...`.
 Corrija a causa, declare `unsafe fn` ou chame dentro de `unsafe { }`.
 
-## Parâmetros com dono ou emprestados
+## Parâmetros que são recursos
 
-Parâmetros que apontam para dados na memória (structs,
-classes, coleções, fatias) precisam dizer se a função **pega emprestado** ou
-**recebe a posse**:
+Quando um parâmetro aponta para dados na memória (structs, classes, coleções,
+fatias), a função **pega emprestado** por padrão: quem chama continua dono.
 
 ```assis
-fn soma(borrow numeros: Array<int>): int {
+fn soma(numeros: Array<int>): int {
     let total = 0;
     for (let i = 0; i < len(numeros); i++) { total += numeros[i]; }
     return total;
 }
 
-fn saudar(borrow nome: slice<byte>) {
+fn saudar(nome: slice<byte>) {
     print("Olá,", nome);
 }
 
 fn main() {
-    own lista = [1, 2, 3];
+    let lista = [1, 2, 3];
     print(soma(lista));
     saudar("Hugo");
 }
 ```
 
-Números e `bool` não precisam disso. O [capítulo 5](05-memoria.md) explica
-`own`, `borrow` e `move` em detalhes.
+Se o corpo altera o parâmetro, o empréstimo vira exclusivo; se o devolve, a
+função recebe a posse. O [capítulo 5](05-memoria.md) explica essas regras e
+quando escrever `own`/`borrow` à mão.
 
-> Texto como parâmetro usa `borrow nome: slice<byte>`; um literal
-> `"Hugo"` é aceito ali automaticamente. Esta é uma das partes da sintaxe em
-> revisão (veja [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md)).
+> Texto como parâmetro usa `nome: slice<byte>` (um literal `"Hugo"` é aceito
+> ali). `nome: text` ainda é recusado; veja [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md).
 
 ## Funções como valores
 
@@ -167,4 +166,4 @@ fn fatorial(n: int): int {
 
 ## Próximo passo
 
-[Memória: own, borrow e move](05-memoria.md).
+[Memória: donos, empréstimos e move](05-memoria.md).
