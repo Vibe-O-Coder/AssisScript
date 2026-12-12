@@ -144,17 +144,20 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
     Token *end=raw.v[raw.n-1];if(depth)end->kind=T_FILE_END;push(out,end);free(raw.v);file->state=2;
     current_source=previous_file?previous_file:file;filename=current_source->path;source=current_source->text;
 }
-/* Prelude: `String` (= unicode::String) and "${...}" work without import.
+/* Prelude: `String` (= unicode::String), "${...}", text `+` and
+ * Array<Trait> work without import.
  * std/unicode.assis (and std/fmt.assis, for f64) are loaded only when the
  * program mentions `String` or interpolates, and only if no module without a
  * namespace declares its own String (std/strings.assis has a legacy one). */
-static bool prelude_string_loaded;
+static bool prelude_string_loaded;static int prelude_tokens;
 static void load_prelude(Vec *out){
     bool wanted=false,own_string=false;SourceFile *file=NULL;bool spaced=false;
     for(int i=0;i<out->n;i++){
         Token *t=out->v[i];
         if(t->file!=file){file=t->file;spaced=t->kind==T_NAMESPACE;}
         if(t->kind==T_INTERP)wanted=true;
+        if(t->kind==T_ID&&same(t->text,"trait")&&i+1<out->n&&((Token*)out->v[i+1])->kind==T_ID)wanted=true; /* Array<Trait> uses owned::OwnedArray */
+        if(t->kind==T_STR&&((i&&((Token*)out->v[i-1])->kind=='+')||(i+1<out->n&&(((Token*)out->v[i+1])->kind=='+'))))wanted=true;
         if(t->kind==T_ID&&same(t->text,"String")){
             Token *before=i?out->v[i-1]:NULL;
             if(before&&(before->kind==T_CLASS||before->kind==T_STRUCT||before->kind==T_ENUM)){if(!spaced)own_string=true;}
@@ -170,7 +173,7 @@ static void load_prelude(Vec *out){
         if(!found){if(i==0)return;continue;}
         Token *where=out->v[0];load_module(found,where,false,&prelude,1);free(found);
     }
-    prelude_string_loaded=true;
+    prelude_string_loaded=true;prelude_tokens=prelude.n;
     for(int i=0;i<out->n;i++)push(&prelude,out->v[i]);
     free(out->v);*out=prelude;
 }

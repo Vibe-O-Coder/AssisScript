@@ -542,5 +542,46 @@
       "    ${0:return ${2:x} * 2;}",
       "};"
     ]
+  },
+  "Trait": {
+    "prefix": [
+      "trait",
+      "interface"
+    ],
+    "description": "Trait: métodos que várias classes prometem ter (com um método padrão).",
+    "body": [
+      "trait ${1:Forma} {",
+      "    fn ${2:area}(self): ${3:int};",
+      "    fn ${4:nome}(self): String { return \"${5:forma}\"; }",
+      "}"
+    ]
+  },
+  "Classe com trait": {
+    "prefix": [
+      "implements",
+      "classetrait"
+    ],
+    "description": "Classe que implementa um trait.",
+    "body": [
+      "trait ${1:Forma} {",
+      "    fn ${2:area}(self): int;",
+      "}",
+      "",
+      "class ${3:Quadrado} implements ${1:Forma} {",
+      "    let ${4:lado}: int;",
+      "    fn init(mut self, ${4:lado}: int) { self.${4:lado} = ${4:lado}; }",
+      "    fn ${2:area}(self): int { return ${0:self.${4:lado} * self.${4:lado}}; }",
+      "}"
+    ]
+  },
+  "Texto montado": {
+    "prefix": [
+      "interp",
+      "texto"
+    ],
+    "description": "Monta um String com \\${...}.",
+    "body": [
+      "val ${1:frase} = \"${2:Olá}, \\${${3:nome}}!\";"
+    ]
   }
 }

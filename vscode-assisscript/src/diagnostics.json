@@ -104,6 +104,26 @@
       "id": "e-esperado",
       "pattern": "^esperado ",
       "explanation": "Erro de sintaxe. Confira a linha anterior (falta de ; costuma aparecer aqui), parênteses e chaves. Variantes de enum sem dados usam (): new Forma.Vazio()."
+    },
+    {
+      "id": "e-texto-montado",
+      "pattern": "texto montado com \\+ ou \"\\$\\{\\.\\.\\.\\}\" não pode ficar",
+      "explanation": "O texto é montado antes da instrução. Numa condição de `while` ou à direita de `&&`/`||` isso mudaria o resultado: guarde o texto numa variável antes."
+    },
+    {
+      "id": "e-interpolacao",
+      "pattern": "interpolação \\$\\{",
+      "explanation": "Cada `${` precisa de uma expressão e de um `}` na mesma linha: `\"total: ${n}\"`. Para escrever `${` literal, use `\\${`."
+    },
+    {
+      "id": "e-trait-implementa",
+      "pattern": "não implementa [^ ]+\\.|deve retornar .* como em|altera self, mas",
+      "explanation": "A classe declarou `implements`, mas um método obrigatório do trait falta ou tem assinatura diferente. Escreva-o com os mesmos parâmetros, retorno e `mut self` do trait."
+    },
+    {
+      "id": "e-trait-restricao",
+      "pattern": "exige [A-Za-z_]+: [^,]+, mas .* não implementa",
+      "explanation": "A função genérica exige que o tipo implemente o trait (`<T: Trait>`). Acrescente `implements Trait` à classe ou passe outro tipo."
     }
   ]
 }

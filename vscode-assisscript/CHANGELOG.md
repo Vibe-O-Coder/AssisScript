@@ -1,5 +1,14 @@
 # Alterações da extensão AssisScript
 
+## Próxima versão (String e traits)
+
+- Cores para `"${...}"` dentro de textos (a expressão interna é colorida como
+  código), para o escape `\$` e para `trait`, `implements` e `String`.
+- Hover e autocompletar de `String`, `trait` e `implements`.
+- Snippets `trait`, `implements` (classe com trait) e `interp` (texto montado).
+- Explicações para os erros de texto montado em condição, `${` sem `}`,
+  método de trait faltando e restrição `<T: Trait>` não cumprida.
+
 ## 3.3.0-alpha.17 (continuação de documentação)
 
 - Hover de palavras-chave com explicação simples, exemplo que compila,

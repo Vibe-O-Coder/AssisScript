@@ -120,10 +120,15 @@ Proposta (em fases, sem quebrar código antigo):
 2. `for (x in xs)` e `for (i in a..b)` (feito nesta revisão).
 3. `text` emprestado em safe + `std/strings` safe (P0.1 e P0.2).
 4. `print` de `f64` em decimal e funções de ponto flutuante (P0).
-5. `String` no prelúdio com `+` e interpolação (P0.3 e P0.4).
+5. `String` no prelúdio com `+` e interpolação (P0.3 e P0.4). **Feito**: `String` sem import,
+   `+`, `+=`, comparações, `"${...}"`, campos `own nome: String` e `Array<String>`
+   (guia, capítulo 7).
 6. `?`, `match` literal, `if` expressão, `defer` geral (P1).
 7. Coleções de `String`, métodos de coleção e `fs`/`env`/`args` (P1).
-8. Traits e restrições de generics (P2), antes de começar o AssisBrowser.
+8. Traits e restrições de generics (P2), antes de começar o AssisBrowser. **Feito**:
+   `trait`, `implements`, métodos padrão, `<T: Trait>`, valores e `Array<Trait>` com
+   despacho pela classe real (guia, capítulo 12). Falta: traits genéricos
+   (`Comparavel<T>`), classes genéricas implementando traits e `HashMap<String, V>`.
 
 Itens 3 a 5 tocam o gerador de código (coerções, runtime de `print`); devem
 esperar a frente de inlining de coleções terminar para não conflitar.

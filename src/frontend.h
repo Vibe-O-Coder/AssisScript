@@ -682,6 +682,7 @@ static Node *string_bind(Node *value,Token *at){
     string_hoist(let);let->var->last_use=true;return string_name(let->var,at);
 }
 static bool textual(Type t){return equal_type(t,type_str)||(slice_type(t)&&equal_type(slice_element(t),type_u8));}
+static bool text_part(Type t){return integer(t)||floating(t)||equal_type(t,type_bool);}
 static bool owned_temporary(Node *n){return n->kind==N_CALL||n->kind==N_NEW||(n->kind==N_BUILTIN&&n->op==T_MOVE);}
 static Node *string_method(Node *target,const char *method,Node *argument,Token *at){
     Node *member=node(N_MEMBER,synthetic_token(at,T_ID,method));member->a=target;
@@ -1146,7 +1147,7 @@ static Type check_expr(Node *n){
         if(guard){string_hoist_blocked++;string_blocked_reason="no lado direito de && ou ||";}
         b=check_expr(n->b);
         if(guard){string_hoist_blocked--;string_blocked_reason=previous_reason;}
-        if(n->op=='+'&&(string_type(a)||string_type(b)||(textual(a)&&textual(b)))){ty=string_concat(n);check_depth--;return ty;}
+        if(n->op=='+'&&(string_type(a)||string_type(b)||(textual(a)&&(textual(b)||text_part(b)))||(textual(b)&&text_part(a)))){ty=string_concat(n);check_depth--;return ty;}
         if((n->op==T_EQ||n->op==T_NE||n->op=='<'||n->op=='>'||n->op==T_LE||n->op==T_GE)&&(string_type(a)||string_type(b))){ty=string_compare(n,a,b);check_depth--;return ty;}
         ty=binary_type(a,b,n->op,n->t);break;
     }
