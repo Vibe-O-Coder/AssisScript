@@ -46,7 +46,7 @@ fn main() {
 ```assis
 fn dobro(x: int): int { return x * 2; }
 fn mostrar(lista: Array<int>) { print(len(lista)); }
-fn limpar(borrow mut lista: Array<int>) { lista.clear(); }
+fn limpar(lista: Array<int>) { lista.clear(); }   // empréstimo exclusivo deduzido
 fn primeiro<T>(a: T, b: T): T { return a; }
 unsafe fn legado(x: int): int { return x; }
 
@@ -65,7 +65,7 @@ fn main() {
 |---|---|
 | `let x = new T(...)` | `x` é dono (valor novo); libera no fim do bloco. Explícito: `own`. |
 | `let l = x;` / `fn f(x: T)` | Empréstimo para leitura. Explícito: `borrow`. |
-| `fn f(x: T) { x.campo = ...; }` | Empréstimo exclusivo deduzido. Explícito: `borrow mut` (obrigatório se só chama métodos). |
+| `fn f(x: T) { x.campo = ...; }` | Empréstimo exclusivo deduzido. Também por métodos que mudam (`push`, `clear`, `mut self`). Explícito: `mut x: T` ou `borrow mut`. |
 | `move(x)` | Transfere a posse; `x` não pode mais ser usado. |
 | `fn f(): T { let x = ...; return x; }` | Devolve um recurso novo. Explícito: `: own T`. |
 | `try_alloc<T>(n)`, `try_new T(...)` | Alocação que devolve `null` em vez de falhar. |
@@ -124,12 +124,18 @@ fn main() {
 ```assis
 fn main() {
     val k = 3;
-    own vezes: closure(int): int = closure [val k: int = k](x: int): int {
-        return x * k;
-    };
-    print(vezes(5));
+    let vezes = (x: int) => x * k;            // captura k sozinha
+    let somar = (a: int, b: int) => a + b;
+    let xs = [5, 6];
+    let ler = move (i: int) => xs[i];         // move: a closure vira dona de xs
+    print(vezes(5), somar(2, 3), ler(1));
 }
 ```
+
+Com tipo no destino, os parâmetros dispensam anotação:
+`map_own(xs, n => n * 2)`, `fold_borrow(xs, 0, (a, b) => a + b)`.
+Corpo em bloco: `(x: int): int => { ...; return ...; }`.
+Estado: `own c: closure mut(): int = move (): int => { ... };`.
 
 ## Erros
 

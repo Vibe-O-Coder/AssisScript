@@ -56,6 +56,11 @@ test('correções rápidas produzem o texto esperado', () => {
     assert.equal('unsafe fn main() {'.slice(0, unsafeMain.start) + unsafeMain.text + 'unsafe fn main() {'.slice(unsafeMain.end), 'fn main() {');
     assert.equal(help.explain('cru não é safe; causa em a.assis:1: safe exige own/borrow na assinatura').rule.id, 'e-nao-safe');
     assert.equal(help.explain('pure não permite função com efeitos: imprime').rule.id, 'e-pure');
+    const deduce = 'não foi possível deduzir o tipo de x; escreva x: Tipo';
+    const applyTo = (line, fix) => line.slice(0, fix.start) + fix.text + line.slice(fix.end);
+    for (const [before, after] of [['    let f = x => x;', '    let f = (x: int) => x;'], ['    let g = (a, x) => a + x;', '    let g = (a, x: int) => a + x;']])
+        assert.equal(applyTo(before, help.quickFixes(deduce, [before], 0)[0]), after);
+    assert.equal(help.explain('closure curta captura k, mas o destino exige fn sem capturas; use um tipo closure(...)').rule.id, 'e-captura-fn');
 });
 
 test('snippets têm descrição e o passo a passo aponta para arquivos existentes', () => {

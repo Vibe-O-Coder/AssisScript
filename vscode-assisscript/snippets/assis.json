@@ -53,9 +53,9 @@
       "fnmut",
       "safeborrowmut"
     ],
-    "description": "Função que altera um recurso recebido. Atribuições (p.x = ...) são deduzidas sozinhas; chamadas de métodos que alteram ainda pedem borrow mut.",
+    "description": "Função que altera um recurso recebido. O acesso exclusivo é deduzido (atribuições e métodos como push/clear); mut deixa isso visível.",
     "body": [
-      "fn ${1:limpar}(borrow mut ${2:lista}: ${3:Array<int>}) {",
+      "fn ${1:limpar}(mut ${2:lista}: ${3:Array<int>}) {",
       "    ${0:${2:lista}.clear();}",
       "}"
     ]
@@ -131,7 +131,7 @@
     "prefix": [
       "borrowmut"
     ],
-    "description": "Empréstimo exclusivo para alterar (borrow mut), quando a mutação não é deduzida.",
+    "description": "Empréstimo exclusivo para alterar (borrow mut) numa variável local.",
     "body": "borrow mut ${1:escrita} = ${0:valores};"
   },
   "Array": {
@@ -393,22 +393,21 @@
   },
   "Closure": {
     "prefix": [
-      "closure"
+      "closure",
+      "lambda",
+      "=>"
     ],
-    "description": "Closure: função que leva dados junto. Capturas entre [ ], depois parâmetros e corpo.",
-    "body": [
-      "own ${1:f} = closure [${4:val k: int = 2}](${5:x}: ${2:int}): ${3:int} {",
-      "    ${0:return ${5:x} * k;}",
-      "};"
-    ]
+    "description": "Closure curta: (x: int) => expressão. Captura sozinha o que usa no corpo.",
+    "body": "let ${1:f} = (${2:x}: ${3:int}) => ${0:${2:x} * 2};"
   },
   "Closure mutável": {
     "prefix": [
       "closuremut"
     ],
-    "description": "Closure com estado próprio que pode ser alterado a cada chamada.",
+    "description": "Closure com estado: move leva o recurso para dentro e closure mut permite alterá-lo a cada chamada.",
     "body": [
-      "own ${1:contador} = closure mut [own ${2:caixa}: *int = alloc<int>(1)](): int {",
+      "let ${2:caixa} = [0];",
+      "own ${1:contador}: closure mut(): int = move (): int => {",
       "    ${2:caixa}[0] += 1;",
       "    return ${2:caixa}[0];",
       "};"
@@ -530,6 +529,18 @@
       "unsafe fn ${1:nome}(${2:valor: int}): ${3:int} {",
       "    ${0:return valor;}",
       "}"
+    ]
+  },
+  "Closure com bloco": {
+    "prefix": [
+      "closurebloco",
+      "lambdabloco"
+    ],
+    "description": "Closure curta com corpo de várias linhas e tipo de retorno.",
+    "body": [
+      "let ${1:f} = (${2:x}: ${3:int}): ${4:int} => {",
+      "    ${0:return ${2:x} * 2;}",
+      "};"
     ]
   }
 }

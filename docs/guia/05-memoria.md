@@ -83,8 +83,10 @@ exclusivo (`borrow mut`): enquanto ele existe, nenhum outro empréstimo nem o
 próprio dono pode usar o recurso. Isso impede que duas partes do código alterem
 o mesmo dado ao mesmo tempo.
 
-Quando a alteração acontece só por um método (por exemplo `lista.clear()`),
-escreva o modo: `fn limpar(borrow mut lista: Array<int>)`.
+O mesmo vale quando a alteração acontece por um método que muda o recurso
+(`lista.push(...)`, `lista.clear()`, ou um método `mut self` de uma classe).
+Para deixar isso visível na assinatura, escreva `mut` antes do nome:
+`fn limpar(mut lista: Array<int>)`, que é o mesmo que `borrow mut lista`.
 
 ## Entregar: move
 
@@ -174,7 +176,7 @@ enums sem recursos.
 |---|---|---|
 | Criar e ser dono | `let x = new Tipo(...);` | `own x = ...` |
 | Emprestar para ler | `let l = x;` / `fn f(x: Tipo)` | `borrow` |
-| Alterar numa função | `fn f(x: Tipo) { x.campo = ...; }` | `borrow mut` (obrigatório se só chamar métodos) |
+| Alterar numa função | `fn f(x: Tipo) { x.campo = ...; }` | `mut x: Tipo` ou `borrow mut` |
 | Entregar | `f(move(x))` | `fn f(own x: Tipo)` se `f` não devolve `x` |
 | Devolver um recurso novo | `fn criar(): Tipo { let x = ...; return x; }` | `: own Tipo` |
 

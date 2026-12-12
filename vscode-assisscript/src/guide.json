@@ -63,13 +63,13 @@
     },
     "mut": {
       "title": "mut: acesso exclusivo para alterar",
-      "summary": "`borrow mut` é um empréstimo exclusivo: permite alterar o recurso, e enquanto ele existe ninguém mais mexe nele. É deduzido quando o corpo atribui através do parâmetro (`p.x += 1`). Escreva `borrow mut` quando a alteração for só por métodos (`lista.clear()`). Em métodos, `mut self` deixa visível que o método altera o objeto.",
-      "example": "fn limpar(borrow mut lista: Array<int>) {\n    lista.clear();\n}",
+      "summary": "Um empréstimo exclusivo permite alterar o recurso, e enquanto ele existe ninguém mais mexe nele. É deduzido quando o corpo atribui através do parâmetro (`p.x += 1`) ou chama um método que muda (`lista.push`, `lista.clear`, método `mut self`). Escreva `mut lista: Array<int>` (igual a `borrow mut lista`) para deixar isso visível. Em métodos, `mut self` indica que o método altera o objeto.",
+      "example": "fn limpar(mut lista: Array<int>) {\n    lista.clear();\n}",
       "doc": "guia/05-memoria.md#borrow-mut-emprestar-para-alterar"
     },
     "move": {
       "title": "move: transfere a posse",
-      "summary": "`move(x)` entrega o recurso de `x` para outra variável, parâmetro ou retorno. Depois disso, `x` não pode mais ser usado. `return dono_local` entrega sozinho, sem precisar de `move`.",
+      "summary": "`move(x)` entrega o recurso de `x` para outra variável, parâmetro ou retorno. Depois disso, `x` não pode mais ser usado. `return dono_local` entrega sozinho, sem precisar de `move`. Antes de uma closure (`move (i: int) => xs[i]`), faz a closure virar dona do que captura.",
       "example": "struct Ponto { let x: int; let y: int; }\n\nfn main() {\n    let a = new Ponto(1, 2);\n    let b = move(a);\n    print(b.x);\n}",
       "doc": "guia/05-memoria.md#move-transferir-a-posse"
     },
@@ -171,8 +171,8 @@
     },
     "closure": {
       "title": "closure: função que leva dados junto",
-      "summary": "Leia em quatro partes: `own f: closure(int): int` (variável e tipo) `= closure [val k: int = k]` (capturas: o que a closure leva) `(x: int): int` (parâmetros) `{ ... };` (corpo). Não há captura automática: só o que está entre `[ ]` é visível no corpo.",
-      "example": "val bonus: int = 10;\nown somar_bonus: closure(int): int = closure [val bonus: int = bonus](x: int): int {\n    return x + bonus;\n};\nprint(somar_bonus(5));",
+      "summary": "Forma curta: `(x: int) => x + bonus` (\"recebe x, devolve x + bonus\"). O corpo captura sozinho o que usa: valores simples são copiados, recursos emprestados, e `move (x) => ...` transfere a posse. Os tipos vêm do destino (`aplicar(x => x * 2, 7)`), das anotações ou do corpo. Corpo em bloco: `(x: int): int => { ...; return ...; }`. O tipo `closure(int): int` aparece em parâmetros; `closure mut` pode alterar o que capturou. A forma longa `closure [val k: int = k](x: int): int { ... }` continua válida.",
+      "example": "val bonus = 10;\nlet somar_bonus = (x: int) => x + bonus;\nprint(somar_bonus(5));",
       "doc": "guia/08-closures.md"
     },
     "if": {

@@ -83,6 +83,24 @@
       "explanation": "Array<text> e HashMap<text, ...> guardam textos cuja memória o compilador não controla. Use chaves numéricas ou unicode::String."
     },
     {
+      "id": "e-deduzir-tipo",
+      "pattern": "não foi possível deduzir o tipo de ",
+      "explanation": "A closure curta não tem de onde tirar o tipo do parâmetro: ela não vai direto para um parâmetro com tipo e o parâmetro não tem anotação. Anote o parâmetro, como (x: int) => x + 1, ou escreva o tipo da variável: own f: closure(int): int = x => x + 1.",
+      "fixes": [
+        "annotate-closure-param"
+      ]
+    },
+    {
+      "id": "e-captura-fn",
+      "pattern": "destino exige fn sem capturas",
+      "explanation": "A função que recebe a closure pede fn(...), um tipo que não leva dados junto, mas o corpo usa uma variável de fora. Passe o valor como parâmetro em vez de capturá-lo, ou mude o parâmetro da função para closure(...)."
+    },
+    {
+      "id": "e-captura-self",
+      "pattern": "closure curta não captura self",
+      "explanation": "Uma closure curta não pode guardar um empréstimo do próprio objeto. Copie o valor para uma variável antes (val taxa = self.taxa;) e use a variável na closure."
+    },
+    {
       "id": "e-esperado",
       "pattern": "^esperado ",
       "explanation": "Erro de sintaxe. Confira a linha anterior (falta de ; costuma aparecer aqui), parênteses e chaves. Variantes de enum sem dados usam (): new Forma.Vazio()."

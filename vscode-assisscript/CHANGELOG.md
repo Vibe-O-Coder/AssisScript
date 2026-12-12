@@ -14,6 +14,10 @@
 - Passo a passo **Primeiros passos com AssisScript**.
 - Comando **AssisScript: Escolher capítulo do guia**; **Abrir guia da
   linguagem** abre o novo guia em `docs/guia`.
+- Sintaxe nova: closures curtas (`x => ...`, `move (x) => ...`) nos snippets
+  `closure`, `closurebloco` e `closuremut`, hover de `closure`/`mut`/`move`
+  atualizado, `mut nome: T` no snippet `fnmut`, explicações para os erros de
+  closure e correção rápida que anota o tipo do parâmetro.
 - Página da extensão em português, com tudo o que ela faz.
 - Configuração `assisscript.explainErrors`.
 - Textos do manifesto corrigidos ("Compilar e executar", "Arquivo de entrada").

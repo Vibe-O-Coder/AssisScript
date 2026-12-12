@@ -31,7 +31,6 @@ biblioteca padrão antiga.
 - Tire o tipo (`let p = new Ponto(1, 2);`) ou troque `let` por `own`. A correção
   rápida do VS Code faz a troca.
 - Texto como parâmetro: `fn f(nome: slice<byte>)`.
-- Parâmetro alterado só por métodos: `fn f(borrow mut lista: Array<int>)`.
 
 Veja o [capítulo 5](05-memoria.md).
 
@@ -142,6 +141,37 @@ textos cuja memória o compilador não controla.
 
 **Como corrigir:** use chaves numéricas, ou guarde o texto em
 `unicode::String`/coleções de `owned`. Veja [COLECOES.md](../COLECOES.md).
+
+<a id="e-deduzir-tipo"></a>
+## `não foi possível deduzir o tipo de x; escreva x: Tipo`
+
+**O que significa:** uma closure curta como `x => x + 1` foi criada sem nada
+que diga o tipo de `x`: ela não vai direto para um parâmetro com tipo, e o
+parâmetro não tem anotação.
+
+**Como corrigir:** anote o parâmetro (`(x: int) => x + 1`) ou escreva o tipo da
+variável (`own f: closure(int): int = x => x + 1;`). A correção rápida do VS
+Code insere a anotação. Veja o [capítulo 8](08-closures.md#de-onde-vêm-os-tipos).
+
+<a id="e-captura-fn"></a>
+## `closure curta captura k, mas o destino exige fn sem capturas`
+
+**O que significa:** a função que recebe a closure pede `fn(...)` ou
+`pure fn(...)`, um tipo que não leva dados junto, mas o corpo usa uma variável
+de fora (`k`).
+
+**Como corrigir:** passe o valor como parâmetro em vez de capturá-lo, ou mude o
+parâmetro da função que recebe para `closure(...)`. Veja o
+[capítulo 8](08-closures.md#com-funções-da-biblioteca).
+
+<a id="e-captura-self"></a>
+## `closure curta não captura self`
+
+**O que significa:** dentro de um método, uma closure curta usou `self`. Ela
+não pode guardar um empréstimo do próprio objeto.
+
+**Como corrigir:** copie o que precisa para uma variável antes
+(`val taxa = self.taxa;`) e use a variável na closure.
 
 <a id="e-esperado"></a>
 ## `esperado X; encontrado Y`

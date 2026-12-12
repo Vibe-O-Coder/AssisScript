@@ -69,6 +69,19 @@ function quickFixes(message, lines, line) {
                 const m = new RegExp(`^(\\s*)val(\\s+${name || '[A-Za-z_]\\w*'}\\s*:)`).exec(lines[i]);
                 if (m) { fixes.push({ title: `Declarar ${name || 'a variável'} com let (permite mudar)`, line: i, start: m[1].length, end: m[1].length + 3, text: 'let' }); break; }
             }
+        } else if (fix === 'annotate-closure-param') {
+            const name = /deduzir o tipo de ([A-Za-z_]\w*)/.exec(message)?.[1];
+            if (!name) continue;
+            // `(a, b) => ...`: annotate inside the list; bare `x => ...`: add the parentheses too.
+            const inList = new RegExp(`([(,]\\s*)${name}(\\s*)(?=[,)][^=]*=>|\\)\\s*=>)`).exec(text);
+            const bare = new RegExp(`(^|[^\\w(,\\s]\\s*|[=(,]\\s*)\\b${name}(\\s*)=>`).exec(text);
+            if (inList) {
+                const start = inList.index + inList[1].length;
+                fixes.push({ title: `Anotar ${name} como int (troque se for outro tipo)`, line, start, end: start + name.length, text: `${name}: int` });
+            } else if (bare) {
+                const start = bare.index + bare[1].length;
+                fixes.push({ title: `Anotar ${name} como int (troque se for outro tipo)`, line, start, end: start + name.length, text: `(${name}: int)` });
+            }
         } else if (fix === 'wrap-unsafe') {
             const indent = /^\s*/.exec(text)[0], body = text.slice(indent.length);
             if (body.trim()) fixes.push({ title: 'Envolver esta linha em unsafe { }', line, start: 0, end: text.length, text: `${indent}unsafe { ${body.trimEnd()} }` });

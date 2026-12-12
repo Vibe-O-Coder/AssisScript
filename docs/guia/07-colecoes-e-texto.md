@@ -28,9 +28,10 @@ fn main() {
 guardar recursos com dono, use `owned::OwnedArray<T>` (veja
 [COLECOES.md](../COLECOES.md)).
 
-Passe listas para funções normalmente: o parâmetro é um empréstimo. Para uma
-função que altera a lista com métodos (`push`, `clear`...), escreva
-`borrow mut lista: Array<int>`.
+Passe listas para funções normalmente: o parâmetro é um empréstimo. Se a
+função altera a lista com métodos (`push`, `clear`...), o compilador deduz o
+empréstimo exclusivo; escreva `mut lista: Array<int>` quando quiser deixar
+isso visível.
 
 ## HashMap<K, V>: dicionário
 

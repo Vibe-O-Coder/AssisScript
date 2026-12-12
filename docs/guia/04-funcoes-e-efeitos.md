@@ -132,6 +132,7 @@ fn main() {
 }
 ```
 
+Uma função curta também pode ser escrita no lugar: `aplicar(x => x + 1, 5)`.
 Funções globais não guardam estado. Para uma função que leva dados junto,
 use uma [closure](08-closures.md).
 
