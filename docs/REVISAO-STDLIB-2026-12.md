@@ -64,6 +64,17 @@ hex/Base64/percent-encoding e data civil ISO-8601/HTTP, todos da frente
 | P1 | Iteração de `HashMap` intrínseco em safe | Precisa do compilador (`keys()` não devolve `own`); `StringMap`/`OrderedMap` cobrem até lá. |
 | P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | O navegador vai precisar para busca e formulários. Exige tabelas geradas do Unicode. |
 
+## Conclusão da revisão (12 de dezembro de 2026)
+
+A revisão da linguagem e da stdlib está encerrada. Além da tabela acima, a
+linguagem ganhou `print` de `f64` em decimal, `HashMap<String, V>` e traits
+genéricos (`trait Comparavel<T>`, `<T: Comparavel<T>>`); ver
+`REVISAO-LINGUAGEM-2026-12.md`, item 8. Os dois itens restantes da stdlib
+(iteração de `HashMap` intrínseco em safe e maiúsculas/minúsculas fora do
+ASCII) e o último da linguagem (classes genéricas com `implements`) não
+bloqueiam programas comuns; ficam para quando o AssisBrowser precisar deles.
+A próxima frente é a reescrita SSA do gerador de código.
+
 ## Atritos de compilador vistos ao escrever a stdlib
 
 - Dentro de `unsafe { }`, `alloc<byte>(len(param_slice) + 1)` é recusado com
