@@ -835,6 +835,7 @@ static void generate(void){
         const unsigned candidates[]={3,12,13,14};
         if(optimize)for(int r=0;r<4;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==(int)candidates[r]){saved[saved_count++]=candidates[r];break;}
         uint32_t slots=(uint32_t)(f->slots+(f->owner?1:0));
+        if(optimize){inline_base=(int)slots;slots+=(uint32_t)backend_inline_words(f);}
         int caller_saved[4],caller_count=0;
         if(optimize&&!target_arm64)for(int r=8;r<12;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==r){caller_saved[caller_count++]=r;break;}
         uint32_t locals=(slots+saved_count+(unsigned)caller_count)*8;locals=(locals+15)&~15u;
