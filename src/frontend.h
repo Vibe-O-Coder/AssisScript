@@ -10,7 +10,7 @@ typedef struct { Token *t; DefId id; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use;Vec capture_roots; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use;Vec capture_roots;Token *literal; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
@@ -603,6 +603,9 @@ static Type expected_expr(Type expected,Node *n){
     if(n->kind==N_ARRAY)n->decl=expected;
     if(n->kind==N_NEW&&n->op==T_LAMBDA&&function_value(expected))n->decl=expected;
     Type actual=check_expr(n);
+    /* `val nome = "literal"` keeps its literal, so the name converts to
+     * slice<byte> exactly like the literal itself (static lifetime, no copy). */
+    if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_NAME&&n->var&&n->var->literal){n->kind=N_STR;n->t=n->var->literal;n->var=NULL;n->ty=type_str;}
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_STR){Node *literal=node(N_STR,n->t);n->kind=N_BUILTIN;n->op=T_UTF8;push(&n->items,literal);}
     else return actual;
     return check_expr(n);
@@ -1062,7 +1065,9 @@ static int check_statement(Node *n,bool scoped){
         if(n->immutable&&!inferred_ownership&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
         if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;
-        v->immutable=n->immutable;v->constant=n->op==T_CONST;v->last_use=inferred_ownership;declare(v);n->var=v;break;
+        v->immutable=n->immutable;v->constant=n->op==T_CONST;v->last_use=inferred_ownership;
+        if(v->immutable&&n->a->kind==N_STR&&equal_type(n->decl,type_str))v->literal=n->a->t;
+        declare(v);n->var=v;break;
     }
     case N_ASSIGN:{
         Type left=check_expr(n->a);if(!n->a->lvalue)error(n->t,"lado esquerdo não é uma posição gravável");

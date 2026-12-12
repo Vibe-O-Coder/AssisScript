@@ -13,22 +13,243 @@ fn abs(value: int): int { if (value < 0) { return -value; } return value; }
 // Compatibilidade com 2.x
 // Biblioteca padrão: mínimo, máximo, limite e value abs em int.
 /// Retorna o menor entre os dois inteiros (API legada de minimo).
-fn legacy_min(AssisAssis: int, AssisFodase: int): int {
-    if (AssisAssis < AssisFodase) { return AssisAssis; }
-    return AssisFodase;
+fn legacy_min(a: int, b: int): int {
+    if (a < b) { return a; }
+    return b;
 }
 /// Retorna o maior entre os dois inteiros (API legada de maximo).
-fn legacy_max(AssisAssis: int, AssisFodase: int): int {
-    if (AssisAssis > AssisFodase) { return AssisAssis; }
-    return AssisFodase;
+fn legacy_max(a: int, b: int): int {
+    if (a > b) { return a; }
+    return b;
 }
 /// Aplica maximo(valor, inferior) e minimo(resultado, superior), sem validar a ordem dos limites (API legada).
-fn legacy_clamp(AssisAssis: int, AssisFodase: int, FodaseAssis: int): int {
-    return legacy_min(legacy_max(AssisAssis, AssisFodase), FodaseAssis);
+fn legacy_clamp(value: int, inferior: int, superior: int): int {
+    return legacy_min(legacy_max(value, inferior), superior);
 }
 // O mínimo de 64 bits preserva o próprio value pela regra de overflow.
 /// Calcula valor absoluto com overflow modular; -2^63 permanece inalterado (API legada).
-fn legacy_abs(AssisAssis: int): int {
-    if (AssisAssis < 0) { return -AssisAssis; }
-    return AssisAssis;
+fn legacy_abs(value: int): int {
+    if (value < 0) { return -value; }
+    return value;
+}
+
+// ---------------------------------------------------------------------------
+// Inteiros: potência, divisores, sinal. Todas pure, O(log n) ou O(1).
+
+/// Sinal de value: -1, 0 ou 1.
+pure fn sign(value: int): int { if (value < 0) { return -1; } if (value > 0) { return 1; } return 0; }
+
+/// Máximo divisor comum (sempre >= 0). gcd(0, 0) = 0. Algoritmo de Euclides.
+pure fn gcd(a: int, b: int): int {
+    let x = abs(a); let y = abs(b);
+    while (y != 0) { val r = x % y; x = y; y = r; }
+    return x;
+}
+
+/// Mínimo múltiplo comum (>= 0). lcm(0, n) = 0. Overflow é modular.
+pure fn lcm(a: int, b: int): int {
+    if (a == 0 || b == 0) { return 0; }
+    return abs(a / gcd(a, b) * b);
+}
+
+/// base elevado a expoente, por quadrados sucessivos. Overflow é modular.
+/// Expoente negativo segue a divisão inteira: 1 para base 1, ±1 para base -1, 0 nos demais.
+pure fn pow_int(base: int, expoente: int): int {
+    if (expoente < 0) { if (base == 1) { return 1; } if (base == -1) { if (expoente % 2 == 0) { return 1; } return -1; } return 0; }
+    let resultado = 1; let b = base; let e = expoente;
+    while (e > 0) { if (e % 2 == 1) { resultado *= b; } e = e / 2; if (e > 0) { b *= b; } }
+    return resultado;
+}
+
+// ---------------------------------------------------------------------------
+// Ponto flutuante (f64). Escritas em AssisScript, sem libc. Precisão: sqrt,
+// floor, ceil, round e trunc são exatas; exp, ln, sin e cos têm erro relativo
+// típico abaixo de 1e-15 (sin/cos perdem precisão para |x| acima de ~1e9).
+
+const PI: f64 = 3.141592653589793;
+const TAU: f64 = 6.283185307179586;
+const E: f64 = 2.718281828459045;
+const LN2: f64 = 0.6931471805599453;
+
+/// Infinito positivo.
+pure fn infinity(): f64 { val zero = 0.0; return 1.0 / zero; }
+/// NaN (não é número).
+pure fn nan(): f64 { val zero = 0.0; return zero / zero; }
+/// true se x é NaN.
+pure fn is_nan(x: f64): bool { return x != x; }
+/// true se x é +infinito ou -infinito.
+pure fn is_infinite(x: f64): bool { return x == infinity() || x == -infinity(); }
+/// true se x não é NaN nem infinito.
+pure fn is_finite(x: f64): bool { return !is_nan(x) && !is_infinite(x); }
+
+/// Valor absoluto de f64.
+pure fn fabs(x: f64): f64 { if (x < 0.0) { return -x; } return x; }
+/// Menor entre dois f64 (se um for NaN, devolve o outro).
+pure fn fmin(a: f64, b: f64): f64 { if (is_nan(a)) { return b; } if (b < a) { return b; } return a; }
+/// Maior entre dois f64 (se um for NaN, devolve o outro).
+pure fn fmax(a: f64, b: f64): f64 { if (is_nan(a)) { return b; } if (b > a) { return b; } return a; }
+/// Restringe x ao intervalo [inferior, superior].
+pure fn fclamp(x: f64, inferior: f64, superior: f64): f64 { return fmin(fmax(x, inferior), superior); }
+
+/// Parte inteira, em direção a zero. Valores com |x| >= 2^52 já são inteiros.
+pure fn trunc(x: f64): f64 {
+    if (!(fabs(x) < 4503599627370496.0)) { return x; }
+    return f64(int(x));
+}
+/// Maior inteiro <= x.
+pure fn floor(x: f64): f64 { val t = trunc(x); if (t > x) { return t - 1.0; } return t; }
+/// Menor inteiro >= x.
+pure fn ceil(x: f64): f64 { val t = trunc(x); if (t < x) { return t + 1.0; } return t; }
+/// Arredonda para o inteiro mais próximo; meio vai para longe do zero (2.5 -> 3, -2.5 -> -3).
+pure fn round(x: f64): f64 {
+    if (!(fabs(x) < 4503599627370496.0)) { return x; }
+    val t = trunc(x); val resto = x - t;
+    if (resto >= 0.5) { return t + 1.0; }
+    if (resto <= -0.5) { return t - 1.0; }
+    return t;
+}
+
+/// Raiz quadrada. sqrt(x < 0) = NaN. Newton com escala por potências de 4.
+pure fn sqrt(x: f64): f64 {
+    if (is_nan(x) || x < 0.0) { return nan(); }
+    if (x == 0.0 || is_infinite(x)) { return x; }
+    let m = x; let escala = 1.0;
+    while (m > 4.0) { m = m / 4.0; escala = escala * 2.0; }
+    while (m < 0.25) { m = m * 4.0; escala = escala / 2.0; }
+    let y = (m + 1.0) / 2.0;
+    let i = 0;
+    while (i < 8) { y = (y + m / y) / 2.0; i++; }
+    val r = y * escala;
+    // Passo final com resíduo exato (produto de Dekker): r*r = p + e sem
+    // arredondamento, então a correção arredonda para o valor correto.
+    val c = 134217729.0 * r; val alto = c - (c - r); val baixo = r - alto;
+    val p = r * r; val e = ((alto * alto - p) + 2.0 * alto * baixo) + baixo * baixo;
+    return r - ((p - x) + e) / (2.0 * r);
+}
+
+/// x multiplicado por 2^k, sem perder subnormais no caminho.
+pure fn ldexp(x: f64, k: int): f64 {
+    let r = x; let n = k;
+    while (n > 0) { r = r * 2.0; n--; }
+    while (n < 0) { r = r / 2.0; n++; }
+    return r;
+}
+
+/// e elevado a x.
+pure fn exp(x: f64): f64 {
+    if (is_nan(x)) { return x; }
+    if (x > 709.782712893384) { return infinity(); }
+    if (x < -745.1332191019412) { return 0.0; }
+    val k = round(x / LN2);
+    // ln2 dividido em parte alta exata e parte baixa (Cody-Waite).
+    val r = (x - k * 0.6931471803691238) - k * 1.9082149292705877e-10;
+    let termo = 1.0; let soma = 1.0; let n = 1;
+    while (n < 22) { termo = termo * r / f64(n); soma = soma + termo; n++; }
+    return ldexp(soma, int(k));
+}
+
+/// Logaritmo natural. ln(0) = -infinito; ln(x < 0) = NaN.
+pure fn ln(x: f64): f64 {
+    if (is_nan(x) || x < 0.0) { return nan(); }
+    if (x == 0.0) { return -infinity(); }
+    if (is_infinite(x)) { return x; }
+    let m = x; let k = 0;
+    while (m >= 1.5) { m = m / 2.0; k++; }
+    while (m < 0.75) { m = m * 2.0; k--; }
+    val s = (m - 1.0) / (m + 1.0); val s2 = s * s;
+    let potencia = s; let soma = 0.0; let n = 1;
+    while (n < 60) { soma = soma + potencia / f64(n); potencia = potencia * s2; n += 2; }
+    return f64(k) * LN2 + 2.0 * soma;
+}
+/// Logaritmo na base 10.
+pure fn log10(x: f64): f64 { return ln(x) / 2.302585092994046; }
+/// Logaritmo na base 2.
+pure fn log2(x: f64): f64 { return ln(x) / LN2; }
+
+/// base elevado a expoente (f64). Expoente inteiro usa multiplicações exatas;
+/// base negativa com expoente fracionário dá NaN.
+pure fn pow(base: f64, expoente: f64): f64 {
+    if (expoente == 0.0) { return 1.0; }
+    if (is_nan(base) || is_nan(expoente)) { return nan(); }
+    if (trunc(expoente) == expoente && fabs(expoente) < 1048576.0) {
+        let e = int(fabs(expoente)); let b = base; let r = 1.0;
+        while (e > 0) { if (e % 2 == 1) { r = r * b; } e = e / 2; b = b * b; }
+        if (expoente < 0.0) { return 1.0 / r; }
+        return r;
+    }
+    if (base < 0.0) { return nan(); }
+    if (base == 0.0) { if (expoente > 0.0) { return 0.0; } return infinity(); }
+    return exp(expoente * ln(base));
+}
+
+pure fn sin_core(x: f64): f64 {
+    val x2 = x * x; let termo = x; let soma = x; let n = 1;
+    while (n < 12) { termo = -termo * x2 / f64((2 * n) * (2 * n + 1)); soma = soma + termo; n++; }
+    return soma;
+}
+pure fn cos_core(x: f64): f64 {
+    val x2 = x * x; let termo = 1.0; let soma = 1.0; let n = 1;
+    while (n < 12) { termo = -termo * x2 / f64((2 * n - 1) * (2 * n)); soma = soma + termo; n++; }
+    return soma;
+}
+/// Quadrante q em 0..3 e resto r em [-pi/4, pi/4] com x = q*pi/2 + r.
+pure fn quadrant(x: f64): int {
+    val q = round(x / (PI / 2.0));
+    return int(q - 4.0 * floor(q / 4.0));
+}
+pure fn quadrant_rest(x: f64): f64 {
+    val q = round(x / (PI / 2.0));
+    // pi/2 em parte alta e baixa para reduzir o erro de cancelamento.
+    return (x - q * 1.5707963267341256) - q * 6.077100506506192e-11;
+}
+/// Seno (radianos).
+pure fn sin(x: f64): f64 {
+    if (!is_finite(x)) { return nan(); }
+    val q = quadrant(x); val r = quadrant_rest(x);
+    if (q == 0) { return sin_core(r); }
+    if (q == 1) { return cos_core(r); }
+    if (q == 2) { return -sin_core(r); }
+    return -cos_core(r);
+}
+/// Cosseno (radianos).
+pure fn cos(x: f64): f64 {
+    if (!is_finite(x)) { return nan(); }
+    val q = quadrant(x); val r = quadrant_rest(x);
+    if (q == 0) { return cos_core(r); }
+    if (q == 1) { return -sin_core(r); }
+    if (q == 2) { return -cos_core(r); }
+    return sin_core(r);
+}
+/// Tangente (radianos).
+pure fn tan(x: f64): f64 { return sin(x) / cos(x); }
+
+/// Arco tangente, em (-pi/2, pi/2).
+pure fn atan(x: f64): f64 {
+    if (is_nan(x)) { return x; }
+    if (x < 0.0) { return -atan(-x); }
+    if (x < 1e-8) { return x; } // x^3/3 já está abaixo de meio ulp
+    if (x > 1.0) { return PI / 2.0 - atan(1.0 / x); }
+    // Duas reduções pela identidade atan(x) = 2 atan(x / (1 + sqrt(1 + x^2))).
+    val y = x / (1.0 + sqrt(1.0 + x * x));
+    val z = y / (1.0 + sqrt(1.0 + y * y));
+    val z2 = z * z; let potencia = z; let soma = 0.0; let n = 1; let sinal = 1.0;
+    while (n < 40) { soma = soma + sinal * potencia / f64(n); potencia = potencia * z2; sinal = -sinal; n += 2; }
+    return 4.0 * soma;
+}
+/// Ângulo de (x, y) em (-pi, pi].
+pure fn atan2(y: f64, x: f64): f64 {
+    if (is_nan(x) || is_nan(y)) { return nan(); }
+    if (x > 0.0) { return atan(y / x); }
+    if (x < 0.0) { if (y >= 0.0) { return atan(y / x) + PI; } return atan(y / x) - PI; }
+    if (y > 0.0) { return PI / 2.0; }
+    if (y < 0.0) { return -PI / 2.0; }
+    return 0.0;
+}
+/// Hipotenusa sqrt(x^2 + y^2) sem overflow intermediário.
+pure fn hypot(x: f64, y: f64): f64 {
+    val a = fabs(x); val b = fabs(y);
+    val maior = fmax(a, b); val menor = fmin(a, b);
+    if (maior == 0.0) { return 0.0; }
+    val q = menor / maior;
+    return maior * sqrt(1.0 + q * q);
 }

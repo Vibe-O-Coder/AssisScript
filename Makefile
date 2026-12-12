@@ -97,6 +97,10 @@ test-generics: bin/assis
 test-readability: bin/assis
 	python3 tests/test-readability.py
 
+.PHONY: test-stdlib-core
+test-stdlib-core: bin/assis
+	python3 tests/test-stdlib-core.py
+
 test-functions: bin/assis
 	python3 tests/test-functions.py
 

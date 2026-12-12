@@ -1,0 +1,129 @@
+namespace str;
+
+// Texto em código safe. Tudo aqui recebe `slice<byte>` emprestado: literais
+// ("abc") e unicode::String.as_slice() entram direto, sem cópia nem alocação.
+// Offsets e tamanhos são em bytes UTF-8. Recortes devolvidos (trim, piece)
+// emprestam do texto de entrada e valem enquanto ele valer.
+
+/// true se c é espaço ASCII: espaço, \t, \n, \r, \v ou \f.
+public pure fn is_space(c: byte): bool { return c == ' ' || (c >= 9 && c <= 13); }
+/// true se c é dígito ASCII 0-9.
+public pure fn is_digit(c: byte): bool { return c >= '0' && c <= '9'; }
+/// true se c é letra ASCII a-z ou A-Z.
+public pure fn is_alpha(c: byte): bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+/// true se c é letra ou dígito ASCII.
+public pure fn is_alnum(c: byte): bool { return is_alpha(c) || is_digit(c); }
+/// Letra ASCII em maiúscula; outros bytes (inclusive UTF-8) ficam iguais.
+public pure fn upper(c: byte): byte { if (c >= 'a' && c <= 'z') { return byte(int(c) - 32); } return c; }
+/// Letra ASCII em minúscula; outros bytes (inclusive UTF-8) ficam iguais.
+public pure fn lower(c: byte): byte { if (c >= 'A' && c <= 'Z') { return byte(int(c) + 32); } return c; }
+
+/// true se a e b têm os mesmos bytes. O(n).
+public safe fn equals(borrow a: slice<byte>, borrow b: slice<byte>): bool {
+    if (len(a) != len(b)) { return false; }
+    for (i in 0..len(a)) { if (a[i] != b[i]) { return false; } }
+    return true;
+}
+
+/// Como equals, ignorando maiúsculas/minúsculas ASCII.
+public safe fn equals_ignore_case(borrow a: slice<byte>, borrow b: slice<byte>): bool {
+    if (len(a) != len(b)) { return false; }
+    for (i in 0..len(a)) { if (lower(a[i]) != lower(b[i])) { return false; } }
+    return true;
+}
+
+/// Ordem byte a byte (igual à ordem de code points em UTF-8): -1, 0 ou 1.
+public safe fn compare(borrow a: slice<byte>, borrow b: slice<byte>): int {
+    let n = len(a); if (len(b) < n) { n = len(b); }
+    for (i in 0..n) {
+        if (a[i] < b[i]) { return -1; }
+        if (a[i] > b[i]) { return 1; }
+    }
+    if (len(a) < len(b)) { return -1; }
+    if (len(a) > len(b)) { return 1; }
+    return 0;
+}
+
+safe fn matches_at(borrow s: slice<byte>, borrow part: slice<byte>, start: int): bool {
+    if (start < 0 || len(part) > len(s) - start) { return false; }
+    for (i in 0..len(part)) { if (s[start + i] != part[i]) { return false; } }
+    return true;
+}
+
+/// true se s começa com prefix.
+public safe fn starts_with(borrow s: slice<byte>, borrow prefix: slice<byte>): bool { return matches_at(s, prefix, 0); }
+/// true se s termina com suffix.
+public safe fn ends_with(borrow s: slice<byte>, borrow suffix: slice<byte>): bool { return matches_at(s, suffix, len(s) - len(suffix)); }
+
+/// Primeiro offset >= start onde part aparece, ou -1. part vazio devolve start
+/// (se start <= len(s)). Pior caso O(n·m), sem alocação.
+public safe fn find_from(borrow s: slice<byte>, borrow part: slice<byte>, start: int): int {
+    if (start < 0 || start > len(s)) { return -1; }
+    if (len(part) == 0) { return start; }
+    val last = len(s) - len(part);
+    let i = start;
+    while (i <= last) {
+        if (s[i] == part[0] && matches_at(s, part, i)) { return i; }
+        i++;
+    }
+    return -1;
+}
+/// Primeiro offset de part em s, ou -1.
+public safe fn find(borrow s: slice<byte>, borrow part: slice<byte>): int { return find_from(s, part, 0); }
+/// Último offset de part em s, ou -1. part vazio devolve len(s).
+public safe fn find_last(borrow s: slice<byte>, borrow part: slice<byte>): int {
+    let i = len(s) - len(part);
+    while (i >= 0) { if (matches_at(s, part, i)) { return i; } i--; }
+    return -1;
+}
+/// true se part aparece em s.
+public safe fn contains(borrow s: slice<byte>, borrow part: slice<byte>): bool { return find(s, part) >= 0; }
+/// Quantas vezes part aparece em s, sem sobreposição. part vazio devolve 0.
+public safe fn count(borrow s: slice<byte>, borrow part: slice<byte>): int {
+    if (len(part) == 0) { return 0; }
+    let total = 0; let i = find(s, part);
+    while (i >= 0) { total++; i = find_from(s, part, i + len(part)); }
+    return total;
+}
+
+/// s sem espaços ASCII no começo.
+public safe fn trim_start(borrow s: slice<byte>): borrow(s) slice<byte> {
+    let a = 0;
+    while (a < len(s) && is_space(s[a])) { a++; }
+    return slice_of(s, a, len(s) - a);
+}
+/// s sem espaços ASCII no fim.
+public safe fn trim_end(borrow s: slice<byte>): borrow(s) slice<byte> {
+    let b = len(s);
+    while (b > 0 && is_space(s[b - 1])) { b--; }
+    return slice_of(s, 0, b);
+}
+/// s sem espaços ASCII nas duas pontas.
+public safe fn trim(borrow s: slice<byte>): borrow(s) slice<byte> {
+    let a = 0; let b = len(s);
+    while (a < b && is_space(s[a])) { a++; }
+    while (b > a && is_space(s[b - 1])) { b--; }
+    return slice_of(s, a, b - a);
+}
+
+/// Pedaço de um split: [start, start + count) e o cursor do próximo (-1 no fim).
+public value struct Piece { let start: int; let count: int; let next: int; }
+
+/// Próximo pedaço de s separado por sep, a partir do cursor (comece com 0).
+/// Separador vazio devolve o resto inteiro. Uso:
+///   let c = 0;
+///   while (c >= 0) { val p = str::split_next(linha, ",", c); ...str::piece(linha, p)...; c = p.next; }
+public safe fn split_next(borrow s: slice<byte>, borrow sep: slice<byte>, cursor: int): Piece {
+    if (cursor < 0 || cursor > len(s)) { return new Piece(len(s), 0, -1); }
+    if (len(sep) == 0) { return new Piece(cursor, len(s) - cursor, -1); }
+    val at = find_from(s, sep, cursor);
+    if (at < 0) { return new Piece(cursor, len(s) - cursor, -1); }
+    return new Piece(cursor, at - cursor, at + len(sep));
+}
+/// Recorte de s descrito por p.
+public safe fn piece(borrow s: slice<byte>, p: Piece): borrow(s) slice<byte> { return slice_of(s, p.start, p.count); }
+/// Número de pedaços que split_next produziria (sempre >= 1).
+public safe fn count_pieces(borrow s: slice<byte>, borrow sep: slice<byte>): int {
+    if (len(sep) == 0) { return 1; }
+    return count(s, sep) + 1;
+}
