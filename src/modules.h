@@ -165,12 +165,16 @@ static void load_prelude(Vec *out){
         }
     }
     if(!wanted||own_string)return;
-    const char *names[]={"std/unicode.assis","std/owned.assis","std/fmt.assis"};
+    const char *names[]={"std/unicode.assis","std/owned.assis","std/fmt.assis"},*spaces[]={"unicode","owned","fmt"};
     Vec prelude={0};
     for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+        /* A copy of the module already in the program (another stdlib path,
+         * e.g. a test that checks stdlib/unicode.assis itself) wins. */
+        bool present=false;for(int k=0;k+1<out->n;k++){Token *a=out->v[k],*b=out->v[k+1];if(a->kind==T_NAMESPACE&&b->kind==T_ID&&same(b->text,spaces[i]))present=true;}
+        if(present)continue;
         char *dir=path_join(compiler_directory,"../stdlib"),*found=module_candidate(dir,names[i]+4);free(dir);
         if(!found){dir=path_join(compiler_directory,"../share/assisscript/stdlib");found=module_candidate(dir,names[i]+4);free(dir);}
-        if(!found){if(i==0)return;continue;}
+        if(!found){if(i==0&&!prelude.n)return;continue;}
         Token *where=out->v[0];load_module(found,where,false,&prelude,1);free(found);
     }
     prelude_string_loaded=true;prelude_tokens=prelude.n;
