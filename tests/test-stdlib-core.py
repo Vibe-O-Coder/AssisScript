@@ -88,6 +88,89 @@ class StdlibCore(unittest.TestCase):
                       'não é possível usar text como slice<byte>')
 
 
+    def test_fmt_shortest_and_fixed_match_python(self):
+        import random
+        rng = random.Random(7)
+        values = [rng.uniform(-1000, 1000) for _ in range(60)]
+        values += [10 ** rng.uniform(-320, 308) * rng.choice([1, -1]) for _ in range(60)]
+        values += [0.1, 0.5, 1.5, 2.5, 0.125, 0.05, 99.995, 1e21, 1e-7, 5e-324, 1.7976931348623157e308]
+        places = [rng.randint(0, 6) for _ in values]
+        body = ''.join(f' s.clear(); fmt::append_f64(s, {v!r}); print(s); s.clear(); fmt::append_fixed(s, {v!r}, {p}); print(s);'
+                       for v, p in zip(values, places))
+        file = self.source('import "std/fmt.assis";\nimport "std/unicode.assis";\nfn main() { let s = new unicode::String();' + body + ' }')
+        result = self.invoke('run', file)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.split('\n')
+        for i, (v, p) in enumerate(zip(values, places)):
+            shortest, fixed = lines[2 * i], lines[2 * i + 1]
+            with self.subTest(value=v, places=p):
+                self.assertEqual(float(shortest), v)
+                digits = lambda t: len(t.lstrip('-').split('e')[0].replace('.', '').strip('0'))
+                self.assertEqual(digits(shortest), digits(repr(v)))
+                if abs(v) < 1e21:
+                    expected = f'{v:.{p}f}'
+                    if expected.startswith('-') and float(expected) == 0:
+                        expected = expected[1:]
+                    self.assertEqual(fixed, expected)
+
+    def test_fmt_special_values_and_padding(self):
+        self.accepted('import "std/fmt.assis";\nimport "std/math.assis";\nimport "std/unicode.assis";\n'
+                      'fn main() { let s = new unicode::String();'
+                      ' fmt::append_f64(s, nan()); s.append(" "); fmt::append_f64(s, infinity()); s.append(" "); fmt::append_f64(s, -infinity());'
+                      ' s.append(" "); fmt::append_f64(s, 0.0); s.append(" "); fmt::append_f64(s, 100.0); s.append(" "); fmt::append_f64(s, 1e21);'
+                      ' s.append(" ["); fmt::append_padded(s, 42, 5, \' \'); s.append("] ["); fmt::append_padded(s, -42, 6, \'0\'); s.append("]");'
+                      ' print(s); own t = fmt::f64_text(2.0 / 3.0); print(t); }',
+                      'NaN inf -inf 0 100 1e+21 [   42] [-00042]\n0.6666666666666666\n')
+
+    def test_io_lines_arguments_and_environment(self):
+        import os
+        file = self.source('import "std/io.assis";\nimport "std/unicode.assis";\n'
+                           'fn main() { let s = new unicode::String(); print(io::argc());'
+                           ' if (io::argv(1, s)) { print("arg", s); } print(io::argv(9, s));'
+                           ' print(io::env("ASSIS_IO_TESTE", s), s); print(io::env("ASSIS_IO_NAO_EXISTE", s)); print(io::env("A=B", s));'
+                           ' let n = 0; while (io::read_line(s)) { n++; print(n, s); } }')
+        program = self.temp / 'io-program'
+        built = self.invoke('build', file, '-o', program)
+        self.assertEqual(built.returncode, 0, built.stderr)
+        result = subprocess.run([str(program), 'primeiro', 'segundo'], input='um\r\ndois\n\ntres', capture_output=True, text=True,
+                                encoding='utf-8', env={**os.environ, 'ASSIS_IO_TESTE': 'olá mundo'}, timeout=30)
+        import sys
+        environment = 'false \n' if sys.platform == 'darwin' else 'true olá mundo\n'  # env ainda não existe no macOS
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, '3\narg primeiro\nfalse\n' + environment + 'false\nfalse\n1 um\n2 dois\n3 \n4 tres\n'))
+        for target in ('windows-x64', 'linux-arm64', 'macos-arm64'):
+            with self.subTest(target=target):
+                cross = self.invoke('build', file, '--target', target, '-o', self.temp / f'io-{target}')
+                self.assertEqual(cross.returncode, 0, cross.stderr)
+
+    def test_list_operations(self):
+        self.accepted('import "std/list.assis";\n'
+                      'fn main() { let xs = [5, 3, 9, 1, 3, 7];'
+                      ' print(list::index_of(xs, 3), list::last_index_of(xs, 3), list::count(xs, 3), list::sum(xs), list::min_index(xs), list::max_index(xs));'
+                      ' list::sort(xs); print(xs[0], xs[1], xs[2], xs[5], list::is_sorted(xs), list::binary_search(xs, 7), list::binary_search(xs, 4));'
+                      ' list::sort_by(xs, (a, b) => a > b); print(xs[0], xs[5]);'
+                      ' list::sort(xs); print(list::dedup(xs), len(xs)); list::reverse(xs); print(xs[0]);'
+                      ' let vazia = new Array<int>(); list::sort(vazia); print(list::min_index(vazia), list::binary_search(vazia, 1));'
+                      ' let fs = [0.5, -1.5, 2.0]; list::sort(fs); print(list::min_index(fs), list::sum_f64(fs) == 1.0); }',
+                      '1 4 2 28 3 2\n1 3 3 9 true 4 -1\n9 1\n5 5\n9\n-1 -1\n0 true\n')
+
+
+    def test_fs_text_files(self):
+        folder = self.temp / 'fs'
+        folder.mkdir(exist_ok=True)
+        (folder / 'big.txt').write_text('aé✓😀' * 30001, encoding='utf-8')
+        (folder / 'bad.txt').write_bytes(b'abc\xff')
+        root = str(folder).replace('\\', '/')
+        self.accepted('import "std/fs.assis";\nimport "std/unicode.assis";\n'
+                      f'fn main() {{ val caminho = "{root}/saida.txt"; val outro = "{root}/saida2.txt";'
+                      ' print(fs::write_text(caminho, "olá\\n"), fs::append_text(caminho, "mundo ✓\\n"), fs::exists(caminho));'
+                      ' let s = new unicode::String(); print(fs::read_text(caminho, s), s.size()); print(s);'
+                      ' print(fs::rename(caminho, outro), fs::exists(caminho), fs::remove(outro), fs::exists(outro));'
+                      f' print(fs::read_text("{root}/nao-existe.txt", s), fs::error() > 0);'
+                      f' print(fs::read_text("{root}/big.txt", s), s.size(), fs::read_text("{root}/bad.txt", s)); }}',
+                      'true true true\ntrue 15\nolá\nmundo ✓\n\ntrue false true false\nfalse true\ntrue 300010 false\n')
+
+
 if __name__ == '__main__':
     program = unittest.main(exit=False, verbosity=2)
     print(f'ASSIS stdlib core: {base.INVOCATIONS} invocações; {base.COMPILER}')

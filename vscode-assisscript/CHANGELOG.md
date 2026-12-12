@@ -8,6 +8,13 @@
   `date` vem dos comentários `///` dos fontes; o guia (capítulo 7 e
   referência rápida) ganhou as seções correspondentes.
 
+## Revisão da linguagem (dezembro de 2026): controle de fluxo
+
+- Hover e autocompletar de `if`, `match` e `defer` explicam `if` como valor,
+  `match` por valor (listas, intervalos, `_`) e `defer` com qualquer instrução.
+- Snippets novos: `matchv` (match por valor), `ifv` (if como valor) e `defer`.
+- Erros do operador `?` ganham explicação e link para os erros comuns.
+
 ## 3.3.0-alpha.17 (continuação de documentação)
 
 - Hover de palavras-chave com explicação simples, exemplo que compila,

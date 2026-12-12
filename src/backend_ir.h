@@ -5,7 +5,7 @@ enum { BV_SCALAR,BV_CONSTANT,BV_STRING,BV_LOCAL,BV_SELF,BV_FUNCTION,
     BV_ADDR_LOCAL,BV_ADDR_FIELD,BV_ADDR_INDEX,BV_ADDR_DEREF,BV_LOAD,BV_TAKE,
     BV_UNARY,BV_BINARY,BV_CAST,BV_CALL,BV_CONSTRUCT,BV_ARRAY,BV_TYPE_TEST,
     BV_DOWNCAST,BV_STRING_INDEX,BV_UTF8,BV_SLICE,BV_ALLOC,BV_LENGTH,
-    BV_ASSERT,BV_NONNULL,BV_REINTERPRET,BV_RUNTIME,BV_MATERIALIZE };
+    BV_ASSERT,BV_NONNULL,BV_REINTERPRET,BV_RUNTIME,BV_MATERIALIZE,BV_COND };
 enum { BC_DIRECT,BC_VIRTUAL,BC_SUPER,BC_INDIRECT,BC_CLOSURE };
 enum { BM_RAW,BM_BUFFER,BM_SLICE,BM_COLLECTION };
 typedef struct BackendValue BackendValue;
@@ -86,6 +86,7 @@ static BackendValue *backend_value(Node *n){
         if(n->op=='*')return backend_materialize(backend_load(backend_address(n),n->ty,n->t,false),n->temp);
         v->kind=BV_UNARY;v->op=n->op;v->a=backend_value(n->a);break;
     case N_BINARY:v->kind=BV_BINARY;v->op=n->op;v->a=backend_value(n->a);v->b=backend_value(n->b);break;
+    case N_COND:v->kind=BV_COND;v->a=backend_value(n->a);v->b=backend_value(n->b);v->c=backend_value(n->c);break;
     case N_CALL:
         v->kind=BV_CALL;v->callee=n->fn;
         if(n->fn&&n->fn->owner){v->mode=n->op==T_SUPER?BC_SUPER:BC_VIRTUAL;v->offset=n->slot;v->a=backend_value(n->a->a);}
@@ -258,7 +259,7 @@ static void discard_backend_ast(Node *n){
 }
 static void discard_frontend_ast(void){for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];discard_backend_ast(f->body);f->body=NULL;}}
 static const char *backend_value_name(int kind){
-    static const char *names[]={"scalar","constant","string","local","self","function-address","address-local","address-field","address-index","address-deref","load","take","unary","binary","cast","call","construct","array-init","type-test","downcast","string-index","utf8-slice","slice","allocate","length","assert","nonnull","reinterpret","runtime","materialize"};
+    static const char *names[]={"scalar","constant","string","local","self","function-address","address-local","address-field","address-index","address-deref","load","take","unary","binary","cast","call","construct","array-init","type-test","downcast","string-index","utf8-slice","slice","allocate","length","assert","nonnull","reinterpret","runtime","materialize","select"};
     if(kind<0||(size_t)kind>=sizeof(names)/sizeof(*names))fatal("IR: nome de valor inválido");return names[kind];
 }
 static const char *backend_instruction_name(int kind){

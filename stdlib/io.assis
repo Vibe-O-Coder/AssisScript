@@ -1,0 +1,107 @@
+namespace io;
+
+import "std/unicode.assis";
+
+// Entrada e ambiente do programa, em código safe. Os textos chegam num
+// unicode::String do chamador (o dono), que é limpo antes de receber o valor.
+// Para ler muitas linhas depressa, use cli::Stdin (leitura em blocos).
+
+/// Lê uma linha de stdin para out, sem o \n (e sem o \r de \r\n).
+/// Devolve false no fim da entrada sem nenhum byte lido, ou em erro de leitura.
+/// Lê um byte por chamada ao sistema: simples, mas lento para arquivos grandes.
+public safe fn read_line(borrow mut out: unicode::String): bool {
+    out.clear();
+    own byte_buffer: *byte = alloc<byte>(1);
+    let any = false;
+    while (true) {
+        val got = read_bytes(byte_buffer, 1);
+        if (got < 0) { return false; }
+        if (got == 0) { return any; }
+        any = true;
+        if (byte_buffer[0] == '\n') { break; }
+        if (!out.append(slice_of(byte_buffer, 0, 1))) { return false; }
+    }
+    val size = out.size();
+    if (size > 0 && out.as_slice()[size - 1] == '\r') {
+        own keep: *byte = alloc<byte>(size - 1);
+        for (i in 0..size - 1) { keep[i] = out.as_slice()[i]; }
+        out.clear();
+        return out.append(slice_of(keep, 0, size - 1));
+    }
+    return true;
+}
+
+/// Número de argumentos da linha de comando, contando o nome do programa (índice 0).
+public safe fn argc(): int { return arg_count(); }
+
+/// Copia o argumento indice (0 = programa) para out. false se o índice não existe.
+public safe fn argv(indice: int, borrow mut out: unicode::String): bool {
+    out.clear();
+    if (indice < 0 || indice >= arg_count()) { return false; }
+    val n = arg_size(indice);
+    if (n < 0 || n == 0x7fff_ffff_ffff_ffff) { return false; }
+    own data: *byte = alloc<byte>(n + 1);
+    if (arg_copy(indice, data, n + 1) != n) { return false; }
+    return out.append(slice_of(data, 0, n));
+}
+
+platform("linux") {
+    extern("libc.so.6","unused.dll","getenv") fn c_getenv(borrow name:*byte):text;
+    extern("libc.so.6","unused.dll","getenv") fn c_getenv_address(borrow name:*byte):u64;
+    /// Valor da variável de ambiente nome em out. false se não existe.
+    public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool {
+        out.clear();
+        own name: *byte = alloc<byte>(len(nome) + 1);
+        for (i in 0..len(nome)) { if (nome[i] == 0 || nome[i] == '=') { return false; } name[i] = nome[i]; }
+        name[len(nome)] = byte(0);
+        let size = -1;
+        unsafe { if (c_getenv_address(name) != u64(0)) { size = len(c_getenv(name)); } }
+        if (size < 0) { return false; }
+        own copy: *byte = alloc<byte>(size);
+        unsafe {
+            let raw: *byte = bytes(c_getenv(name));
+            for (i in 0..size) { copy[i] = raw[i]; }
+        }
+        return out.append(slice_of(copy, 0, size));
+    }
+}
+platform("windows-x64") {
+    extern("unused.so","KERNEL32.dll","GetEnvironmentVariableW") fn c_getenv(borrow name:*u16,borrow mut value:*u16,size:u32):u32;
+    extern("unused.so","KERNEL32.dll","MultiByteToWideChar") fn wide(page:u32,flags:u32,borrow input:*byte,size:i32,borrow mut output:*u16,capacity:i32):i32;
+    extern("unused.so","KERNEL32.dll","WideCharToMultiByte") fn narrow(page:u32,flags:u32,borrow input:*u16,size:i32,borrow mut output:*byte,capacity:i32,default_char:u64,used:u64):i32;
+    /// Valor da variável de ambiente nome em out. false se não existe.
+    public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool {
+        out.clear();
+        if (len(nome) == 0) { return false; }
+        own name: *byte = alloc<byte>(len(nome));
+        for (i in 0..len(nome)) { if (nome[i] == 0 || nome[i] == '=') { return false; } name[i] = nome[i]; }
+        own name16: *u16 = alloc<u16>(len(nome) + 1);
+        own probe: *u16 = alloc<u16>(1);
+        let needed = 0;
+        unsafe {
+            val units = wide(u32(65001), u32(8), name, i32(len(nome)), name16, i32(len(nome)));
+            if (units <= i32(0)) { return false; }
+            name16[int(units)] = u16(0);
+            needed = int(c_getenv(name16, probe, u32(1)));
+        }
+        if (needed == 0) { return false; }
+        own value16: *u16 = alloc<u16>(needed);
+        let got = 0; let encoded_size = 0;
+        unsafe {
+            got = int(c_getenv(name16, value16, u32(needed)));
+            if (got >= needed) { return false; }
+            if (got > 0) { encoded_size = int(narrow(u32(65001), u32(0), value16, i32(got), name, i32(0), u64(0), u64(0))); }
+        }
+        if (got == 0) { return true; }
+        if (encoded_size <= 0) { return false; }
+        own encoded: *byte = alloc<byte>(encoded_size);
+        let written = 0;
+        unsafe { written = int(narrow(u32(65001), u32(0), value16, i32(got), encoded, i32(encoded_size), u64(0), u64(0))); }
+        if (written != encoded_size) { return false; }
+        return out.append(slice_of(encoded, 0, encoded_size));
+    }
+}
+platform("macos") {
+    /// Ainda não disponível no macOS: sempre false.
+    public safe fn env(borrow nome: slice<byte>, borrow mut out: unicode::String): bool { out.clear(); return false; }
+}

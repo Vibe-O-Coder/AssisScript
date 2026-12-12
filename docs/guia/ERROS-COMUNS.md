@@ -109,6 +109,25 @@ tentou mudar seu valor.
 **Como corrigir:** declare com `let` se ela precisa mudar. A correção rápida
 faz a troca.
 
+<a id="e-interrogacao-retorno"></a>
+## `? devolve o Err cedo, então a função precisa devolver Result`
+
+**O que significa:** o `?` sai da função devolvendo o erro (ou o `None`). Para
+isso, a própria função precisa devolver `Result` com o mesmo tipo de erro (ou
+`Option`). Em `fn main()`, que não devolve nada, não há para onde mandar o erro.
+
+**Como corrigir:** mude o tipo de retorno da função ou trate o caso com
+`match (valor) { Ok(v) { ... } Err(e) { ... } }`.
+
+<a id="e-interrogacao-lugar"></a>
+## `? não pode ser usado aqui`
+
+**O que significa:** o `?` é calculado antes do resto da instrução. Em uma
+condição de `while`/`for`, em `else if`, depois de `&&`/`||`, dentro de `if`
+como valor ou numa closure curta, isso mudaria quando (ou quantas vezes) ele roda.
+
+**Como corrigir:** guarde o valor numa variável antes: `val n = ler()?;` e use `n`.
+
 <a id="e-bool"></a>
 ## `condição deve ser bool`
 
