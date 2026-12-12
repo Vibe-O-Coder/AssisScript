@@ -234,6 +234,32 @@ static void check_template_purity(Node *n){
     check_template_purity(n->a);check_template_purity(n->b);check_template_purity(n->c);check_template_purity(n->step);
     for(int i=0;i<n->items.n;i++)check_template_purity(n->items.v[i]);
 }
+/* Resolves every class/function queued since the last call. Runs to a fixed
+ * point because resolving a body may instantiate more generics and collections.
+ * Also used by inferred generic calls, which instantiate during checking. */
+static int pending_class_cursor,pending_function_cursor;
+static void prepare_pending(void){
+    int class_cursor=pending_class_cursor,function_cursor=pending_function_cursor;
+    do{
+        while(class_cursor<classes.n){Class *c=classes.v[class_cursor++];
+            instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;specialization_expansion=c->expansion;
+            if(c->base_name){
+                if(c->base_type.kind==TY_OBJ&&!find_class(c->base_type.name)&&!find_generic_class(c->base_type.name))error(c->base_name,"classe base desconhecida");
+                c->base_type=resolve_type(c->base_type,(Vec){0},(Vec){0},c->base_name);c->base=find_class(c->base_type.name);
+            }
+            for(int j=0;j<c->own_fields.n;j++){Field *field=c->own_fields.v[j];field->ty=resolve_type(field->ty,(Vec){0},(Vec){0},field->t);}
+            for(int j=0;j<c->variants.n;j++){Variant *v=c->variants.v[j];for(int k=0;k<v->fields.n;k++){Field *field=v->fields.v[k];field->ty=resolve_type(field->ty,(Vec){0},(Vec){0},field->t);}}
+        }
+        while(function_cursor<all_functions.n){Function *f=all_functions.v[function_cursor++];
+            instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;specialization_expansion=f->expansion;
+            f->result=resolve_type(f->result,(Vec){0},(Vec){0},f->t);
+            for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];v->ty=resolve_type(v->ty,(Vec){0},(Vec){0},v->t);}
+            resolve_node(f->body,f);
+        }
+        instantiation_site=NULL;specialization_expansion=0;prepare_collections();
+    }while(class_cursor<classes.n||function_cursor<all_functions.n);
+    pending_class_cursor=class_cursor;pending_function_cursor=function_cursor;
+}
 static void prepare_generics(void){
     /* Module names were bound to declarations before this pass. Generated
      * symbols are backend names only; cache keys remain definition identities. */
@@ -256,25 +282,7 @@ static void prepare_generics(void){
             check_template_purity(f->body);
         }
     }
-    int class_cursor=0,function_cursor=0;
-    do{
-        while(class_cursor<classes.n){Class *c=classes.v[class_cursor++];
-            instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;specialization_expansion=c->expansion;
-            if(c->base_name){
-                if(c->base_type.kind==TY_OBJ&&!find_class(c->base_type.name)&&!find_generic_class(c->base_type.name))error(c->base_name,"classe base desconhecida");
-                c->base_type=resolve_type(c->base_type,(Vec){0},(Vec){0},c->base_name);c->base=find_class(c->base_type.name);
-            }
-            for(int j=0;j<c->own_fields.n;j++){Field *field=c->own_fields.v[j];field->ty=resolve_type(field->ty,(Vec){0},(Vec){0},field->t);}
-            for(int j=0;j<c->variants.n;j++){Variant *v=c->variants.v[j];for(int k=0;k<v->fields.n;k++){Field *field=v->fields.v[k];field->ty=resolve_type(field->ty,(Vec){0},(Vec){0},field->t);}}
-        }
-        while(function_cursor<all_functions.n){Function *f=all_functions.v[function_cursor++];
-            instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;specialization_expansion=f->expansion;
-            f->result=resolve_type(f->result,(Vec){0},(Vec){0},f->t);
-            for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];v->ty=resolve_type(v->ty,(Vec){0},(Vec){0},v->t);}
-            resolve_node(f->body,f);
-        }
-        instantiation_site=NULL;specialization_expansion=0;prepare_collections();
-    }while(class_cursor<classes.n||function_cursor<all_functions.n);
+    prepare_pending();
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;signature(f);}
     instantiation_site=NULL;
 }

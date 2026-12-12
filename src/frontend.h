@@ -538,6 +538,65 @@ static Type binary_type(Type a,Type b,int op,Token *t){
     else if(numeric(a)&&numeric(b))return type_i64;
     error(t,"operação incompatível entre %s e %s",type_name(a),type_name(b));
 }
+/* Generic calls without ::<...>: each type parameter is read off the argument
+ * types, then the instance is created on the spot (the same queue the prepare
+ * pass uses), signed and laid out before its body is checked later in check(). */
+static void infer_unify(Vec *params,Type *slots,bool *set,Type p,Type a){
+    if(p.kind==TY_VAR){
+        if(a.depth<p.depth||equal_type(a,type_null))return;
+        for(int i=0;i<params->n;i++){TypeParameter *tp=params->v[i];if(tp->id==p.ref->definition){if(!set[i]){slots[i]=a;slots[i].depth-=p.depth;set[i]=true;}return;}}
+        return;
+    }
+    if(p.depth!=a.depth)return;
+    if(p.kind==TY_APPLY&&p.ref){
+        if(same(p.name,"Array")||same(p.name,"HashMap")){
+            Collection *c=collection_of(a);if(!c||c->map!=same(p.name,"HashMap"))return;
+            if(p.ref->arguments.n>0)infer_unify(params,slots,set,*(Type*)p.ref->arguments.v[0],c->key);
+            if(c->map&&p.ref->arguments.n>1)infer_unify(params,slots,set,*(Type*)p.ref->arguments.v[1],c->value);
+            return;
+        }
+        if(a.kind!=TY_OBJ)return;Class *c=find_class(a.name);
+        if(!c||!c->generic||!same(c->generic->t->text,p.name))return;
+        for(int i=0;i<p.ref->arguments.n&&i<c->type_args.n;i++)infer_unify(params,slots,set,*(Type*)p.ref->arguments.v[i],*(Type*)c->type_args.v[i]);
+        return;
+    }
+    if((p.kind==TY_FN&&a.kind==TY_FN)||(p.kind==TY_SLICE&&a.kind==TY_SLICE)){
+        for(int i=0;i<p.ref->arguments.n&&i<a.ref->arguments.n;i++)infer_unify(params,slots,set,*(Type*)p.ref->arguments.v[i],*(Type*)a.ref->arguments.v[i]);
+        if(p.kind==TY_FN&&p.ref->result&&a.ref->result)infer_unify(params,slots,set,*p.ref->result,*a.ref->result);
+    }
+}
+static bool mentions_type_var(Type t){
+    if(t.kind==TY_VAR)return true;
+    if((t.kind==TY_APPLY||t.kind==TY_FN||t.kind==TY_SLICE)&&t.ref){
+        for(int i=0;i<t.ref->arguments.n;i++)if(mentions_type_var(*(Type*)t.ref->arguments.v[i]))return true;
+        if(t.kind==TY_FN&&t.ref->result&&mentions_type_var(*t.ref->result))return true;
+    }
+    return false;
+}
+static Function *infer_generic_call(Function *generic,Node *call){
+    Token *name=call->a->t;
+    if(call->items.n!=generic->params.n)error(call->t,"esperados %d argumentos; recebidos %d",generic->params.n,call->items.n);
+    int n=generic->type_params.n;Type *slots=mem(sizeof(Type)*(size_t)(n?n:1));bool *set=mem(sizeof(bool)*(size_t)(n?n:1));
+    for(int i=0;i<call->items.n;i++){
+        Type p=((Var*)generic->params.v[i])->ty;Node *arg=call->items.v[i];
+        if(!mentions_type_var(p)||arg->kind==N_ARRAY||arg->kind==N_NULL)continue;
+        infer_unify(&generic->type_params,slots,set,p,check_expr(arg));
+    }
+    Vec arguments={0};
+    for(int i=0;i<n;i++){
+        TypeParameter *tp=generic->type_params.v[i];
+        if(!set[i])error(name,"não foi possível deduzir %s em %s; escreva %s::<...>",tp->t->text,name->text,name->text);
+        push(&arguments,type_copy(slots[i]));
+    }
+    int classes_before=classes.n,functions_before=all_functions.n,expansion=specialization_expansion;
+    Token *site=instantiation_site;const char *site_name=instantiation_name;
+    Function *f=instantiate_function(generic,arguments,name,checking);
+    prepare_pending();
+    for(int i=functions_before;i<all_functions.n;i++){Function *g=all_functions.v[i];instantiation_site=g->site;instantiation_name=g->generic?g->generic->t->text:NULL;signature(g);}
+    for(int i=classes_before;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}
+    instantiation_site=site;instantiation_name=site_name;specialization_expansion=expansion;
+    return f;
+}
 static Type check_expr(Node *n){
     if(++check_depth>MAX_NEST)error(n->t,"expressão aninhada demais");
     if(n->kind==N_NAME&&!lookup(n->t->text)){
@@ -588,6 +647,10 @@ static Type check_expr(Node *n){
     }
     case N_CALL:{
         Function *f=NULL;
+        if(n->a->kind==N_NAME&&!n->a->specialized&&!n->a->fn&&!lookup(n->a->t->text)&&!find_fn(n->a->t->text)){
+            Function *generic=find_generic_function(n->a->t->text);
+            if(generic)n->a->fn=infer_generic_call(generic,n);
+        }
         if(n->a->kind==N_NAME&&!lookup(n->a->t->text)&&!n->a->fn&&!find_fn(n->a->t->text)&&!find_generic_function(n->a->t->text)&&!(checking->owner&&checking->owner->closure&&find_field(checking->owner,n->a->t->text)))error(n->t,"função desconhecida: %s",n->a->t->text);
         if(n->a->kind==N_MEMBER){
             a=check_expr(n->a->a);if(!object(a))error(n->t,"chamada de método exige um objeto");

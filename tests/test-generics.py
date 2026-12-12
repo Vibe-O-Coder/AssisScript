@@ -61,7 +61,7 @@ class Generics(unittest.TestCase):
 
     def test_arity_explicit_arguments_and_invalid_declarations(self):
         for code, message in [
-            ('fn f<T>(v:T):T{return v;}' + main('print(f(1));'), 'explícitos'),
+            ('fn f<T>():int{return 0;}' + main('print(f());'), 'não foi possível deduzir T'),
             ('fn f<T>(v:T):T{return v;}' + main('print(f::<int,bool>(1));'), 'argumentos de tipo'),
             ('fn f(v:int):int{return v;}' + main('print(f::<int>(1));'), 'não genérica'),
             ('struct C<T>{let v:T;}' + main('let c:C=new C<int>(1);'), 'exige argumentos de tipo'),
@@ -75,6 +75,11 @@ class Generics(unittest.TestCase):
         ]:
             with self.subTest(code=code):
                 self.rejected(code, message)
+
+    def test_type_arguments_are_inferred_from_call_arguments(self):
+        self.accepted('fn f<T>(v:T):T{return v;}' + main('print(f(1));'), '1\n')
+        self.accepted('fn second<A,B>(a:A,b:B):B{return b;}' + main('print(second(1,true));print(second(true,7));'), 'true\n7\n')
+        self.accepted('struct Box<T>{let v:T;}fn open<T>(b:Box<T>):T{return b.v;}' + main('let b:Box<int>=new Box<int>(5);print(open(b));free(b);'), '5\n')
 
     def test_private_access_does_not_gain_callers_authority(self):
         self.rejected('class Segredo{private let value:int;fn ler():int{return espiar::<Segredo>(self);}}'
