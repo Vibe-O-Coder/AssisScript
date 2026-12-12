@@ -6,7 +6,7 @@ typedef struct TypeRef TypeRef;
 typedef struct { TypeKind kind; int depth; char *name; TypeRef *ref; } Type;
 struct TypeRef { DefId definition; Vec arguments,modes; Token *origin; Type *result; bool pure,safe,closure; int result_mode,result_from,receiver_mode; };
 typedef struct { Type ty; TypeId id; } TypeIdentity;
-typedef struct { Token *t; DefId id; } TypeParameter;
+typedef struct { Token *t; DefId id; Type bound; Token *bound_at; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
@@ -16,7 +16,7 @@ typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
 struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
-struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
+struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure,trait;Vec implements,implements_at,trait_methods,trait_defaults; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
 typedef struct {Token *t;Type ty;Node *value;int state;} GlobalConstant;
 static Vec global_constants;
@@ -92,7 +92,7 @@ static Token *expect(int kind){Token *t=peek();if(t->kind!=kind)error(t,"esperad
 static Node *node(int kind,Token *t){Node *n=mem(sizeof(*n));n->kind=kind;n->t=t;return n;}
 typedef struct {Type key,value;bool map;char *name,*display;TypeRef *ref;Token *site;Class *instance;} Collection;
 static Vec collections;
-static const char *collection_display(const char *name){for(int i=0;i<collections.n;i++){Collection *c=collections.v[i];if(same(c->name,name))return c->display;}for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(same(c->t->text,name)&&c->display)return c->display;}return name;}
+static const char *collection_display(const char *name){if(name&&same(name,"unicode::String"))return "String";for(int i=0;i<collections.n;i++){Collection *c=collections.v[i];if(same(c->name,name))return c->display;}for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(same(c->t->text,name)&&c->display)return c->display;}return name;}
 static Type collection_type(Type key,Type value,bool map,Token *where){
     if((key.kind==TY_VOID)||(map&&value.kind==TY_VOID))error(where,"coleções não aceitam void");
     if(map&&(key.depth||(key.kind!=TY_STR&&!integer(key)&&key.kind!=TY_BOOL)))error(where,"chave de HashMap deve ser text, int, byte ou bool (incluindo larguras inteiras explícitas)");
@@ -109,6 +109,7 @@ static void generic_end(void){
 }
 static Type parse_type(void);
 static Type *type_copy(Type t){Type *out=mem(sizeof(*out));*out=t;return out;}
+static Class *find_class(const char *name);static Class *trait_class(Type t);static bool class_implements(Class *c,Class *trait);
 #include "namespaces.h"
 static int parse_ownership(void){if(accept(T_OWN))return 1;if(accept(T_BORROW))return accept(T_MUT)?3:2;return 0;}
 static int parse_result_mode(Token **source,bool indexed,int *index){
@@ -338,10 +339,12 @@ static void parse_type_params(Vec *out){
     do{TypeParameter *p=mem(sizeof(*p));p->t=expect(T_ID);p->id=++next_definition;
         if(same(p->t->text,"Array")||same(p->t->text,"HashMap"))error(p->t,"nome de coleção reservado");
         for(int i=0;i<out->n;i++)if(same(((TypeParameter*)out->v[i])->t->text,p->t->text))error(p->t,"parâmetro de tipo declarado duas vezes");
+        if(accept(':')){p->bound_at=peek();p->bound=parse_type();if(p->bound.kind!=TY_OBJ||p->bound.depth)error(p->bound_at,"restrição de tipo exige o nome de um trait: <T: Nome>");}
         if(out->n>=16)error(p->t,"limite de 16 parâmetros de tipo excedido");push(out,p);
     }while(accept(','));generic_end();
 }
 static bool parsing_foreign;
+static bool parsing_trait;
 static Function *parse_function_named(Class *owner,Token *name){
     Function *f=mem(sizeof(*f));f->t=name?name:expect(T_ID);f->id=++next_definition;f->owner=owner;Vec previous=type_parameters;
     parse_type_params(&f->type_params);if(owner&&f->type_params.n)error(f->t,"métodos genéricos ainda não são suportados");type_parameters=owner?owner->type_params:f->type_params;expect('(');
@@ -351,10 +354,10 @@ static Function *parse_function_named(Class *owner,Token *name){
         bool short_mut=!v->ownership&&owner&&peek()->kind==T_MUT&&peek_at(1)->kind==T_SELF;if(short_mut){take();v->ownership=3;}
         if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership==1)error(self,"receptor exige self, mut self, borrow self ou borrow mut self na primeira posição");if(!v->ownership){v->ownership=2;f->implicit_receiver=true;}f->receiver_mode=v->ownership;f->safe=true;}
         else{if(!v->ownership&&peek()->kind==T_MUT&&peek_at(1)->kind==T_ID){take();v->ownership=3;}v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
-    expect(')');bool typed=parsing_foreign||peek()->kind!='{';if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
+    expect(')');bool typed=parsing_foreign||(peek()->kind!='{'&&!(parsing_trait&&peek()->kind==';'));if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
     if(f->result_mode>=2&&!f->result_source)f->result_from=-2;
     if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
-    f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else f->body=block();type_parameters=previous;if(!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
+    f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else if(parsing_trait&&accept(';'))f->body=NULL;else f->body=block();type_parameters=previous;if(!parsing_trait&&!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
 }
 static Function *parse_function(Class *owner){return parse_function_named(owner,NULL);}
 static Node *parse_closure(Token *t){
@@ -378,13 +381,35 @@ static void parse(void){
         if(accept(T_CONST)){
             GlobalConstant *g=mem(sizeof(*g));g->t=expect(T_ID);expect(':');g->ty=parse_type();expect('=');g->value=expression(1);expect(';');push(&global_constants,g);continue;
         }
+        if(peek()->kind==T_ID&&same(peek()->text,"trait")&&peek_at(1)->kind==T_ID){
+            /* trait Nome { fn m(self): T; fn padrao(self): T { ... } }: methods
+             * without body are required; methods with body are copied into
+             * classes that do not write their own. */
+            take();Class *c=mem(sizeof(*c));c->trait=true;c->t=expect(T_ID);c->id=++next_definition;
+            if(peek()->kind=='<')error(peek(),"trait genérico ainda não é suportado");
+            if(same(c->t->text,"Array")||same(c->t->text,"HashMap")||same(c->t->text,"String"))error(c->t,"nome reservado");
+            expect('{');
+            while(peek()->kind!='}'&&peek()->kind!=T_EOF){
+                if(!accept(T_FN))error(peek(),"trait aceita somente assinaturas fn (com ou sem corpo padrão)");
+                int start=cursor;parsing_trait=true;Function *f=parse_function(c);parsing_trait=false;
+                if(!f->receiver_mode)error(f->t,"método de trait exige self ou mut self como primeiro parâmetro");
+                for(int i=0;i<c->trait_methods.n;i++)if(same(((Function*)c->trait_methods.v[i])->t->text,f->t->text))error(f->t,"método declarado duas vezes no trait");
+                push(&c->trait_methods,f);push(&c->trait_defaults,(void*)(intptr_t)start);
+            }
+            expect('}');push(&classes,c);continue;
+        }
         if(peek()->kind==T_CLASS||peek()->kind==T_STRUCT||same(peek()->text,"value")||same(peek()->text,"final")||peek()->kind==T_ENUM){
             bool sealed=same(peek()->text,"final");if(sealed){take();if(peek()->kind!=T_CLASS)error(peek(),"final exige class");}
             bool value=same(peek()->text,"value");if(value){take();if(peek()->kind!=T_STRUCT)error(peek(),"value exige struct");}bool tagged=peek()->kind==T_ENUM;
             bool record=take()->kind!=T_CLASS;if(value&&!record)error(peek(),"value exige struct");Class *c=mem(sizeof(*c));c->record=record;c->value=value||tagged;c->tagged=tagged;c->sealed=sealed;c->t=expect(T_ID);c->id=++next_definition;
             if(same(c->t->text,"Array")||same(c->t->text,"HashMap"))error(c->t,"nome de coleção reservado");
             Vec previous=type_parameters;parse_type_params(&c->type_params);type_parameters=c->type_params;
-            if(accept(T_EXTENDS)){if(record)error(c->t,"struct não admite herança");c->base_name=peek();c->base_type=parse_type();if((c->base_type.kind!=TY_OBJ&&c->base_type.kind!=TY_APPLY)||c->base_type.depth)error(c->base_name,"herança exige classe nominal");}expect('{');
+            if(accept(T_EXTENDS)){if(record)error(c->t,"struct não admite herança");c->base_name=peek();c->base_type=parse_type();if((c->base_type.kind!=TY_OBJ&&c->base_type.kind!=TY_APPLY)||c->base_type.depth)error(c->base_name,"herança exige classe nominal");}
+            if(peek()->kind==T_ID&&same(peek()->text,"implements")){
+                Token *word=take();if(tagged)error(word,"enum ainda não implementa trait");if(record)error(word,"struct não tem métodos e não implementa trait; use class");if(c->type_params.n)error(word,"classe genérica ainda não implementa trait");
+                do{Token *at=peek();Type t=parse_type();if(t.kind!=TY_OBJ||t.depth)error(at,"implements exige nomes de traits");push(&c->implements,type_copy(t));push(&c->implements_at,at);}while(accept(','));
+            }
+            expect('{');
             while(peek()->kind!='}'&&peek()->kind!=T_EOF){
                 if(tagged){Variant *v=mem(sizeof(*v));v->t=expect(T_ID);v->tag=c->variants.n;
                     for(int i=0;i<c->variants.n;i++)if(same(((Variant*)c->variants.v[i])->t->text,v->t->text))error(v->t,"variante duplicada");
@@ -469,6 +494,10 @@ static bool assignable(Type target,Type value){
     }
     if(equal_type(target,type_i64)&&equal_type(value,type_u8))return true;
     if(equal_type(value,type_null))return pointer_like(target);
+    if(object(target)&&object(value)&&!target.depth&&!value.depth&&trait_class(target)){
+        /* Any object of a class that implements the trait (structs only satisfy bounds). */
+        Class *c=find_class(value.name);return c&&!c->record&&!c->trait&&class_implements(c,trait_class(target));
+    }
     if(object(target)&&object(value)){
         Class *c=find_class(value.name);for(c=c?c->base:NULL;c;c=c->base)if(same(c->t->text,target.name))return true;
     }
@@ -543,6 +572,7 @@ static void layout(Class *c){
 }
 static bool string_type(Type t);static bool owned_array_type(Type t);
 #include "readability.h"
+static void check_bounds(Vec parameters,Vec arguments,Token *where,const char *name);static bool trait_call(Node *n,Type receiver);
 #include "generics.h"
 static Vec bindings;static Function *checking;static int scope_start,loop_depth,check_depth;
 static Var *lookup(const char *name){for(int i=bindings.n-1;i>=0;i--){Var *v=bindings.v[i];if(same(v->t->text,name))return v;}return NULL;}
@@ -1002,6 +1032,7 @@ static Type check_expr(Node *n){
         if(n->a->kind==N_NAME&&!lookup(n->a->t->text)&&!n->a->fn&&!find_fn(n->a->t->text)&&!find_generic_function(n->a->t->text)&&!(checking->owner&&checking->owner->closure&&find_field(checking->owner,n->a->t->text)))error(n->t,"função desconhecida: %s",n->a->t->text);
         if(n->a->kind==N_MEMBER){
             a=check_expr(n->a->a);if(!object(a))error(n->t,"chamada de método exige um objeto");
+            if(trait_call(n,a)){ty=check_expr(n);check_depth--;return ty;}
             Class *c=find_class(a.name);
             if(!find_field(c,n->a->t->text)){
                 f=find_method(c,n->a->t->text,&n->slot);if(f&&same(f->t->text,"drop"))error(n->t,"drop é reservado à destruição automática");if(!f)error(n->t,"método inexistente: %s",n->a->t->text);
@@ -1191,7 +1222,7 @@ static int check_statement(Node *n,bool scoped){
         }
         Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
         bool inferred_ownership=false;
-        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
+        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||trait_class(n->decl))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
             /* `let xs = [1, 2]` owns a new allocation, an own result or a move;
              * `let r = dono` borrows it (shared). */
             Node *init=n->a;
@@ -1264,6 +1295,7 @@ static int check_statement(Node *n,bool scoped){
     check_depth--;return flow;
 }
 #include "devtools.h"
+#include "traits.h"
 static Function *main_function;
 static int super_initializers(Node *n){
     if(!n)return 0;int count=n->kind==N_CALL&&n->a->kind==N_MEMBER&&same(n->a->t->text,CTOR)&&n->a->a->kind==N_SELF&&n->a->a->op==T_SUPER;
@@ -1292,7 +1324,7 @@ static void check(void){
         if(f->foreign&&!target_windows)for(int j=0;j<i;j++){Function *other=functions.v[j];if(other->foreign&&same(f->foreign_symbol,other->foreign_symbol)&&!same(f->foreign_library[0],other->foreign_library[0]))error(f->t,"símbolo C ambíguo em bibliotecas diferentes");}
         for(int j=0;j<i;j++)if(same(f->t->text,((Function*)functions.v[j])->t->text))error(f->t,"função declarada duas vezes");signature(f);
     }
-    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}instantiation_site=NULL;
+    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}instantiation_site=NULL;check_traits();
     static Function constants_context;checking=&constants_context;
     for(int i=0;i<global_constants.n;i++){
         GlobalConstant *g=global_constants.v[i];

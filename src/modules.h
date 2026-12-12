@@ -158,7 +158,7 @@ static void load_prelude(Vec *out){
         if(t->kind==T_ID&&same(t->text,"String")){
             Token *before=i?out->v[i-1]:NULL;
             if(before&&(before->kind==T_CLASS||before->kind==T_STRUCT||before->kind==T_ENUM)){if(!spaced)own_string=true;}
-            else if(!before||before->kind!=':')wanted=true;
+            else if(!(before&&before->kind==':'&&i>1&&((Token*)out->v[i-2])->kind==':'))wanted=true;
         }
     }
     if(!wanted||own_string)return;

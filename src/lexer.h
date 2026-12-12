@@ -45,7 +45,7 @@ static const char *diagnostic_code(const char *message){
     static const char *const safety[]={"safe","pure","unsafe","efeito",NULL};
     static const char *const ownership[]={"borrow","own ","own,","own)","empréstimo","emprestad","movid","liberad","exclusiv","escapar","captura","proprietário",NULL};
     static const char *const names[]={"desconhecid","não declarad","inexistente","módulo não encontrado","importação","duplicad","privad","alias de pacote",NULL};
-    static const char *const types[]={"imutável","tipo","incompatível","não é possível usar","argumento","exige","recebe",NULL};
+    static const char *const types[]={"imutável","tipo","incompatível","não é possível usar","argumento","exige","recebe","implementa","trait","como em",NULL};
     if((strncmp(message,"esperad",7)==0&&strstr(message,"encontrad"))||diagnostic_has(message,syntax))return "A100";
     if(diagnostic_has(message,safety))return "A300";
     if(diagnostic_has(message,ownership))return "A400";
@@ -81,6 +81,7 @@ static const char *diagnostic_hint(const char *message){
         if(strstr(message,"método inexistente")||strstr(message,"campo inexistente"))return "Confira o nome do membro e o tipo do objeto. A lista de métodos está em docs/COLECOES.md e nas páginas BIBLIOTECA-*.md.";
         return "Confira a grafia e se a declaração está visível (import, namespace ou public).";
     }
+    if(strstr(message,"trait")||strstr(message,"implementa"))return "Um trait lista métodos; cada class em implements escreve todos (exceto os que têm corpo padrão) com os mesmos parâmetros e retorno. Veja docs/guia/12-traits.md.";
     if(strstr(message,"imutável"))return "val, const e a variável de for (x in ...) não mudam depois de criados. Use let para um valor que precisa ser reatribuído.";
     if(strstr(message,"argumentos"))return "Compare a chamada com a assinatura: quantidade, ordem e tipos dos parâmetros devem coincidir.";
     if(strstr(message,"retornam"))return "Retorne um valor do tipo declarado em todos os caminhos da função.";
@@ -222,6 +223,7 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
                 if(n+(size_t)count+1>cap){cap*=2;str=realloc(str,cap);if(!str)fatal("memória insuficiente");}
                 for(int i=0;i<count;i++)str[n++]=(char)bytes[i];
             }
+            if(*p!='"'&&lex_nesting)error(t,"interpolação ${ sem } de fechamento antes do fim da linha");
             if(*p!='"')error(t,"texto sem aspas de fechamento");p++;col++;str[n]=0;
             if(interpolated){
                 if(n){Token *lit=lex_token(piece,T_STR,NULL);lit->str=str;lit->len=n;lit->text=copy("\"\"",2);if(parts++)push(&tokens,lex_token(t,',',","));push(&tokens,lit);}
