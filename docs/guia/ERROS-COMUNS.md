@@ -7,6 +7,26 @@ mostra essas explicações direto no erro (configuração
 
 Cada seção tem um identificador estável (`#e-...`) usado pela extensão.
 
+<a id="codigos"></a>
+## Códigos de erro
+
+Todo erro vem com um código que diz a categoria. Ele aparece antes da mensagem
+(`arquivo.assis:3:5: A400: ...`), no painel Problemas do VS Code e no campo
+`code` de `--diagnostics=json`.
+
+| Código | Categoria | O que costuma ser | Onde ler |
+|---|---|---|---|
+| `A100` | Sintaxe | falta `;`, `}` ou `)`; caractere inesperado; `${` sem `}` | [capítulo 1](01-primeiros-passos.md) e a [referência rápida](REFERENCIA-RAPIDA.md) |
+| `A200` | Nomes e módulos | função, campo ou módulo com nome errado ou sem `import`; membro privado | [capítulo 10](10-modulos-e-pacotes.md) |
+| `A300` | `safe`, `pure` e efeitos | chamada a função que não é safe; efeito dentro de `pure` | [capítulo 4](04-funcoes-e-efeitos.md) |
+| `A400` | Ownership e empréstimos | uso depois de `move`; mudar algo emprestado; referência que escapa | [capítulo 5](05-memoria.md) |
+| `A500` | Tipos e chamadas | tipos diferentes (`f64 * int`); argumentos errados; trait não implementado | [capítulo 2](02-valores-e-tipos.md) e [capítulo 12](12-traits.md) |
+| `A001` | Outros | o que não se encaixa acima | esta página |
+| `A002` | Ambiente e linha de comando | arquivo não encontrado, opção inválida | [capítulo 11](11-ferramentas.md) |
+
+Até a 3.3.0-alpha.17 todo erro saía como `A001`. Tabela técnica em
+[ERROS.md](../ERROS.md#códigos).
+
 <a id="e-safe-main"></a>
 ## `--safe exige entrada declarada safe fn`
 

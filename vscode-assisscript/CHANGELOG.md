@@ -1,5 +1,22 @@
 # Alterações da extensão AssisScript
 
+## Guia e ajuda atualizados (revisão de dezembro de 2026)
+
+- Guia: capítulo 13, **A biblioteca padrão no dia a dia** (`std/io`,
+  `std/fs`, `std/fmt`, `std/math`, `std/list`, `std/str`, `std/json`,
+  `std/table`, `std/random`), seções de códigos de erro e de desempenho
+  (backend SSA, `--no-ssa`, `ASSIS_SSA_WHY`) no capítulo 11, tabela de
+  códigos `A100` a `A500` nos erros comuns e referência rápida atualizada.
+- Erros sem explicação específica mostram a categoria do código (`A100`
+  sintaxe, `A200` nomes, `A300` safe/pure, `A400` ownership, `A500` tipos),
+  uma orientação geral e o link para a tabela de códigos.
+- Hover de `for` e `in` com `for (x in lista)` e `for (i in 0..n)`; hover
+  novo de `Result` e `Option`; `HashMap` cita chaves `String`, `trait` cita
+  traits genéricos e `import` lista as bibliotecas padrão.
+- Snippets novos: `forin`/`foreach` (agora com `for (x in lista)`),
+  `forrange`, `lerlinha`, `args`, `lerarquivo`, `gravar`, `pasta`, `json`,
+  `csv`, `ordenar`, `sortear` e `casas`.
+
 ## Próxima versão (String e traits)
 
 - Cores para `"${...}"` dentro de textos (a expressão interna é colorida como

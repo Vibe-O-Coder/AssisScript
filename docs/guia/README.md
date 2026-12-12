@@ -2,7 +2,7 @@
 
 Este guia ensina a linguagem do zero, em ordem. Cada capítulo explica **o que**
 é um recurso, **por que** ele existe e **como** usar, com exemplos que compilam
-na versão atual (3.3.0-alpha.17). Os manuais técnicos em `docs/` continuam
+na versão atual (3.3.0-alpha.17, com as mudanças da revisão de dezembro de 2026). Os manuais técnicos em `docs/` continuam
 sendo a referência completa de contratos; este guia é a porta de entrada.
 
 > Todos os blocos ` ```assis ` deste guia são verificados pelo compilador com
@@ -22,12 +22,13 @@ sendo a referência completa de contratos; este guia é a porta de entrada.
 9. [Erros e resultados](09-erros.md): `Option`, `Result`, `try_alloc`, `try_new` e `assert`.
 10. [Módulos e pacotes](10-modulos-e-pacotes.md): `import`, `namespace`, `public`, `.pillow`.
 11. [Ferramentas](11-ferramentas.md): linha de comando, testes, formatação e a extensão do VS Code.
-12. [Traits](12-traits.md): `trait`, `implements`, métodos padrão, `<T: Trait>` e listas de objetos diferentes.
+12. [Traits](12-traits.md): `trait`, `implements`, métodos padrão, `<T: Trait>`, traits genéricos e listas de objetos diferentes.
+13. [A biblioteca padrão no dia a dia](13-biblioteca-padrao.md): entrada e argumentos, arquivos e pastas, números com casas decimais, ordenar listas, JSON, CSV e sorteios.
 
 Apoio:
 
 - [Referência rápida](REFERENCIA-RAPIDA.md): a sintaxe inteira em uma página.
-- [Erros comuns do compilador](ERROS-COMUNS.md): o que cada mensagem quer dizer e como corrigir.
+- [Erros comuns do compilador](ERROS-COMUNS.md): o que cada mensagem e cada código (`A100` a `A500`) quer dizer e como corrigir.
 - [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md): partes que devem mudar e onde atualizar quando mudarem.
 
 ## Como ler

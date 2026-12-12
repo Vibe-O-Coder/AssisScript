@@ -194,10 +194,10 @@
       "doc": "guia/03-controle-de-fluxo.md#while"
     },
     "for": {
-      "title": "for: laço com contador",
-      "summary": "Três partes separadas por `;`: início, condição e passo. `i++` é uma instrução, não uma expressão.",
-      "example": "for (let i = 0; i < 3; i++) {\n    print(i);\n}",
-      "doc": "guia/03-controle-de-fluxo.md#for"
+      "title": "for: percorre uma lista ou um intervalo",
+      "summary": "`for (x in lista)` visita cada item de um `Array`; `for (i in 0..n)` conta de 0 até n-1 (o fim não entra). A forma clássica com três partes também existe: `for (let i = 0; i < n; i++)`. Mudar a lista dentro do `for (x in lista)` é erro.",
+      "example": "let notas = [7, 9, 10];\nfor (n in notas) {\n    print(n);\n}\nfor (i in 0..3) {\n    print(i);\n}",
+      "doc": "guia/03-controle-de-fluxo.md#for-x-in-"
     },
     "break": {
       "title": "break: sai do laço",
@@ -219,8 +219,8 @@
     },
     "import": {
       "title": "import: usa outro arquivo",
-      "summary": "`import \"arquivo.assis\";` traz as declarações de outro arquivo. `std/...` vem da biblioteca padrão; `pkg/alias/...` vem de uma dependência do `assis.pkg`.",
-      "example": "import \"std/unicode.assis\";",
+      "summary": "`import \"arquivo.assis\";` traz as declarações de outro arquivo. `std/...` vem da biblioteca padrão (`std/io`, `std/fs`, `std/fmt`, `std/math`, `std/list`, `std/str`, `std/json`, `std/table`, `std/random`, `std/collections`, `std/hash`, `std/codec`, `std/path`, `std/date`...); `pkg/alias/...` vem de uma dependência do `assis.pkg`. `String` não precisa de import.",
+      "example": "import \"std/fs.assis\";",
       "doc": "guia/10-modulos-e-pacotes.md"
     },
     "namespace": {
@@ -269,7 +269,7 @@
     },
     "HashMap": {
       "title": "HashMap<K, V>: dicionário",
-      "summary": "Associa chaves a valores. `set` grava, `get` lê (falha se não existir), `get_or` lê com valor padrão, `has` testa, `remove` apaga.",
+      "summary": "Associa chaves a valores. `set` grava, `get` lê (falha se não existir), `get_or` lê com valor padrão, `has` testa, `remove` apaga. Chaves podem ser números ou `String` (`HashMap<String, int>`; a chave é copiada). Para percorrer as chaves em código safe, use `collections::StringMap` ou `OrderedMap`.",
       "example": "own idades: HashMap<int, int> = new HashMap<int, int>();\nidades.set(1, 30);\nprint(idades.get_or(2, 0));",
       "doc": "guia/07-colecoes-e-texto.md#hashmapk-v-dicionário"
     },
@@ -341,7 +341,7 @@
     },
     "trait": {
       "title": "trait: métodos que vários tipos prometem ter",
-      "summary": "Lista de assinaturas `fn m(self): T;` (obrigatórias) e métodos com corpo (padrão). Uma `class X implements Trait` escreve os obrigatórios. Um valor do tipo trait (`f: Forma`, `Array<Forma>`) aceita objetos de qualquer classe que implementa; `<T: Forma>` restringe um generic.",
+      "summary": "Lista de assinaturas `fn m(self): T;` (obrigatórias) e métodos com corpo (padrão). Uma `class X implements Trait` escreve os obrigatórios. Um valor do tipo trait (`f: Forma`, `Array<Forma>`) aceita objetos de qualquer classe que implementa; `<T: Forma>` restringe um generic. Traits podem ser genéricos: `trait Comparavel<T>` com `class Nota implements Comparavel<Nota>`.",
       "example": "trait Forma {\n    fn area(self): int;\n    fn nome(self): String { return \"forma\"; }\n}",
       "doc": "guia/12-traits.md"
     },
@@ -350,6 +350,24 @@
       "summary": "`class Quadrado implements Forma { ... }` promete os métodos de `Forma` com os mesmos parâmetros e retorno; o compilador confere. Vários traits: `implements A, B`. Com herança: `extends Base implements A`.",
       "example": "trait Forma {\n    fn area(self): int;\n}\n\nclass Quadrado implements Forma {\n    let lado: int;\n    fn init(mut self, lado: int) { self.lado = lado; }\n    fn area(self): int { return self.lado * self.lado; }\n}",
       "doc": "guia/12-traits.md#declarar-e-implementar"
+    },
+    "in": {
+      "title": "in: item a item no for",
+      "summary": "Usado em `for (x in lista)` (cada item de um `Array`) e `for (i in a..b)` (inteiros de `a` até `b - 1`). O nome antes de `in` só existe dentro do laço.",
+      "example": "for (i in 2..5) {\n    print(i);\n}",
+      "doc": "guia/03-controle-de-fluxo.md#for-x-in-"
+    },
+    "Result": {
+      "title": "Result<T, E>: valor ou erro",
+      "summary": "Uma função que pode falhar devolve `Ok(valor)` ou `Err(erro)`. Quem chama decide com `match`, ou escreve `x?` para devolver o `Err` na hora (a função também precisa devolver `Result`). Vem de `import \"std/errors.assis\";`.",
+      "example": "import \"std/errors.assis\";\n\nfn dividir(a: int, b: int): Result<int, int> {\n    if (b == 0) { return new Result<int, int>.Err(1); }\n    return new Result<int, int>.Ok(a / b);\n}",
+      "doc": "guia/09-erros.md"
+    },
+    "Option": {
+      "title": "Option<T>: valor que pode faltar",
+      "summary": "`Some(valor)` ou `None`. Use quando a ausência é normal (buscar algo que pode não existir). Leia com `match`, ou com `x?` para devolver `None` na hora numa função que também devolve `Option`. Vem de `import \"std/errors.assis\";`.",
+      "example": "import \"std/errors.assis\";\n\nfn achar(xs: Array<int>, alvo: int): Option<int> {\n    for (i in 0..len(xs)) {\n        if (xs[i] == alvo) { return new Option<int>.Some(i); }\n    }\n    return new Option<int>.None();\n}",
+      "doc": "guia/09-erros.md"
     }
   }
 }

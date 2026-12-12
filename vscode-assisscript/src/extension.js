@@ -130,11 +130,12 @@ function activate(context) {
                 if (!error.message) continue; structured = true;
                 const file = error.file || document.uri.fsPath, row = Math.max(0, (error.line || 1) - 1), col = Math.max(0, (error.column || 1) - 1);
                 const end = Math.max(col + 1, (error.endColumn || error.column + 1 || 2) - 1);
-                const explained = config(document.uri).get('explainErrors', true) ? help.explain(error.message, error.hint) : { hint: error.hint };
-                const message = error.message + (explained.explanation ? '\nComo resolver: ' + explained.explanation : '') + (explained.hint ? '\nAjuda: ' + explained.hint : '');
+                const explained = config(document.uri).get('explainErrors', true) ? help.explain(error.message, error.hint, error.code) : { hint: error.hint };
+                const message = error.message + (!explained.rule && explained.category?.explanation ? `\nTipo de erro: ${explained.category.code} (${explained.category.name})` : '') + (explained.explanation ? '\nComo resolver: ' + explained.explanation : '') + (explained.hint ? '\nAjuda: ' + explained.hint : '');
                 const diagnostic = new vscode.Diagnostic(new vscode.Range(row, col, row, end), message, vscode.DiagnosticSeverity.Error);
                 diagnostic.source = 'AssisScript'; diagnostic.code = error.code;
-                const target = explained.rule && docUri('guia/ERROS-COMUNS.md#' + explained.rule.id);
+                const anchor = explained.rule ? explained.rule.id : explained.category?.explanation ? 'codigos' : '';
+                const target = anchor && docUri('guia/ERROS-COMUNS.md#' + anchor);
                 if (target) diagnostic.code = { value: error.code, target };
                 report.set(file, [...(report.get(file) || []), diagnostic]);
             }
@@ -290,7 +291,8 @@ function activate(context) {
                 ['guia/03-controle-de-fluxo.md', '3. Controle de fluxo'], ['guia/04-funcoes-e-efeitos.md', '4. Funções e efeitos (safe, pure, unsafe)'],
                 ['guia/05-memoria.md', '5. Memória: own, borrow e move'], ['guia/06-tipos-compostos.md', '6. Structs, enums e classes'],
                 ['guia/07-colecoes-e-texto.md', '7. Coleções e texto'], ['guia/08-closures.md', '8. Closures'], ['guia/09-erros.md', '9. Erros e resultados'],
-                ['guia/10-modulos-e-pacotes.md', '10. Módulos e pacotes'], ['guia/11-ferramentas.md', '11. Ferramentas e VS Code'],
+                ['guia/10-modulos-e-pacotes.md', '10. Módulos e pacotes'], ['guia/11-ferramentas.md', '11. Ferramentas e VS Code'], ['guia/12-traits.md', '12. Traits'],
+                ['guia/13-biblioteca-padrao.md', '13. A biblioteca padrão no dia a dia'],
                 ['guia/REFERENCIA-RAPIDA.md', 'Referência rápida'], ['guia/ERROS-COMUNS.md', 'Erros comuns do compilador']
             ];
             const choice = await vscode.window.showQuickPick(pages.map(([file, label]) => ({ label, file })), { placeHolder: 'Guia da linguagem AssisScript' });

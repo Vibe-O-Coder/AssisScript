@@ -170,8 +170,33 @@ fn main() {
 }
 ```
 
+```assis
+import "std/io.assis";
+import "std/fs.assis";
+import "std/fmt.assis";
+import "std/list.assis";
+import "std/json.assis";
+
+fn main(): int {
+    let s = new String();
+    if (io::argv(1, s)) { print("arg:", s); }
+    if (!fs::write_text("x.txt", "oi\n")) { return 1; }
+    fs::read_text("x.txt", s);
+    fs::remove("x.txt");
+    let xs = [3, 1, 2];
+    list::sort(xs);
+    s.clear();
+    fmt::append_fixed(s, 2.0 / 3.0, 2);
+    own doc = json::parse("{\"n\": 5}");
+    print(xs[0], s, doc.int_or(doc.get(doc.root(), "n"), 0));
+    return 0;
+}
+```
+
 Mais: `std/binary` (bytes), `std/path` (caminhos), `std/str` (texto sem
-alocar), `std/random` (sorteio).
+alocar), `std/random` (sorteio, inclusive seguro com `random::system_range`),
+`std/table` (CSV), `std/math` (`sqrt`, `pow`, `PI`). `io::exit(n)` encerra
+de qualquer função. Tudo explicado no [capítulo 13](13-biblioteca-padrao.md).
 
 ## Closures
 
@@ -215,6 +240,9 @@ fn main() {
 }
 ```
 
+Códigos do compilador: `A100` sintaxe, `A200` nomes, `A300` safe/pure,
+`A400` ownership, `A500` tipos ([tabela](ERROS-COMUNS.md#codigos)).
+
 ## Módulos
 
 ```text
@@ -231,3 +259,9 @@ fn test_soma(): bool { return 1 + 1 == 2; }
 ```
 
 `assis test arquivo.assis` roda as funções `test_...`.
+
+## Desempenho
+
+`assis build` já otimiza. `--no-ssa` usa o gerador antigo (para comparar),
+`--no-opt` desliga otimizações e `ASSIS_SSA_WHY=1` mostra o que ficou fora do
+gerador SSA ([capítulo 11](11-ferramentas.md#desempenho)).
