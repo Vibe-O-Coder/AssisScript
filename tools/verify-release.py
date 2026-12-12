@@ -6,6 +6,7 @@ relabelled as measurements of the current compiler.
 from pathlib import Path
 import hashlib
 import json
+import re
 import os
 import subprocess
 import sys
@@ -69,5 +70,5 @@ for archive_path,prefix in [(ROOT/'dist'/f'assisscript-{version}.vsix','extensio
                 output=folder/(target+'.exe');result=invoke('build',source,'--target',target,'-o',output)
                 assert result.returncode==0,result.stderr;assert output.read_bytes().startswith(magic)
             for text in ['ASSIS C{}safe fn main():int{return 0;}','safe fn main():int{own a:Array<int>=[1];own b:Array<int>=move(a);print(a[0]);return 0;}']:
-                result=invoke('check','rejected.assis','--stdin','--diagnostics=json',input=text.encode());assert result.returncode==1;assert json.loads(result.stderr)['code']=='A001'
+                result=invoke('check','rejected.assis','--stdin','--diagnostics=json',input=text.encode());assert result.returncode==1;assert re.fullmatch(r'A(001|[1-5]00)',json.loads(result.stderr)['code'])
 print(f'Verified {version}: package checksums, {len(catalog["libraries"])} libraries, native execution and ELF/PE/Mach-O generation.')

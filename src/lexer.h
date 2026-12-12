@@ -6,7 +6,7 @@ enum {
     T_BREAK,T_CONTINUE,T_ALLOC,T_LEN,T_EQ,T_NE,T_LE,T_GE,T_AND,T_OR,T_SHL,T_SHR,
     T_ADDSET,T_SUBSET,T_MULSET,T_DIVSET,T_MODSET,T_ANDSET,T_ORSET,T_XORSET,T_SHLSET,T_SHRSET,T_IMPORT,T_FILE_END,
     T_INC,T_DEC,T_YURI,T_BODY,T_STRUCT,T_BUFFER,T_TRY_BUFFER,T_ASSERT,T_BYTES,T_OWN,T_BORROW,T_MUT,T_MOVE,T_DEFER,T_DIV,T_FOR,T_READ,T_NOW,T_SAFE,T_UNSAFE,
-    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA
+    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT
 };
 typedef struct { const char *name; int kind; } Word;
 static const Word words[]={
@@ -33,16 +33,57 @@ static const char *instantiation_name;
 static Vec tokens; static char *source;
 static int cursor=0, parse_depth=0;
 
+/* Diagnostic categories. A001 remains the generic code; the others let the
+ * editor group errors and link docs/ERROS.md#codigos. Order matters: safe
+ * messages often mention own/borrow, so they are classified before ownership. */
+static bool diagnostic_has(const char *message,const char *const *words){
+    for(;*words;words++)if(strstr(message,*words))return true;
+    return false;
+}
+static const char *diagnostic_code(const char *message){
+    static const char *const syntax[]={"caractere inesperado","no topo use","aninhad","literal de texto não terminad","comentário não terminad",NULL};
+    static const char *const safety[]={"safe","pure","unsafe","efeito",NULL};
+    static const char *const ownership[]={"borrow","own ","own,","own)","empréstimo","emprestad","movid","liberad","exclusiv","escapar","captura","proprietário",NULL};
+    static const char *const names[]={"desconhecid","não declarad","inexistente","módulo não encontrado","importação","duplicad","privad","alias de pacote",NULL};
+    static const char *const types[]={"imutável","tipo","incompatível","não é possível usar","argumento","exige","recebe",NULL};
+    if((strncmp(message,"esperad",7)==0&&strstr(message,"encontrad"))||diagnostic_has(message,syntax))return "A100";
+    if(diagnostic_has(message,safety))return "A300";
+    if(diagnostic_has(message,ownership))return "A400";
+    if(diagnostic_has(message,names))return "A200";
+    if(diagnostic_has(message,types))return "A500";
+    return "A001";
+}
 static const char *diagnostic_hint(const char *message){
-    if(strstr(message,"não declarada")||strstr(message,"desconhecida"))return "Confira a grafia e importe a biblioteca com import \"std/nome.assis\";. Declare variáveis antes do uso.";
+    const char *code=diagnostic_code(message);
     if(strstr(message,"módulo não encontrado"))return "Confira o caminho relativo ao arquivo importador e as bibliotecas instaladas. Use -I pasta para bibliotecas externas.";
-    if(strstr(message,"borrow")||strstr(message,"exclusivo"))return "Encerre o empréstimo anterior em um bloco antes de mutar, mover ou liberar o proprietário.";
-    if(strstr(message,"movido")||strstr(message,"liberado"))return "Use o novo proprietário após move; não reutilize um recurso consumido.";
-    if(strstr(message,"não é possível usar")||strstr(message,"incompatível"))return "Confira os tipos na declaração e na assinatura da função. Conversões int(...), byte(...) e bool(...) devem ser explícitas.";
+    if(strstr(message,"não declarada")||strstr(message,"desconhecida"))return "Confira a grafia e importe a biblioteca com import \"std/nome.assis\";. Declare variáveis antes do uso.";
+    if(strcmp(code,"A100")==0){
+        if(strstr(message,"esperado ;"))return "Termine a instrução anterior com ponto e vírgula (;).";
+        if(strstr(message,"esperado }"))return "Confira se cada { tem o } correspondente.";
+        if(strstr(message,"no topo"))return "Fora de funções só entram declarações: fn, class, struct, enum, const, import e namespace.";
+        if(strstr(message,"0x3f"))return "O operador ? ainda não existe. Use match (resultado) { Ok(v) { ... } Err(e) { return ...; } }.";
+        return "Confira a sintaxe perto do ponto indicado: parênteses, chaves, vírgulas e ponto e vírgula. Veja docs/guia/REFERENCIA-RAPIDA.md.";
+    }
+    if(strcmp(code,"A300")==0){
+        if(strstr(message,"text"))return "Em código safe, text ainda não entra em assinaturas, campos nem coleções. Use slice<byte> em parâmetros, unicode::String como dono, ou isole o trecho em unsafe { ... }.";
+        return "Código safe só chama funções safe ou pure. Corrija a causa indicada, isole a chamada em unsafe { ... } ou declare a função como unsafe fn.";
+    }
+    if(strcmp(code,"A400")==0){
+        if(strstr(message,"movido")||strstr(message,"liberado"))return "Use o novo proprietário após move; não reutilize um recurso consumido.";
+        if(strstr(message,"escapar"))return "Uma referência emprestada não pode sair da função. Declare o parâmetro como borrow (ou mut) ou passe a posse com move(...).";
+        return "Encerre o empréstimo anterior em um bloco antes de mutar, mover ou liberar o proprietário.";
+    }
+    if(strcmp(code,"A200")==0){
+        if(strstr(message,"privad"))return "Membros private só podem ser usados dentro da própria classe; exponha um método.";
+        if(strstr(message,"duplicad"))return "Cada nome só pode ser declarado uma vez no mesmo escopo; renomeie um deles.";
+        if(strstr(message,"método inexistente")||strstr(message,"campo inexistente"))return "Confira o nome do membro e o tipo do objeto. A lista de métodos está em docs/COLECOES.md e nas páginas BIBLIOTECA-*.md.";
+        return "Confira a grafia e se a declaração está visível (import, namespace ou public).";
+    }
+    if(strstr(message,"imutável"))return "val, const e a variável de for (x in ...) não mudam depois de criados. Use let para um valor que precisa ser reatribuído.";
     if(strstr(message,"argumentos"))return "Compare a chamada com a assinatura: quantidade, ordem e tipos dos parâmetros devem coincidir.";
-    if(strstr(message,"esperado ;"))return "Termine a instrução anterior com ponto e vírgula (;).";
-    if(strstr(message,"esperado }")||strstr(message,"retornam"))return "Confira as chaves do bloco e retorne um valor do tipo declarado em todos os caminhos.";
+    if(strstr(message,"retornam"))return "Retorne um valor do tipo declarado em todos os caminhos da função.";
     if(strstr(message,"índice"))return "Use um índice inteiro entre zero e len(colecao) - 1. Verifique o tamanho antes do acesso.";
+    if(strcmp(code,"A500")==0)return "Confira os tipos na declaração e na assinatura da função. Conversões int(...), byte(...), f64(...) e bool(...) devem ser explícitas.";
     return "Confira o trecho indicado e consulte o manual offline e a documentação da biblioteca no VS Code.";
 }
 
@@ -61,13 +102,13 @@ static _Noreturn void error(Token *t,const char *fmt,...) {
     int column=1;for(const unsigned char *p=(const unsigned char*)start;p<(const unsigned char*)a;p++)
         if((*p&0xc0)!=0x80)column+=*p>=0xf0?2:1;
     int width=1;if(t&&t->text&&t->kind!=T_STR&&t->kind!=T_EOF){width=0;for(const unsigned char *p=(const unsigned char*)t->text;*p;p++)if((*p&0xc0)!=0x80)width+=*p>=0xf0?2:1;if(!width)width=1;}
-    const char *hint=diagnostic_hint(message);
+    const char *hint=diagnostic_hint(message),*code=diagnostic_code(message);
     if(json_diagnostics){
         fputs("{\"file\":",stderr);json_string(stderr,path?path:"");
-        fprintf(stderr,",\"line\":%d,\"column\":%d,\"code\":\"A001\",\"message\":",t?t->line:1,column);
+        fprintf(stderr,",\"line\":%d,\"column\":%d,\"code\":\"%s\",\"message\":",t?t->line:1,column,code);
         json_string(stderr,message);fprintf(stderr,",\"endColumn\":%d,\"severity\":\"error\",\"hint\":",column+width);json_string(stderr,hint);fputs("}\n",stderr);exit(1);
     }
-    fprintf(stderr,"%s:%d:%d: A001: %s\n",path?path:"",t?t->line:1,column,message);
+    fprintf(stderr,"%s:%d:%d: %s: %s\n",path?path:"",t?t->line:1,column,code,message);
     const char *end=a;while(*end&&*end!='\n'&&*end!='\r')end++;
     fputs("  ",stderr);fwrite(start,1,(size_t)(end-start),stderr);fputs("\n  ",stderr);
     for(const char *p=start;p<a;p++) fputc(*p=='\t'?'\t':' ',stderr);
@@ -162,7 +203,7 @@ static void lex(void) {
             if(*p!='"')error(t,"texto sem aspas de fechamento");p++;col++;str[n]=0;
             t->kind=T_STR;t->str=str;t->len=n;t->text=copy(begin,(size_t)(p-begin));
         } else {
-            static const Word ops[]={{"<<=",T_SHLSET},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
+            static const Word ops[]={{"<<=",T_SHLSET},{"..",T_DOTDOT},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
             int length=1;t->kind=(unsigned char)*p;
             for(int i=0;ops[i].name;i++){size_t len=strlen(ops[i].name);if(!strncmp(p,ops[i].name,len)){t->kind=ops[i].kind;length=(int)len;break;}}
             if(length==1&&!strchr("{}()[];:,.+-*/%&|^~!<>=",*p))error(t,"caractere inesperado: 0x%02x",(unsigned char)*p);

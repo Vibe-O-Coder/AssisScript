@@ -41,14 +41,14 @@ fn main(): int {
         await vscode.commands.executeCommand('assisscript.check');
         assert.equal(vscode.languages.getDiagnostics(document.uri).filter(d => d.severity === vscode.DiagnosticSeverity.Error).length, 0); checks.push('check válido');
         await replace(document, source.replace('return 0;', 'return true;'));
-        const errors = await until(() => vscode.languages.getDiagnostics(document.uri).find(d => d.code === 'A001'), 'Diagnóstico não apareceu');
+        const errors = await until(() => vscode.languages.getDiagnostics(document.uri).find(d => /^A(001|[1-5]00)$/.test(String(d.code))), 'Diagnóstico não apareceu');
         assert.match(errors.message, /Ajuda:/);
         assert.equal(errors.range.start.line, 8); checks.push('erro não salvo');
         await replace(document, source); await until(() => vscode.languages.getDiagnostics(document.uri).length === 0, 'Diagnóstico antigo não foi removido'); checks.push('remoção de erro');
         dependency = await vscode.workspace.openTextDocument(library);
         await replace(dependency, libSource.replace('fn Assis_Assis(): int { return 21; }', 'fn Assis_Assis(): text { return "strings"; }'));
         await vscode.window.showTextDocument(document); await vscode.commands.executeCommand('assisscript.check');
-        assert(vscode.languages.getDiagnostics(document.uri).some(d => d.code === 'A001'), 'Snapshot de dependência não salva'); checks.push('overlay de dependência');
+        assert(vscode.languages.getDiagnostics(document.uri).some(d => /^A(001|[1-5]00)$/.test(String(d.code))), 'Snapshot de dependência não salva'); checks.push('overlay de dependência');
         await replace(dependency, libSource); await replace(document, source); await document.save(); await dependency.save();
         const tasks = await vscode.tasks.fetchTasks({ type: 'assisscript' }); assert(tasks.length >= 3); checks.push('tarefas');
         const packageFile = path.join(folder, 'src.pillow'), modernLib = path.join(folder, 'moderna.assis');

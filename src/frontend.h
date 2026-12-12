@@ -245,6 +245,50 @@ static Node *block(void){
     if(++parse_depth>MAX_NEST)error(peek(),"bloco aninhado demais");
     Node *n=node(N_BLOCK,expect('{'));while(peek()->kind!='}'&&peek()->kind!=T_EOF)push(&n->items,statement());expect('}');parse_depth--;return n;
 }
+/* for (x in a..b) and for (x in colecao) are rewritten here into the same
+ * block + while + step shape as the classic for, so every later pass (types,
+ * ownership, bounds proofs, IR) sees ordinary nodes. Hidden names contain '$',
+ * which the lexer never produces, so they cannot collide with user names. */
+static int for_in_counter;
+static Token *for_in_token(Token *at,int kind,const char *text){
+    Token *k=mem(sizeof(*k));*k=*at;k->kind=kind;k->text=(char*)text;return k;
+}
+static Node *for_in_name(Token *name){return node(N_NAME,name);}
+static Node *for_in_let(Token *name,Node *value,bool immutable){
+    Node *n=node(N_LET,name);n->op=immutable?T_VAL:T_LET;n->immutable=immutable;
+    n->decl=(Type){TY_INFER,0,NULL,NULL};n->inferred_type=true;n->a=value;return n;
+}
+static Node *for_in(Token *t){
+    Token *var=expect(T_ID);take(); /* in */
+    int id=++for_in_counter;char *index_name=mem(32),*end_name=mem(32),*items_name=mem(32);
+    snprintf(index_name,32,"$for%d",id);snprintf(end_name,32,"$end%d",id);snprintf(items_name,32,"$items%d",id);
+    Token *index=for_in_token(var,T_ID,index_name);
+    Node *scope=node(N_BLOCK,t),*loop=node(N_WHILE,t),*first=expression(1),*element;
+    Token *zero=for_in_token(var,T_INT,"0");zero->number=0;
+    if(accept(T_DOTDOT)){
+        Node *last=expression(1);Token *end=for_in_token(var,T_ID,end_name);
+        push(&scope->items,for_in_let(index,first,false));
+        push(&scope->items,for_in_let(end,last,true));
+        Node *less=node(N_BINARY,t);less->op='<';less->a=for_in_name(index);less->b=for_in_name(end);loop->a=less;
+        element=for_in_name(index);
+    }else{
+        /* A named collection is borrowed for the whole loop, so changing its
+         * size inside the body is a compile error instead of a runaway loop. */
+        Token *items=for_in_token(var,T_ID,items_name);Node *bind=for_in_let(items,first,true);
+        if(first->kind==N_NAME){bind->op=T_BORROW;bind->ownership=2;bind->immutable=false;}
+        push(&scope->items,bind);
+        push(&scope->items,for_in_let(index,node(N_INT,zero),false));
+        Node *size=node(N_BUILTIN,t);size->op=T_LEN;push(&size->items,for_in_name(items));
+        Node *less=node(N_BINARY,t);less->op='<';less->a=for_in_name(index);less->b=size;loop->a=less;
+        element=node(N_INDEX,var);element->a=for_in_name(items);element->b=for_in_name(index);
+    }
+    expect(')');
+    Token *one=for_in_token(var,T_INT,"1");one->number=1;
+    Node *step=node(N_ASSIGN,t);step->op=T_ADDSET;step->a=for_in_name(index);
+    step->b=node(N_BUILTIN,t);step->b->op=T_NUMTYPE;push(&step->b->items,node(N_INT,one));loop->step=step;
+    Node *body=node(N_BLOCK,t);push(&body->items,for_in_let(var,element,true));push(&body->items,block());
+    loop->b=body;push(&scope->items,loop);return scope;
+}
 static Node *statement_inner(void){
     Token *t=peek();Node *n;
     if(t->kind=='{')return block();
@@ -268,7 +312,8 @@ static Node *statement_inner(void){
     }
     if(accept(T_DEFER)){n=node(N_DEFER,t);expect(T_FREE);Vec a={0};args(&a);if(a.n!=1)error(t,"defer free recebe um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
     if(accept(T_FOR)){
-        expect('(');Node *scope=node(N_BLOCK,t);Node *init=statement();
+        expect('(');
+        if(peek()->kind==T_ID&&peek_at(1)->kind==T_ID&&same(peek_at(1)->text,"in"))return for_in(t);Node *scope=node(N_BLOCK,t);Node *init=statement();
         if(init->kind!=N_LET&&init->kind!=N_ASSIGN&&init->kind!=N_EXPR)error(init->t,"for exige declaração, atribuição ou expressão na inicialização");push(&scope->items,init);
         Node *loop=node(N_WHILE,t);loop->a=expression(1);expect(';');
         loop->step=simple_statement();if(loop->step->kind!=N_ASSIGN)error(loop->step->t,"for exige atribuição, ++ ou -- no incremento");expect(')');
@@ -881,6 +926,7 @@ static Type check_expr(Node *n){
         a=check_expr(n->a);b=check_expr(n->b);if(!numeric(b))error(n->t,"índice deve ser inteiro");
         if(slice_type(a)){ty=slice_element(a);n->lvalue=!value_type(ty);}else if(a.depth){ty=pointed(a);n->lvalue=true;}else if(equal_type(a,type_str))ty=type_u8;
         else if(collection_of(a)&&!collection_of(a)->map){ty=collection_of(a)->key;n->lvalue=true;}
+        else if(n->a->kind==N_NAME&&!strncmp(n->a->t->text,"$items",6))error(n->t,"for (x in ...) aceita intervalo a..b, Array, slice<byte> ou text; este tipo ainda não pode ser percorrido");
         else error(n->t,"índice exige texto, Array ou ponteiro");break;
     case N_BUILTIN:
         if(n->op==T_UTF8){

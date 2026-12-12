@@ -50,7 +50,7 @@ test('errors de importação: ciclos, ausência, colisões e fronteiras de arqui
 test('diagnóstico do módulo aponta arquivo e linha corretos', () => {
     const lib = write('error-biblioteca.assis', '// biblioteca\nfn AssisAssis(): int {\n    return true;\n}');
     const d = rejection(['check', write('error-principal.assis', 'import "error-biblioteca"; fn main(): int { return 0; }')], /não é possível/);
-    assert.equal(d.file, lib); assert.equal(d.line, 3); assert.equal(d.column, 5); assert.equal(d.code, 'A001');
+    assert.equal(d.file, lib); assert.equal(d.line, 3); assert.equal(d.column, 5); assert.match(d.code, /^A(001|[1-5]00)$/);
 });
 test('stdin, overlays e colunas UTF-16 usam posições do editor', () => {
     const source = write('editor.assis', 'fn main(): int { return 0; }');

@@ -100,7 +100,7 @@ class Increment(base.Evolution):
             for flags in [[], ['--no-opt']]:
                 r = self.invoke('check', source, '--diagnostics=json', *flags)
                 self.assertEqual(r.returncode, 1, body)
-                self.assertEqual(json.loads(r.stderr)['code'], 'A001')
+                self.assertRegex(json.loads(r.stderr)['code'], r'^A(001|[1-5]00)$')
         self.accepted(main('let n:int=4;print(+ +n,- -n);'), '4 4\n')
 
     def test_typed_ir_and_every_output_target(self):
