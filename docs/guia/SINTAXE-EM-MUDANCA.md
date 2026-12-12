@@ -35,6 +35,7 @@ correspondente em `diagnostics.json` e a seção de [Erros comuns](ERROS-COMUNS.
 | Closures curtas `x => ...`, `(a, b) => ...`, `move (x) => ...`, capturas implícitas, tipos do destino | PR 26 (fase 4) | Cap. 8; `guide.json` (`closure`, `move`); snippets `closure`, `closurebloco`, `closuremut`; erros `e-deduzir-tipo`, `e-captura-fn`, `e-captura-self` |
 | Tipo `(int) -> int` = `closure(int): int`; `move x => ...` leva os parâmetros que usa | PR 26 (fase 5) | Cap. 8; `guide.json` (`closure`); referência rápida |
 | Empréstimo com `let` dura até o último uso (`borrow x: T = ...` escrito continua até o fim do bloco) | PR 26 (fase 5) | Cap. 5 ("Até quando dura um empréstimo"); erro `e-borrow-ativo`; `guide.json` (`borrow`) |
+| Operador `?` para `Result`/`Option`; `match` por valor (números, caracteres, texto, listas, intervalos) e `_`; `if` como valor; `defer` com qualquer instrução | revisão da linguagem (dez/2026) | Cap. 3, 6, 9; `guide.json` (`if`, `match`, `defer`); snippets `matchv`, `ifv`, `defer`; referência rápida; erros `e-interrogacao-retorno`, `e-interrogacao-lugar`; `docs/GRAMATICA.ebnf` |
 
 ## Pontos em revisão
 

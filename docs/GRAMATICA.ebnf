@@ -33,11 +33,13 @@ instrucao = bloco | constante | ("let" | "val"), nome, [":", tipo], "=", express
           | "unsafe", bloco
           | ("own" | "borrow", ["mut"]), nome, [":", tipo], "=", expressao, ";"
           | "defer", "free", "(", nome, ")", ";"
+          | "defer", (bloco | instrucao_simples) (* sem declarar nem sair do bloco *)
           | "for", "(", inicializacao, expressao, ";", (atribuicao | incremento), ")", bloco
           | "for", "(", nome, "in", (expressao, "..", expressao | expressao), ")", bloco
           | "if", "(", expressao, ")", bloco, ["else", (bloco | condicional)]
           | "while", "(", expressao, ")", bloco
-          | "match", "(", expressao, ")", "{", {braco}, "}"
+          | "match", "(", expressao, ")", "{", {braco}, ["_", bloco], "}"
+          | "match", "(", expressao, ")", "{", braco_valor, {braco_valor}, ["_", bloco], "}"
           | "return", [expressao], ";"
           | ("print" | "write"), argumentos, ";" | "free", "(", expressao, ")", ";"
           | "assert", "(", expressao, [",", expressao], ")", ";"
@@ -46,8 +48,8 @@ instrucao = bloco | constante | ("let" | "val"), nome, [":", tipo], "=", express
           | expressao, [operador_atribuicao, expressao], ";" ;
 expressao = unaria, {operador_binario, unaria | ("is" | "as"), tipo} ; (* precedência descrita no manual *)
 unaria = ["+" | "-" | "!" | "~" | "*" | "&"], primaria,
-         {".", nome | argumentos | "[", expressao, "]" | "::", argumentos_tipo} ;
-primaria = closure | closure_curta | caractere | inteiro | real_decimal | texto | "true" | "false" | "null" | "self" | "super" | nome
+         {".", nome | argumentos | "[", expressao, "]" | "::", argumentos_tipo | "?"} ;
+primaria = closure | closure_curta | se_valor | caractere | inteiro | real_decimal | texto | "true" | "false" | "null" | "self" | "super" | nome
          | "(", expressao, ")" | ("new" | "try_new"), tipo, [".", nome], argumentos
          | ("alloc" | "try_alloc"), "<", tipo, ">", argumentos
          | ("utf8" | "len" | "slice_of" | "int" | "byte" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f32" | "f64" | "bool" | "text" | "bytes" | "move" | "read_bytes" | "monotonic_ms"
@@ -57,6 +59,11 @@ primaria = closure | closure_curta | caractere | inteiro | real_decimal | texto 
          | "[", [expressao, {",", expressao}, [","]], "]" ;
 argumentos = "(", [expressao, {",", expressao}], ")" ;
 braco = nome, ["(", [nome, {",", nome}], ")"], bloco ;
+braco_valor = padrao, {",", padrao}, bloco ;
+padrao = literal, ["..", literal] ; (* literal: inteiro, -inteiro, real, caractere, texto, true, false; intervalo semiaberto *)
+se_valor = "if", "(", expressao, ")", ramo_valor, "else", ramo_valor ;
+ramo_valor = expressao | "{", expressao, "}" ;
+instrucao_simples = ("print" | "write"), argumentos, ";" | "free", "(", expressao, ")", ";" | incremento, ";" | expressao, [operador_atribuicao, expressao], ";" ;
 inicializacao = constante | ("let" | "val" | "own" | "borrow", ["mut"]), nome, [":", tipo], "=", expressao, ";"
               | atribuicao, ";" | incremento, ";" | expressao, ";" ;
 atribuicao = expressao, operador_atribuicao, expressao ;
@@ -72,6 +79,12 @@ nome = (letra_ASCII | "_"), {letra_ASCII | digito | "_"} ;
    val: locais escalares/text/função/valores Copy; sem reatribuição ou endereço.
    pure: funções globais; escalares, funções pure e valores Copy; chamadas só pure.
    match é exaustivo; Copy copia, Move empresta ou consome com match(move(dono)).
+   Em enum, "_" por último cobre as variantes não citadas. Com braco_valor, o sujeito (int, byte, bool
+   ou text) é avaliado uma vez e os braços são testados em ordem; sem "_", nenhum braço pode rodar.
+   expr? só aparece dentro de funções: Ok/Some entrega o valor; Err/None retorna cedo e exige que a
+   função devolva Result/Option compatível. Recusado em condição de while/for, else if, após && ||,
+   em se_valor e em closure curta. se_valor exige o mesmo tipo (número, bool ou text) nos dois ramos.
+   defer roda ao fim do bloco e antes de cada return/break/continue/? que sai dele, em ordem inversa.
    File é opaco, own/borrow e sem construção new; abertura é anulável.
    private: acesso somente pela classe declaradora; não concede acesso por arquivo.
    mut acompanha borrow ou closure; captura borrow mut permanece rejeitada. *)

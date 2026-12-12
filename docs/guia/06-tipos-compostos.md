@@ -75,6 +75,27 @@ fn main() {
 - `match` precisa tratar **todas** as variantes. Se você acrescentar uma
   variante nova, o compilador aponta cada `match` que esqueceu dela.
 - Os nomes entre parênteses (`raio`, `largura`) recebem os dados da variante.
+- `_ { ... }`, como último braço, vale para todas as variantes que não
+  apareceram antes. Use quando várias variantes têm o mesmo tratamento:
+
+```assis
+enum Forma {
+    Circulo(int);
+    Retangulo(int, int);
+    Vazio;
+}
+
+fn tem_cantos(f: Forma): bool {
+    match (f) {
+        Retangulo(largura, altura) { return true; }
+        _ { return false; }
+    }
+}
+
+fn main() {
+    print(tem_cantos(new Forma.Retangulo(3, 4)), tem_cantos(new Forma.Vazio()));
+}
+```
 
 Um enum cujo payload é `own` (um recurso) vira Move: `match (x)` empresta os
 dados e `match (move(x))` os consome. Veja

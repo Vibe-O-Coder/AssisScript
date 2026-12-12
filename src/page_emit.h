@@ -19,7 +19,7 @@ static void page_check_node(Node *n){
     switch(n->kind){
     case N_CALL:if(isvoid(n->ty))break; /* void calls only occur as statements */
         /* fall through */
-    case N_INT:case N_BOOL:case N_NAME:case N_UNARY:case N_BINARY:
+    case N_INT:case N_BOOL:case N_NAME:case N_UNARY:case N_BINARY:case N_COND:
         page_require_type(n->ty,n->t);break;
     case N_BUILTIN:
         if(n->op!=T_I64&&n->op!=T_BOOL&&n->op!=T_NUMTYPE)error(n->t,"page-asv2: builtin fora do perfil");page_require_type(n->ty,n->t);break;
@@ -101,6 +101,10 @@ static void page_value(BackendValue *v,Function *f,int r){
         else page_op(10,r,r,v->arguments.n?v->arguments.n-1:0,0)->callee=v->callee;break;
     case BV_BINARY:
         page_value(v->a,f,r);page_value(v->b,f,r+1);page_binary(v->op,r,r+1,v->site);break;
+    case BV_COND:{
+        page_value(v->a,f,r);int skip=page_code.n;page_op(9,r,0,0,0);page_value(v->b,f,r);int end=page_code.n;page_op(8,0,0,0,0);
+        ((PageInstruction*)page_code.v[skip])->immediate=page_code.n;page_value(v->c,f,r);((PageInstruction*)page_code.v[end])->immediate=page_code.n;break;
+    }
     default:error(v->site,"page-asv2: BackendIR fora do perfil");
     }
 }
