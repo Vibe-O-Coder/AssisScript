@@ -78,7 +78,9 @@ static void document_api(const char *output){
     for(int g=0;g<2;g++)for(int i=0;i<function_groups[g].n;i++){Function *f=function_groups[g].v[i];if(documented_symbol(f->t))doc_function(out,f);}
     for(int g=0;g<2;g++)for(int i=0;i<class_groups[g].n;i++){
         Class *c=class_groups[g].v[i];if(!documented_symbol(c->t)||c->generic)continue;
-        fprintf(out,"## %s%s %s\n\n",c->sealed?"final ":"",c->tagged?"enum":c->value?"value struct":c->record?"struct":"class",c->t->text);doc_comment(out,c->t);
+        fprintf(out,"## %s%s %s\n\n",c->sealed?"final ":"",c->trait?"trait":c->tagged?"enum":c->value?"value struct":c->record?"struct":"class",c->t->text);doc_comment(out,c->t);
+        if(c->implements.n){fputs("Implementa:",out);for(int j=0;j<c->implements.n;j++)fprintf(out,"%s `%s`",j?",":"",type_name(*(Type*)c->implements.v[j]));fputs("\n\n",out);}
+        for(int j=0;j<c->trait_methods.n;j++){Function *f=c->trait_methods.v[j];doc_function(out,f);if(f->body)fputs("Tem implementação padrão.\n\n",out);}
         for(int j=0;j<c->own_fields.n;j++){Field *f=c->own_fields.v[j];if(!f->private)fprintf(out,"- `%s%s: %s`\n",f->owned?"own ":"",f->t->text,type_name(f->ty));}
         for(int j=0;j<c->variants.n;j++){Variant *v=c->variants.v[j];fprintf(out,"- `%s",v->t->text);if(v->fields.n){fputc('(',out);for(int k=0;k<v->fields.n;k++){if(k)fputs(", ",out);fputs(type_name(((Field*)v->fields.v[k])->ty),out);}fputc(')',out);}fputs("`\n",out);}fputc('\n',out);
         for(int j=0;j<c->own_methods.n;j++){Function *f=c->own_methods.v[j];if(!f->private)doc_function(out,f);}

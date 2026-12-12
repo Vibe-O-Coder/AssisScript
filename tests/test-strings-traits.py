@@ -1,0 +1,179 @@
+"""String in the prelude (+, +=, comparisons, "${...}", Array<String>, fields)
+and traits (implements, default methods, <T: Trait> bounds, Array<Trait>).
+Runs in the default safe profile, also under --debug (leak check)."""
+import importlib
+import subprocess
+import unittest
+
+base = importlib.import_module('test-evolution')
+
+
+class StringsTraits(unittest.TestCase):
+    setUp = base.Evolution.setUp
+    source = base.Evolution.source
+    accepted = base.Evolution.accepted
+    rejected = base.Evolution.rejected
+
+    def invoke(self, *args, input=None):
+        base.INVOCATIONS += 1
+        return subprocess.run([str(base.COMPILER), *map(str, args)], input=input,
+                              capture_output=True, text=True, encoding='utf-8', timeout=60)
+
+    def both(self, text, stdout):
+        """Accepted normally and under --debug, which reports leaks and double frees."""
+        self.accepted(text, stdout)
+        path = self.source(text)
+        result = self.invoke('run', path, '--debug')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, stdout)
+
+    def test_concat_interpolation_and_append(self):
+        self.both('fn main() {\n'
+                  '    val nome = "Ana" + " " + "Silva";\n'
+                  '    val idade = 30;\n'
+                  '    print("${nome} tem ${idade} anos; dobro ${idade * 2}; ok ${idade > 18}");\n'
+                  '    let s = new String();\n'
+                  '    for (i in 0..3) { s += "${i},"; }\n'
+                  '    s += 9;\n'
+                  '    print(s, len(s), s + "!" + 1 + true);\n'
+                  '    print("a ${"b${1}"} c \\${literal} $ sozinho");\n'
+                  '}\n',
+                  'Ana Silva tem 30 anos; dobro 60; ok true\n0,1,2,9 7 0,1,2,9!1true\na b1 c ${literal} $ sozinho\n')
+
+    def test_comparisons_and_methods(self):
+        self.both('fn main() {\n'
+                  '    val a = "abc" + "";\n'
+                  '    val b: String = "abd";\n'
+                  '    print(a == "abc", a != "abc", a < b, b > a, "abc" == a, a <= "abc", a >= "abd");\n'
+                  '    print(a.contains("bc"), a.starts_with("ab"), a.ends_with("bc"), a.find("c"), a.is_empty());\n'
+                  '    val c = a.copy();\n'
+                  '    print(c, c.equals(a), c.compare("abb"));\n'
+                  '}\n',
+                  'true false true true true true false\ntrue true true 2 false\nabc true 1\n')
+
+    def test_functions_fields_and_owned_parameters(self):
+        self.both('struct Pessoa { own nome: String; let idade: int; }\n'
+                  'fn rotulo(p: Pessoa): String { return p.nome + " (" + p.idade + ")"; }\n'
+                  'fn tamanho(s: slice<byte>): int { return len(s); }\n'
+                  'fn consome(own s: String): int { return len(s); }\n'
+                  'fn saudar(nome: String): String { return "Olá, ${nome}!"; }\n'
+                  'fn main() {\n'
+                  '    let p = new Pessoa("Ana", 30);\n'
+                  '    p.nome += " Silva";\n'
+                  '    print(rotulo(p), tamanho(p.nome), tamanho("x${1}"), consome("abc${2}"));\n'
+                  '    print(saudar(p.nome));\n'
+                  '    p.nome = "Bia";\n'
+                  '    print(p.nome);\n'
+                  '}\n',
+                  'Ana Silva (30) 9 2 4\nOlá, Ana Silva!\nBia\n')
+
+    def test_array_of_strings(self):
+        self.both('fn juntar(xs: Array<String>, sep: slice<byte>): String {\n'
+                  '    let out = new String();\n'
+                  '    for (i in 0..len(xs)) { if (i > 0) { out += sep; } out += xs[i]; }\n'
+                  '    return out;\n'
+                  '}\n'
+                  'fn criar(): Array<String> { let r: Array<String> = ["x"]; r.push("y"); return r; }\n'
+                  'class Turma { own nomes: Array<String>; fn init(mut self) { self.nomes = ["Ana", "Bia"]; } }\n'
+                  'fn main() {\n'
+                  '    let t = new Turma();\n'
+                  '    t.nomes.push("Caio" + "!");\n'
+                  '    print(juntar(t.nomes, ", "), len(t.nomes));\n'
+                  '    for (nome in t.nomes) { print("- ${nome}"); }\n'
+                  '    val c = criar();\n'
+                  '    print(juntar(c, "+"), c[1] == "y");\n'
+                  '}\n',
+                  'Ana, Bia, Caio! 3\n- Ana\n- Bia\n- Caio!\nx+y true\n')
+
+    def test_string_needs_no_import_and_legacy_string_still_wins(self):
+        self.accepted('fn main() { let s = new String(); s += "ok"; print(s); }', 'ok\n')
+        self.accepted('import "std/unicode.assis";\n'
+                      'fn main() { let s = new unicode::String(); s.push("a"); val t: String = s.copy(); print(t == "a"); }',
+                      'true\n')
+
+    def test_rejections(self):
+        self.rejected('fn main() { let i = 0; while ("${i}" != "3") { i++; } }', 'condição de um laço')
+        self.rejected('fn main() { val ok = true; if (ok && "${1}" == "1") { print(1); } }', 'lado direito de &&')
+        self.rejected('fn main() { print("abc ${ x"); }', 'interpolação ${ sem }')
+        self.rejected('fn main() { print("abc ${}"); }', 'interpolação ${} vazia')
+        self.rejected('fn f(): int { return 1; } fn main() { print("a${f}"); }', 'texto com + ou')
+
+    def test_traits_dynamic_and_static(self):
+        self.both('trait Forma {\n'
+                  '    fn area(self): int;\n'
+                  '    fn nome(self): String;\n'
+                  '    fn descrever(self): String { return "${self.nome()} com área ${self.area()}"; }\n'
+                  '}\n'
+                  'class Quadrado implements Forma {\n'
+                  '    let lado: int;\n'
+                  '    fn init(mut self, lado: int) { self.lado = lado; }\n'
+                  '    fn area(self): int { return self.lado * self.lado; }\n'
+                  '    fn nome(self): String { return "quadrado"; }\n'
+                  '}\n'
+                  'class Circulo implements Forma {\n'
+                  '    let raio: int;\n'
+                  '    fn init(mut self, raio: int) { self.raio = raio; }\n'
+                  '    fn area(self): int { return 3 * self.raio * self.raio; }\n'
+                  '    fn nome(self): String { return "círculo"; }\n'
+                  '    fn descrever(self): String { return "círculo de raio ${self.raio}"; }\n'
+                  '}\n'
+                  'fn total(formas: Array<Forma>): int { let soma = 0; for (f in formas) { soma += f.area(); } return soma; }\n'
+                  'fn maior<T: Forma>(a: T, b: T): int { if (a.area() > b.area()) { return a.area(); } return b.area(); }\n'
+                  'fn main() {\n'
+                  '    let formas: Array<Forma> = [];\n'
+                  '    formas.push(new Quadrado(2));\n'
+                  '    formas.push(new Circulo(1));\n'
+                  '    for (f in formas) { print(f.descrever()); }\n'
+                  '    val q3 = new Quadrado(3); val q4 = new Quadrado(4);\n'
+                  '    print(total(formas), maior(q3, q4));\n'
+                  '    val f: Forma = new Quadrado(5);\n'
+                  '    print(f.area(), f is Quadrado, f is Circulo);\n'
+                  '}\n',
+                  'quadrado com área 4\ncírculo de raio 1\n7 16\n25 true false\n')
+
+    def test_trait_mut_self_params_and_owned_fields(self):
+        self.both('trait Figura {\n'
+                  '    fn area(self): int;\n'
+                  '    fn escalar(mut self, fator: int);\n'
+                  '    fn rotulo(self, prefixo: slice<byte>): String { return prefixo + ": " + self.area(); }\n'
+                  '}\n'
+                  'class Ret implements Figura {\n'
+                  '    let w: int; let h: int;\n'
+                  '    fn init(mut self, w: int, h: int) { self.w = w; self.h = h; }\n'
+                  '    fn area(self): int { return self.w * self.h; }\n'
+                  '    fn escalar(mut self, fator: int) { self.w *= fator; self.h *= fator; }\n'
+                  '}\n'
+                  'class Cena {\n'
+                  '    own figuras: Array<Figura>;\n'
+                  '    fn init(mut self) { self.figuras = []; }\n'
+                  '    fn adicionar(mut self, own f: Figura) { self.figuras.push(move(f)); }\n'
+                  '}\n'
+                  'fn main() {\n'
+                  '    let cena = new Cena();\n'
+                  '    cena.adicionar(new Ret(2, 3));\n'
+                  '    let r: Figura = new Ret(1, 1);\n'
+                  '    r.escalar(4);\n'
+                  '    print(r.rotulo("r"));\n'
+                  '    cena.adicionar(move(r));\n'
+                  '    for (f in cena.figuras) { print(f.rotulo("fig")); }\n'
+                  '}\n',
+                  'r: 16\nfig: 6\nfig: 16\n')
+
+    def test_trait_rejections(self):
+        self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} }\nfn main() {}', 'A não implementa N.nome')
+        self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} fn nome(self): int { return 1; } }\nfn main() {}', 'nome deve retornar String como em N')
+        self.rejected('trait N { fn f(self, x: int); }\nclass A implements N { fn init(self) {} fn f(self, x: bool) {} }\nfn main() {}', 'parâmetro x de f deve ser int')
+        self.rejected('trait N { fn nome(self): String; }\nclass B { fn init(self) {} }\n'
+                      'fn mostrar<T: N>(x: T) { print(x.nome()); }\nfn main() { val b = new B(); mostrar(b); }', 'mostrar exige T: N, mas B não implementa N')
+        self.rejected('trait M { fn v(self): int; }\nstruct S implements M { let v: int; }\nfn main() {}', 'struct não tem métodos')
+        self.rejected('class C implements Nada { fn init(self) {} }\nfn main() {}', 'trait desconhecido: Nada')
+        self.rejected('class X { fn init(self) {} }\nclass C implements X { fn init(self) {} }\nfn main() {}', 'X não é um trait')
+        self.rejected('trait K { fn inc(self); }\nclass A implements K { let n: int; fn init(self) {} fn inc(mut self) { self.n += 1; } }\nfn main() {}', 'escreva mut self no trait')
+        self.rejected('trait K { fn a(self): int; }\nclass A { fn init(self) {} }\nfn main() { val k: K = new A(); }', 'não é possível usar A como K')
+        self.rejected('trait K { fn a(self): int; }\nfn usar(k: K): int { return k.a(); }\nfn main() {}', 'nenhuma class implementa K')
+        self.rejected('trait K { fn a(self): int; }\nclass A implements K { fn init(self) {} fn a(self): int { return 1; } }\n'
+                      'fn usar(k: K): int { return k.b(); }\nfn main() {}', 'K não declara o método b')
+
+
+if __name__ == '__main__':
+    unittest.main()

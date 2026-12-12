@@ -17,11 +17,12 @@ sendo a referência completa de contratos; este guia é a porta de entrada.
 4. [Funções e efeitos](04-funcoes-e-efeitos.md): `fn`, `safe`, `pure`, `unsafe` e generics.
 5. [Memória: own, borrow e move](05-memoria.md): quem é dono de cada recurso.
 6. [Structs, enums e classes](06-tipos-compostos.md): `struct`, `value struct`, `enum`, `match`, `class`.
-7. [Coleções e texto](07-colecoes-e-texto.md): `Array`, `HashMap`, slices, `print` e `unicode::String`.
+7. [Coleções e texto](07-colecoes-e-texto.md): `Array`, `HashMap`, `String`, `+`, `"${...}"`, slices e `print`.
 8. [Closures](08-closures.md): funções que carregam dados, peça por peça.
 9. [Erros e resultados](09-erros.md): `Option`, `Result`, `try_alloc`, `try_new` e `assert`.
 10. [Módulos e pacotes](10-modulos-e-pacotes.md): `import`, `namespace`, `public`, `.pillow`.
 11. [Ferramentas](11-ferramentas.md): linha de comando, testes, formatação e a extensão do VS Code.
+12. [Traits](12-traits.md): `trait`, `implements`, métodos padrão, `<T: Trait>` e listas de objetos diferentes.
 
 Apoio:
 
