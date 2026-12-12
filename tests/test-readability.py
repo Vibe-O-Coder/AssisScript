@@ -113,10 +113,29 @@ class Readability(unittest.TestCase):
                       'fn twice(f: (int) -> int): (int) -> int { return move x => f(f(x)); }'
                       'fn main() { val k = 3; print(apply(x => x + k, 1)); let g = twice(x => x + k); print(g(1)); }', '4\n7\n')
 
+    def test_short_examples_match_their_original_syntax(self):
+        # exemplos/ use the short syntax; tests/fixtures/syntax-v1 keeps the
+        # originals, which must keep compiling and printing the same output.
+        for old in sorted((base.ROOT / 'tests/fixtures/syntax-v1').glob('*.assis')):
+            with self.subTest(example=old.name):
+                original = self.invoke('run', old, '--debug')
+                self.assertEqual(original.returncode, 0, original.stderr)
+                new = (base.ROOT / 'exemplos' / old.name).read_text(encoding='utf-8')
+                self.accepted(new, original.stdout)
+
     def test_main_without_return_type(self):
         self.accepted('fn main() { print("Assis, mundo."); let x = 40; print("Resposta:", x + 2); }',
                       'Assis, mundo.\nResposta: 42\n')
 
+
+    def test_legacy_callers_and_classes_keep_working(self):
+        # Classes without receiver contracts stay plain pointers, and a deduced
+        # borrow still accepts the unmanaged pointer of a legacy caller.
+        self.accepted('class C { let v: int; fn init(x: int): void { self.v = x; } fn get(): int { return self.v; } }'
+                      'fn read(c: C): int { return c.get(); }'
+                      'struct P { let x: int; } fn sq(p: P): int { return p.x * p.x; }'
+                      'safe fn main(): int { unsafe { let c: C = new C(5); let p: P = new P(3); print(read(c), sq(p)); free(c); free(p); } return 0; }',
+                      '5 9\n')
 
 if __name__ == '__main__':
     program = unittest.main(exit=False, verbosity=2)

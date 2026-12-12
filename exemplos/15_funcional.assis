@@ -1,23 +1,19 @@
-/// Núcleo puro: não lê estado externo e compõe apenas funções puras.
-pure fn double(value: int): int { return value * 2; }
+/// Núcleo puro: o compilador deduz pure porque nada aqui tem efeito.
+fn double(value: int): int { return value * 2; }
 
-pure fn total_with_tax(count: int, preco: int): int {
-    val subtotal: int = count * preco;
+fn total_with_tax(count: int, preco: int): int {
+    val subtotal = count * preco;
     return subtotal + double(count);
 }
 
-pure fn factorial(n: int): int {
+fn factorial(n: int): int {
     if (n < 2) { return 1; }
     return n * factorial(n - 1);
 }
 
 /// A borda com efeitos recebe o resultado do cálculo e faz a saída.
-safe fn main(): int {
-    unsafe {
-    val count: int = 3;
-    val preco: int = 100;
+fn main() {
+    val count = 3;
+    val preco = 100;
     print(total_with_tax(count, preco), factorial(10));
-    return 0;
-
-    }
 }

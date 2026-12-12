@@ -1,16 +1,15 @@
-/// Identidade escalar pura, especializada por tipo concreto.
-pure fn identity<T>(value: T): T { return value; }
+/// Identidade escalar pura; o tipo T é deduzido em cada chamada.
+fn identity<T>(value: T): T { return value; }
 
 struct Caixa<T> { let value: T; }
 struct Par<A, B> { let primeiro: A; let segundo: B; }
 
-safe fn main(): int {
+fn main() {
+    let numero = new Caixa<int>(identity(42));
+    let is_even = new Par<byte, bool>(identity(byte(7)), true);
+    // text externo (string C) ainda exige a fronteira unsafe.
     unsafe {
-    own numero: Caixa<int> = new Caixa<int>(identity::<int>(42));
-    own mensagem: Caixa<text> = new Caixa<text>("Assis");
-    own is_even: Par<byte, bool> = new Par<byte, bool>(identity::<byte>(byte(7)), true);
-    print(numero.value, mensagem.value, is_even.primeiro, is_even.segundo);
-    return 0;
-
+        own mensagem = new Caixa<text>("Assis");
+        print(numero.value, mensagem.value, is_even.primeiro, is_even.segundo);
     }
 }

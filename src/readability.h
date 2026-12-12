@@ -10,7 +10,21 @@
  * receiver, and (outside --legacy) unmarked functions outside the standard
  * library whose bodies use no legacy construct. */
 /* Raw pointers keep their explicit contract: only managed objects, closures, files and slices. */
-static bool readability_resource(Type t){return !t.depth&&(pointer_like(t)||slice_type(t));}
+/* Only types that `own` would accept get an implicit mode: legacy classes
+ * (methods without a receiver contract) keep plain pointer semantics. */
+static bool plain_type(Type t);
+static bool readability_resource(Type t){
+    if(t.depth||!(pointer_like(t)||slice_type(t)))return false;
+    if(slice_type(t)||closure_type(t)||equal_type(t,type_file))return true;
+    Collection *c=collection_of(t);
+    if(c)return plain_type(c->key)&&(!c->map||plain_type(c->value));
+    Class *cls=object(t)?find_class(t.name):NULL;
+    if(!cls)return false;
+    /* Layout has not run yet: walk own_methods along the base chain. */
+    for(Class *k=cls;k&&!k->record;k=k->base?k->base:k->base_name?find_class(k->base_name->text):NULL)
+        for(int i=0;i<k->own_methods.n;i++){Function *m=k->own_methods.v[i];if(!m->receiver_mode)return false;}
+    return true;
+}
 static Node *readability_root(Node *n){while(n&&(n->kind==N_MEMBER||n->kind==N_INDEX))n=n->a;return n;}
 static bool readability_names(Node *n,Var *v){return n&&n->kind==N_NAME&&v&&v->t&&same(n->t->text,v->t->text);}
 static int readability_param_index(Function *f,Node *root){

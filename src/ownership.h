@@ -126,7 +126,14 @@ static void memory_arguments(Node *n,TypeRef *r){
     for(int i=0;i<n->items.n;i++){
         Node *a=n->items.v[i];int mode=parameter_mode(r,i);
         if(mode==1)memory_take(a);
-        else if(mode>=2){Var *v=borrow_reference(a,mode);loan_add(v,mode,a->t,true);}
+        else if(mode>=2){
+            /* A deduced borrow keeps accepting the unmanaged pointers that
+             * legacy callers passed before the mode was inferred. */
+            Function *f=n->kind==N_CALL?n->fn:NULL;Var *p=f&&i<f->params.n?f->params.v[i]:NULL;
+            Var *v=borrow_reference(a,mode);
+            if((!v||v->deferred)&&p&&p->implicit_mode>=2&&!managed_origin(a)){memory_expr(a);no_escape(a);continue;}
+            loan_add(v,mode,a->t,true);
+        }
         else{memory_expr(a);no_escape(a);}
     }
 }
