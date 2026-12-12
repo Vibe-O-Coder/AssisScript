@@ -156,6 +156,25 @@ alterna programas só com `int`/`bool` e programas com `f64`, inteiros
 estreitos, `Array`, classes, herança e despacho virtual, incluindo índices
 fora dos limites.
 
-Próximas etapas: `value struct` em registradores (substituição escalar),
-`print` de `f64` e textos, e iteração de `HashMap`.
+## Backend SSA (etapa 3): `value struct`
 
+Um `value struct` com até oito campos escalares (inteiros, `bool`, `f64`,
+referências) não toca mais a memória enquanto fica em locais, argumentos e
+retornos: cada campo é uma variável SSA própria (substituição escalar).
+
+- **Locais.** `let p: P = new P(...)`, `p = q`, `p.x` e `p.y` viram cópias e
+  leituras de valores SSA; só quando o struct é gravado num objeto, numa
+  coleção ou num ponteiro ele volta a ser escrito campo a campo.
+- **Funções com `value struct`.** Uma função que recebe ou devolve um
+  `value struct` passa a ser expandida inteira no chamador (até 160 valores,
+  6 níveis, fora do orçamento normal de inline). A versão fora de linha
+  continua no gerador acumulador para os chamadores que ficam nele.
+- **Segunda passada.** Uma função que só falha na primeira passada por causa
+  dessas chamadas (como `main` em `objects`) é construída de novo com inline.
+
+Resultado: `objects` caiu de 0,26 s para 0,035 s (5,3x para 0,7x do C
+`-O2`). As demais cargas não mudaram. `tests/test-ssa.py` passou a gerar um
+`value struct` com `int`, `f64` e `i32`, passado e devolvido por funções e
+métodos.
+
+Próximas etapas: `print` de `f64` e textos, e iteração de `HashMap`.

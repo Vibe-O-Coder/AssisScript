@@ -222,6 +222,10 @@ class GenMem:
             return 'len(a)'
         if k < 0.76:
             return f'a[({self.int_expr(scope, d - 1)} & 1023) % (len(a) + {self.pick([0, 0, 0, 1])})]'
+        if k < 0.80:
+            q = self.var(scope, 'P')
+            if q:
+                return self.pick([f'{q}.x', f'int({q}.w)', f'pdot({q}, {self.int_expr(scope, d - 1)})', f'pdot(pmove({q}, {self.int_expr(scope, d - 1)}), 2)', f'n.take({q})'])
         if k < 0.84:
             return self.pick(['n.v', 'n.score(' + self.int_expr(scope, d - 1) + ')', 'call(l, ' + self.int_expr(scope, d - 1) + ')', 'call(n, 3)', 'int(n.b)', 'int(n.w)'])
         if k < 0.90:
@@ -242,7 +246,8 @@ class GenMem:
         if k < 0.85:
             return f'd[({self.int_expr(scope, d - 1)} & 1023) % (len(d) + {self.pick([0, 0, 1])})]'
         if k < 0.92:
-            return 'n.f'
+            q = self.var(scope, 'P')
+            return f'{q}.y' if q and self.r.random() < 0.5 else 'n.f'
         return f'(if ({self.bool_expr(scope, d - 1)}) {self.f_expr(scope, d - 1)} else {self.f_expr(scope, d - 1)})'
 
     def narrow_expr(self, scope, d, t):
@@ -273,8 +278,20 @@ class GenMem:
             return f'({self.narrow_expr(scope, d - 1, t)} {self.pick(["<", ">=", "==", "!="])} {self.narrow_expr(scope, d - 1, t)})'
         return f'({self.bool_expr(scope, d - 1)} {self.pick(["&&", "||"])} {self.bool_expr(scope, d - 1)})'
 
+    def p_new(self, scope):
+        return f'new P({self.int_expr(scope, 2)}, {self.f_expr(scope, 2)}, i32({self.int_expr(scope, 1)}))'
+
     def statement(self, scope, depth, pad):
         k = self.r.random()
+        if k < 0.08:
+            q = self.var(scope, 'P')
+            if q and self.r.random() < 0.5:
+                value = self.pick([self.p_new(scope), f'pmove({q}, {self.int_expr(scope, 1)})', self.pick([n for n, t in scope if t == 'P'])])
+                return [f'{pad}{q} = {value};']
+            name = f'x{len(scope)}'
+            value = self.p_new(scope)
+            scope.append((name, 'P'))
+            return [f'{pad}let {name}: P = {value};']
         if k < 0.22:
             t = self.pick(['int', 'f64', 'i32', 'u64', 'i8', 'u16'])
             name = f'x{len(scope)}'
@@ -282,7 +299,7 @@ class GenMem:
             scope.append((name, t))
             return [f'{pad}let {name}: {t} = {value};']
         if k < 0.34:
-            locals_ = [(n, t) for n, t in scope if n.startswith('x')]
+            locals_ = [(n, t) for n, t in scope if n.startswith('x') and t != 'P']
             if locals_:
                 n, t = self.pick(locals_)
                 value = self.int_expr(scope, 2) if t == 'int' else self.f_expr(scope, 2) if t == 'f64' else self.narrow_expr(scope, 2, t)
@@ -316,15 +333,26 @@ class GenMem:
             return lines
         # f64 is printed through int(...): print(f64) formats with a hidden
         # temporary that keeps the function on the accumulator emitter.
-        values = [f'int({n} * 1000.0)' if t == 'f64' else n for n, t in scope[-4:]] or ['0']
+        values = [self.show(n, t) for n, t in scope[-4:]] or ['0']
         return [f'{pad}print({", ".join(values)});']
+
+    def show(self, n, t):
+        if t == 'f64':
+            return f'int({n} * 1000.0)'
+        if t == 'P':
+            return f'pdot({n}, 1)'
+        return n
 
     def program(self):
         lines = [
+            'value struct P { let x: int; let y: f64; let w: i32; }',
+            'fn pdot(p: P, k: int): int { return p.x * k + int(p.y) - int(p.w); }',
+            'fn pmove(p: P, k: int): P { if (k > 3) { return new P(p.x + k, p.y * 0.5, p.w); } return p; }',
             'class Node {',
             '    let v: int; let f: f64; let b: byte; let w: i32;',
             '    fn init(borrow mut self, v: int): void { self.v = v; self.f = f64(v) * 0.5; self.b = byte(v & 255); self.w = i32(v); }',
             '    fn score(borrow self, k: int): int { return self.v * k + int(self.b) - int(self.w); }',
+            '    fn take(borrow mut self, p: P): int { self.v += p.x & 7; return self.v + int(p.w); }',
             '    fn bump(borrow mut self, k: int): void { self.v += k; self.w = self.w * i32(3) + i32(k); self.b = byte((int(self.b) + k) & 255); }',
             '}',
             'class Leaf extends Node {',
@@ -339,7 +367,7 @@ class GenMem:
         scope = []
         for _ in range(self.r.randint(3, 9)):
             lines += self.statement(scope, 2, '    ')
-        printed = [f'int({n} * 1000.0)' if t == 'f64' else n for n, t in scope][:6] or ['0']
+        printed = [self.show(n, t) for n, t in scope][:6] or ['0']
         lines += [f'    print({", ".join(printed)});', '    print(total(a, 1), len(d), n.v, int(n.f * 1000.0), int(n.w), call(l, 2));', '    return 0;', '}']
         return '\n'.join(lines) + '\n'
 

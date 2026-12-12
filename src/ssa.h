@@ -62,15 +62,16 @@ typedef struct {
 } SsaBlock;
 typedef struct {
     Function *source;Vec values,blocks;IntVec order,var_types;
-    int entry,params[6],nparams,slots,result_type;unsigned saved,xsaved;bool leaf;
+    int entry,params[6],nparams,slots,result_type;unsigned saved,xsaved;bool leaf,inline_only;
 } SsaFunction;
 typedef struct SsaFrame {
     struct SsaFrame *parent;Function *fn;BackendFunction *bf;Var **vars;int *index;int nvars;
     int *map,body,cont,result_var,self_var,depth;
+    int result_agg;   /* first of the field variables of a value struct result, or -1 */
 } SsaFrame;
 static SsaFunction *S;
 static jmp_buf ssa_escape;
-static bool ssa_disabled,ssa_inlining;
+static bool ssa_disabled,ssa_inlining,ssa_retry;
 static int ssa_inline_budget;
 static int ssa_bail_line;
 static void ssa_bail_at(int line){ssa_bail_line=line;longjmp(ssa_escape,1);}
@@ -236,8 +237,21 @@ static int ssa_logic_join(int tmp,int yes,int no,int *cur){
     ssa_start(join);*cur=join;return ssa_read(tmp,join);
 }
 static int ssa_trap_block(int reason,Token *site){int b=ssa_block();ssa_start(b);SB(b)->term=SJ_TRAP;SB(b)->reason=reason;SB(b)->site=site;return b;}
+/* value struct: scalar replacement. A value of a `value struct` with only
+ * scalar fields is a tuple of SSA values, one per field (at most 8); a local
+ * of that type is one SSA variable per field. It never touches memory unless
+ * it is stored into an object, an array or a pointer. */
+typedef struct {int n,offset[8];Type ty[8];} SsaLayout;
+static void ssa_layout(Type t,SsaLayout *L);
+static int ssa_agg_var(SsaFrame *F,Var *local,SsaLayout *L);
+static void ssa_aggregate(SsaFrame *F,BackendValue *v,int *cur,SsaLayout *L,int *out);
+static int ssa_call_value(SsaFrame *F,BackendValue *v,int *cur,int *out);
 static bool ssa_can_inline(SsaFrame *F,Function *callee){
-    if(!ssa_inlining||!callee->ssa||callee->ssa_size>48||F->depth>=3||ssa_inline_budget<=0)return false;
+    if(!ssa_inlining||!callee->ssa)return false;
+    /* Value struct functions have no out-of-line body: they are inlined
+     * whenever possible, larger and deeper, outside the budget. */
+    bool only=((SsaFunction*)callee->ssa)->inline_only;
+    if(F->depth>=(only?6:3)||(!only&&ssa_inline_budget<=0)||callee->ssa_size>(only?160:48))return false;
     for(SsaFrame *f=F;f;f=f->parent)if(f->fn==callee)return false;
     return true;
 }
@@ -247,29 +261,50 @@ static void ssa_frame_init(SsaFrame *F,Function *fn){
     for(int i=0;i<fn->params.n;i++)F->vars[i]=fn->params.v[i];
     for(int i=0;i<fn->vars.n;i++)F->vars[fn->params.n+i]=fn->vars.v[i];
     for(int i=0;i<F->nvars;i++)F->index[i]=-1;
-    F->result_var=-1;F->cont=-1;F->self_var=-1;
+    F->result_var=-1;F->cont=-1;F->self_var=-1;F->result_agg=-1;
 }
+static bool ssa_value_result(Function *f){return !f->result.depth&&value_type(f->result);}
+static int ssa_result_vars(Type t){SsaLayout L;ssa_layout(t,&L);int base=S->var_types.n;for(int k=0;k<L.n;k++)ssa_new_var(ssa_type_of(L.ty[k]));return base;}
 /* args include the receiver first when the callee is a method. dynamic: the
  * target comes from the receiver's vtable (slot), never inlined. */
-static int ssa_call(SsaFrame *F,Function *callee,int n,int *args,int type,Token *site,int *cur,bool dynamic,int slot){
-    if(callee->callback||callee->foreign||ssa_type_of(callee->result)!=type)ssa_bail();
-    int receiver=callee->owner?1:0;
-    if(callee->params.n+receiver!=n||n>6)ssa_bail();
+/* aggs[i] (optional): the fields of a value struct argument; such a call
+ * must be inlined. */
+/* out (optional): receives the fields of a value struct result; such a
+ * call must be inlined too. */
+static int ssa_call_aggs(SsaFrame *F,Function *callee,int n,int *args,int **aggs,int *out,int type,Token *site,int *cur,bool dynamic,int slot){
+    if(callee->callback||callee->foreign)ssa_bail();
+    if(out?!ssa_value_result(callee):ssa_type_of(callee->result)!=type)ssa_bail();
+    int receiver=callee->owner?1:0;bool inlined=!dynamic&&ssa_can_inline(F,callee);
+    if(out&&!inlined){if(!ssa_inlining&&!dynamic&&callee->ssa)ssa_retry=true;ssa_bail();}
+    if(callee->params.n+receiver!=n||(n>6&&!inlined))ssa_bail();
     if(receiver&&SV(args[0])->type!=ST_REF)ssa_bail();
-    for(int i=receiver;i<n;i++){Var *p=callee->params.v[i-receiver];if(inline_type(p->ty)||ssa_type_of(p->ty)!=SV(args[i])->type)ssa_bail();}
-    if(!dynamic&&ssa_can_inline(F,callee)){
-        SsaFrame G={0};ssa_frame_init(&G,callee);G.parent=F;G.depth=F->depth+1;ssa_inline_budget-=callee->ssa_size;
+    for(int i=receiver;i<n;i++){
+        Var *p=callee->params.v[i-receiver];
+        if(aggs&&aggs[i]){if(!inlined){if(!ssa_inlining&&!dynamic&&callee->ssa)ssa_retry=true;ssa_bail();}continue;}
+        if(inline_type(p->ty)||ssa_type_of(p->ty)!=SV(args[i])->type)ssa_bail();
+    }
+    if(inlined){
+        SsaFrame G={0};ssa_frame_init(&G,callee);G.parent=F;G.depth=F->depth+1;if(!((SsaFunction*)callee->ssa)->inline_only)ssa_inline_budget-=callee->ssa_size;
         if(receiver){G.self_var=ssa_new_var(ST_REF);ssa_write(G.self_var,*cur,args[0]);}
-        for(int i=receiver;i<n;i++)ssa_write(ssa_var(&G,callee->params.v[i-receiver]),*cur,args[i]);
-        if(type!=ST_VOID)G.result_var=ssa_new_var(type);
+        for(int i=receiver;i<n;i++){
+            Var *p=callee->params.v[i-receiver];
+            if(aggs&&aggs[i]){SsaLayout L;int base=ssa_agg_var(&G,p,&L);for(int k=0;k<L.n;k++)ssa_write(base+k,*cur,aggs[i][k]);}
+            else ssa_write(ssa_var(&G,p),*cur,args[i]);
+        }
+        if(out)G.result_agg=ssa_result_vars(callee->result);
+        else if(type!=ST_VOID)G.result_var=ssa_new_var(type);
         G.cont=ssa_block();ssa_translate(&G,G.bf,*cur);
         ssa_start(G.cont);*cur=G.cont;
+        if(out){SsaLayout L;ssa_layout(callee->result,&L);for(int k=0;k<L.n;k++)out[k]=ssa_read(G.result_agg+k,G.cont);return -1;}
         return type!=ST_VOID?ssa_read(G.result_var,G.cont):-1;
     }
     int v=ssa_new(SV_CALL,type,*cur);SsaValue *c=SV(v);c->callee=callee;c->site=site;c->nargs=n;c->args=mem((size_t)(n?n:1)*sizeof(int));
     c->mode=dynamic;c->op=slot;c->ty=callee->result;
     for(int i=0;i<n;i++)c->args[i]=args[i];
     S->leaf=false;return v;
+}
+static int ssa_call(SsaFrame *F,Function *callee,int n,int *args,int type,Token *site,int *cur,bool dynamic,int slot){
+    return ssa_call_aggs(F,callee,n,args,NULL,NULL,type,site,cur,dynamic,slot);
 }
 static bool ssa_same_kind(Type a,Type b){return a.kind==b.kind&&a.depth==b.depth;}
 /* Every value of `from` is already a valid `to` value (same bits). */
@@ -386,6 +421,56 @@ static int ssa_construct(SsaFrame *F,BackendValue *v,int *cur){
     else if(n)ssa_bail();
     free(args);return obj;
 }
+static void ssa_layout(Type t,SsaLayout *L){
+    if(!value_type(t)||slice_type(t))ssa_bail();
+    value_size(t);Class *c=find_class(t.name);if(c->tagged)ssa_bail();
+    L->n=0;
+    for(int i=0;i<c->fields.n;i++){
+        Field *f=c->fields.v[i];if(L->n>=8||inline_type(f->ty)||f->owned)ssa_bail();ssa_type_of(f->ty);
+        if(ssa_type_of(f->ty)==ST_VOID)ssa_bail();
+        L->offset[L->n]=f->offset;L->ty[L->n]=f->ty;L->n++;
+    }
+}
+static int ssa_agg_var(SsaFrame *F,Var *local,SsaLayout *L){
+    ssa_layout(local->ty,L);
+    for(int i=0;i<F->nvars;i++)if(F->vars[i]==local){
+        if(local->address_taken||local->length_slot>=0)ssa_bail();
+        if(F->index[i]<0){F->index[i]=S->var_types.n;for(int k=0;k<L->n;k++)ssa_new_var(ssa_type_of(L->ty[k]));}
+        return F->index[i];
+    }
+    ssa_bail();return -1;
+}
+static int ssa_agg_field(SsaLayout *L,int offset,Type ty){
+    for(int k=0;k<L->n;k++)if(L->offset[k]==offset&&ssa_same_kind(L->ty[k],ty))return k;
+    ssa_bail();return -1;
+}
+static void ssa_aggregate(SsaFrame *F,BackendValue *v,int *cur,SsaLayout *L,int *out){
+    ssa_layout(v->type,L);
+    switch(v->kind){
+    case BV_LOCAL:{int base=ssa_agg_var(F,v->local,L);for(int k=0;k<L->n;k++)out[k]=ssa_read(base+k,*cur);return;}
+    case BV_MATERIALIZE:{SsaLayout M;ssa_aggregate(F,v->a,cur,&M,out);return;}
+    case BV_CONSTRUCT:{
+        Class *c=v->layout;if(!c||!c->value||v->tagged||v->op==T_TRY_NEW||v->fields.n<v->arguments.n)ssa_bail();
+        for(int k=0;k<L->n;k++)out[k]=ssa_const(ssa_type_of(L->ty[k]),0);
+        for(int i=0;i<v->arguments.n;i++){
+            Field *f=v->fields.v[i];int k=ssa_agg_field(L,f->offset,f->ty);
+            int x=ssa_operand_as(F,v->arguments.v[i],cur,f->ty);if(SV(x)->type!=ssa_type_of(f->ty))ssa_bail();out[k]=x;
+        }
+        return;
+    }
+    case BV_CALL:ssa_call_value(F,v,cur,out);return;
+    case BV_LOAD:{
+        SsaAddr ad;ssa_address(F,v->a,cur,&ad);
+        for(int k=0;k<L->n;k++){SsaAddr e=ad;e.disp+=L->offset[k];out[k]=ssa_mk_load(&e,L->ty[k],*cur);}
+        return;
+    }
+    default:ssa_bail();
+    }
+}
+/* `p.x` where p is a value struct held in SSA variables. */
+static bool ssa_value_field(BackendValue *address){
+    return address->kind==BV_ADDR_FIELD&&!address->a->type.depth&&value_type(address->a->type);
+}
 static int ssa_scalar(SsaFrame *F,IRExpr *e,int *cur){
     int type=ssa_type_of(e->type);
     switch(e->kind){
@@ -408,6 +493,24 @@ static int ssa_scalar(SsaFrame *F,IRExpr *e,int *cur){
     }
     default:ssa_bail();return -1;
     }
+}
+static int ssa_call_value(SsaFrame *F,BackendValue *v,int *cur,int *out){
+        if(!v->callee)ssa_bail();
+        bool receiver=v->mode==BC_VIRTUAL||v->mode==BC_SUPER;
+        if(!receiver&&(v->mode!=BC_DIRECT||v->callee->owner))ssa_bail();
+        int type=out?ST_VOID:ssa_type_of(v->type),n=v->arguments.n+(receiver?1:0);int *args=mem((size_t)(n?n:1)*sizeof(int));
+        int **aggs=NULL;
+        if(receiver)args[0]=ssa_operand(F,v->a,cur);
+        for(int i=0;i<v->arguments.n;i++){
+            BackendValue *arg=v->arguments.v[i];int at=i+(receiver?1:0);
+            if(!arg->type.depth&&value_type(arg->type)){
+                if(!aggs)aggs=mem((size_t)n*sizeof(int*));
+                aggs[at]=mem(8*sizeof(int));SsaLayout L;ssa_aggregate(F,arg,cur,&L,aggs[at]);args[at]=-1;
+            }else args[at]=ssa_operand(F,arg,cur);
+        }
+        if(receiver){if(SV(args[0])->type!=ST_REF)ssa_bail();ssa_nullchk(args[0],v->site,*cur);}
+        bool dynamic=v->mode==BC_VIRTUAL&&!backend_final_method(v->callee,v->offset);
+        int r=ssa_call_aggs(F,v->callee,n,args,aggs,out,type,v->site,cur,dynamic,v->offset);free(args);return r;
 }
 static int ssa_value(SsaFrame *F,BackendValue *v,int *cur){
     if(v->temp)ssa_bail();
@@ -438,19 +541,12 @@ static int ssa_value(SsaFrame *F,BackendValue *v,int *cur){
         if(v->arguments.n>1)ssa_bail();
         int a=ssa_operand(F,v->a,cur);return ssa_cast(v->op,v->type,v->a->type,a,*cur);
     }
-    case BV_CALL:{
-        if(!v->callee)ssa_bail();
-        bool receiver=v->mode==BC_VIRTUAL||v->mode==BC_SUPER;
-        if(!receiver&&(v->mode!=BC_DIRECT||v->callee->owner))ssa_bail();
-        int type=ssa_type_of(v->type),n=v->arguments.n+(receiver?1:0);int *args=mem((size_t)(n?n:1)*sizeof(int));
-        if(receiver)args[0]=ssa_operand(F,v->a,cur);
-        for(int i=0;i<v->arguments.n;i++)args[i+(receiver?1:0)]=ssa_operand(F,v->arguments.v[i],cur);
-        if(receiver){if(SV(args[0])->type!=ST_REF)ssa_bail();ssa_nullchk(args[0],v->site,*cur);}
-        bool dynamic=v->mode==BC_VIRTUAL&&!backend_final_method(v->callee,v->offset);
-        int r=ssa_call(F,v->callee,n,args,type,v->site,cur,dynamic,v->offset);free(args);return r;
-    }
+    case BV_CALL:return ssa_call_value(F,v,cur,NULL);
     case BV_LOAD:{
         if(inline_type(v->type))ssa_bail();
+        if(ssa_value_field(v->a)){
+            SsaLayout L;int parts[8];ssa_aggregate(F,v->a->a,cur,&L,parts);return parts[ssa_agg_field(&L,v->a->offset,v->type)];
+        }
         SsaAddr ad;ssa_address(F,v->a,cur,&ad);return ssa_mk_load(&ad,v->type,*cur);
     }
     case BV_LENGTH:{
@@ -491,10 +587,28 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
     switch(op->kind){
     case BI_SITE:case BI_SCOPE_BEGIN:case BI_SCOPE_END:return;
     case BI_STORE_LOCAL:{
+        if(!op->local->ty.depth&&value_type(op->local->ty)){
+            SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            int base=ssa_agg_var(F,op->local,&L);for(int k=0;k<L.n;k++)ssa_write(base+k,*cur,parts[k]);return;
+        }
         int var=ssa_var(F,op->local),x=ssa_operand_as(F,op->value,cur,op->local->ty);
         if(SV(x)->type!=S->var_types.v[var])ssa_bail();ssa_write(var,*cur,x);return;
     }
     case BI_STORE_MEMORY:{
+        if(ssa_value_field(op->address)){
+            /* p.x = v on a value struct local: rewrite one field variable. */
+            BackendValue *base=op->address->a;if(base->kind!=BV_LOCAL||op->replace||inline_type(op->type))ssa_bail();
+            SsaLayout L;int var=ssa_agg_var(F,base->local,&L)+ssa_agg_field(&L,op->address->offset,op->type),x;
+            if(op->op=='=')x=ssa_operand_as(F,op->value,cur,op->type);
+            else{int old=ssa_read(var,*cur);int r=ssa_operand(F,op->value,cur);x=ssa_binary(op->op,op->type,op->type,old,r,op->site,*cur);}
+            if(SV(x)->type!=S->var_types.v[var])ssa_bail();ssa_write(var,*cur,x);return;
+        }
+        if(!op->type.depth&&value_type(op->type)){
+            if(op->replace||op->op!='=')ssa_bail();
+            SsaAddr ad;ssa_address(F,op->address,cur,&ad);SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            for(int k=0;k<L.n;k++){SsaAddr e=ad;e.disp+=L.offset[k];ssa_mk_store(&e,L.ty[k],parts[k],*cur);}
+            return;
+        }
         if(inline_type(op->type))ssa_bail();
         SsaAddr ad;ssa_address(F,op->address,cur,&ad);int x;
         if(op->replace){
@@ -517,6 +631,11 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
     case BI_SAVE_RETURN:{
         /* `preserve` keeps the result while cleanups run: an SSA value
          * already survives them. */
+        if(op->value&&F->result_agg>=0){
+            SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            for(int k=0;k<L.n;k++)ssa_write(F->result_agg+k,*cur,parts[k]);
+            return;
+        }
         if(op->value){int x=ssa_operand_as(F,op->value,cur,F->fn->result);if(F->result_var<0||SV(x)->type!=S->var_types.v[F->result_var])ssa_bail();ssa_write(F->result_var,*cur,x);}
         return;
     }
@@ -833,21 +952,34 @@ static int ssa_count_live(void){
     int count=0;for(int j=0;j<S->order.n;j++){SsaBlock *b=SB(S->order.v[j]);count+=b->phis.n+b->insts.n+1;}return count;
 }
 static SsaFunction *ssa_build(Function *f,bool inlining){
-    int count=f->params.n+(f->owner?1:0);
-    if(f->foreign||f->callback||count>6)return NULL;
+    int count=f->params.n+(f->owner?1:0);volatile bool aggregate=false;
+    for(int i=0;i<f->params.n;i++){Type t=((Var*)f->params.v[i])->ty;if(!t.depth&&value_type(t))aggregate=true;}
+    if(ssa_value_result(f))aggregate=true;
+    if(f->foreign||f->callback||(count>6&&!aggregate)||(aggregate&&f->owner&&f->owner->value))return NULL;
+    /* A function with value struct parameters is only expanded inline. */
+    if(aggregate&&inlining)return NULL;
     SsaFunction *volatile g=mem(sizeof(*g));SsaFunction *volatile outer=S;S=g;g->source=f;g->leaf=true;
-    ssa_inlining=inlining;ssa_inline_budget=400;
+    ssa_inlining=inlining;ssa_inline_budget=400;ssa_retry=false;
     if(setjmp(ssa_escape)){S=outer;if(!inlining&&getenv("ASSIS_SSA_WHY"))fprintf(stderr,"ssa: %s fica no gerador acumulador (ssa.h:%d)\n",f->t->text,ssa_bail_line);return NULL;}
-    g->result_type=ssa_type_of(f->result);
-    if(inline_type(f->result))ssa_bail();
+    bool value_result=ssa_value_result(f);
+    g->result_type=value_result?ST_VOID:ssa_type_of(f->result);
+    if(!value_result&&inline_type(f->result))ssa_bail();
     SsaFrame F={0};ssa_frame_init(&F,f);
+    if(value_result)F.result_agg=ssa_result_vars(f->result);
     g->entry=ssa_block();ssa_start(g->entry);SB(g->entry)->sealed=true;
     if(f->owner){
         F.self_var=ssa_new_var(ST_REF);int v=ssa_new(SV_PARAM,ST_REF,g->entry);SV(v)->imm=0;SV(v)->nonnull=true;g->params[0]=v;ssa_write(F.self_var,g->entry,v);
     }
+    g->inline_only=aggregate;
     for(int i=0;i<f->params.n;i++){
-        Var *p=f->params.v[i];if(inline_type(p->ty))ssa_bail();int index=i+(f->owner?1:0);
-        int var=ssa_var(&F,p),v=ssa_new(SV_PARAM,S->var_types.v[var],g->entry);SV(v)->imm=(uint64_t)index;SV(v)->ty=p->ty;g->params[index]=v;ssa_write(var,g->entry,v);
+        Var *p=f->params.v[i];int index=i+(f->owner?1:0);
+        if(aggregate&&!p->ty.depth&&value_type(p->ty)){
+            SsaLayout L;int base=ssa_agg_var(&F,p,&L);
+            for(int k=0;k<L.n;k++){int v=ssa_new(SV_PARAM,S->var_types.v[base+k],g->entry);SV(v)->imm=(uint64_t)index;ssa_write(base+k,g->entry,v);}
+            continue;
+        }
+        if(inline_type(p->ty))ssa_bail();
+        int var=ssa_var(&F,p),v=ssa_new(SV_PARAM,S->var_types.v[var],g->entry);SV(v)->imm=(uint64_t)index;SV(v)->ty=p->ty;if(index<6)g->params[index]=v;ssa_write(var,g->entry,v);
     }
     g->nparams=count;
     if(g->result_type!=ST_VOID)F.result_var=ssa_new_var(g->result_type);
@@ -1435,8 +1567,16 @@ static void ssa_dump(Function *f){
 }
 static void prepare_ssa(void){
     if(!optimize||debug_symbols||target_arm64||target_page||ssa_disabled)return;
-    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->ssa=ssa_build(f,false);if(f->ssa){S=f->ssa;f->ssa_size=ssa_count_live();S=NULL;}}
-    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(!f->ssa)continue;SsaFunction *g=ssa_build(f,true);if(g)f->ssa=g;}
+    /* retry: functions that only failed pass 1 because a value struct call
+     * must be inlined; they get pass 2 only and are never inlined themselves. */
+    char *retry=mem((size_t)(all_functions.n?all_functions.n:1));
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->ssa=ssa_build(f,false);retry[i]=!f->ssa&&ssa_retry;if(f->ssa){S=f->ssa;f->ssa_size=ssa_count_live();S=NULL;}}
+    for(int i=0;i<all_functions.n;i++){
+        Function *f=all_functions.v[i];
+        if(retry[i]){SsaFunction *g=ssa_build(f,true);if(g){f->ssa=g;f->ssa_size=1<<20;}else if(getenv("ASSIS_SSA_WHY"))fprintf(stderr,"ssa: %s fica no gerador acumulador (passo 2, ssa.h:%d)\n",f->t->text,ssa_bail_line);continue;}
+        if(!f->ssa||((SsaFunction*)f->ssa)->inline_only)continue;SsaFunction *g=ssa_build(f,true);if(g)f->ssa=g;
+    }
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(f->ssa&&((SsaFunction*)f->ssa)->inline_only)f->ssa=NULL;}
     bool dump=getenv("ASSIS_SSA_DUMP")!=NULL;
     for(int i=0;i<all_functions.n;i++){
         Function *f=all_functions.v[i];if(!f->ssa)continue;S=f->ssa;ssa_allocate();
