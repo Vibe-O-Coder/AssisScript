@@ -55,6 +55,8 @@ jobs:
           make test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 test-alpha9 test-alpha10 test-alpha11 test-alpha12 test-alpha13 test-usability test-alpha15 test-readability 2>&1 | tee build/review-tests/native-linux.log
       - name: Record current native and example validation
         run: python3 tools/test-native.py --output build/review-tests/linux-release.json && python3 tools/validate-examples.py --output build/review-tests/examples-linux.json
+      - name: Guide, editor help and snippets compile with the current syntax
+        run: python3 tools/check-guide-examples.py && node --test vscode-assisscript/test/help.test.js
       - name: Check explicit unavailable window provider on Linux
         run: python3 tools/validate-window-fallback.py --output build/review-tests/window-fallback-linux.json
       - name: Validate host and all x86_64 output formats
@@ -128,7 +130,7 @@ jobs:
           $env:ASSIS_CURL_BIN = $env:ASSIS_TOOLCHAIN_BIN
           New-Item -ItemType Directory -Path build/review-tests -Force | Out-Null
           ./tests/test-windows.ps1 6>&1 | Tee-Object -FilePath build/review-tests/native-windows.log
-          node --test --test-isolation=none tests/test-development.js tests/test-v3.js tests/test-v31.js tests/test-v32.js tests/test-lsp.js tests/test-htdl-editor.js vscode-assisscript/test/language.test.js vscode-assisscript/test/extension.test.js *> build/review-tests/node-windows.log
+          node --test --test-isolation=none tests/test-development.js tests/test-v3.js tests/test-v31.js tests/test-v32.js tests/test-lsp.js tests/test-htdl-editor.js vscode-assisscript/test/language.test.js vscode-assisscript/test/extension.test.js vscode-assisscript/test/help.test.js *> build/review-tests/node-windows.log
           if ($LASTEXITCODE -ne 0) { throw 'Node tests failed' }
           $env:ASSIS_BIN = (Resolve-Path bin/assis.exe).Path
           $env:CC = Join-Path $env:ASSIS_TOOLCHAIN_BIN 'gcc.exe'
@@ -226,6 +228,7 @@ jobs:
           python-version: '3.12'
       - run: make -B all CC=clang
       - run: python3 tools/test-new-targets.py --debugger --output build/review-tests/new-targets-macos-x64.json
+      # The installer prefers bin/assis-macos-x64; test it with the compiler built above.
       - run: cp bin/assis bin/assis-macos-x64
       - run: python3 tools/test-native-installer.py
       - uses: actions/upload-artifact@v4
@@ -316,6 +319,7 @@ jobs:
           python3 tests/test-document-tree.py
           python3 tests/test-document-memory.py
           python3 tests/test-htdl-parser.py
+      # The installer prefers bin/<target binary>; test it with the compiler built above.
       - run: cp bin/assis bin/${{ matrix.binary }}
       - name: Offline install and uninstall of the native compiler
         run: python3 tools/test-native-installer.py
