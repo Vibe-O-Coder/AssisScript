@@ -109,19 +109,20 @@ A sintaxe antiga `importa "std/math";` ainda funciona e permite omitir extensão
 ## Bibliotecas opcionais da alpha.8
 
 - [cli](BIBLIOTECA-cli.md): Argumentos own, inteiros de bytes e IO completo com limites.
-- [json](BIBLIOTECA-json.md): Lexer, validador e strings JSON UTF-8 com limites.
+- [json](BIBLIOTECA-json.md): JSON UTF-8: `Document` (árvore com `get`/`at`/`string`/`number`), `Writer`, lexer, validador e `quote`.
 - [tempo](BIBLIOTECA-tempo.md): Prazos monotônicos e espera cooperativa.
 - [str](BIBLIOTECA-str.md): Texto em código safe: comparar, buscar, recortar e dividir.
 - [fmt](BIBLIOTECA-fmt.md): Números em texto: f64 no menor decimal exato, casas fixas e largura.
-- [io](BIBLIOTECA-io.md): read_line, argumentos e variáveis de ambiente.
+- [io](BIBLIOTECA-io.md): read_line, argumentos, variáveis de ambiente e `exit`.
 - [list](BIBLIOTECA-list.md): Ordenar, buscar, contar e somar em Array<T>.
-- [fs](BIBLIOTECA-fs.md): Ler, gravar, acrescentar, apagar e renomear arquivos.
+- [fs](BIBLIOTECA-fs.md): Arquivos de texto e binários, tamanho, criar, listar e apagar pastas.
 - [binary](BIBLIOTECA-binary.md): Bytes com dono (`Buffer`) e inteiros big/little endian.
 - [collections](BIBLIOTECA-collections.md): `StringMap`/`StringSet` com chave de texto, `Set`, `OrderedMap`, `Deque` e `Heap`.
 - [hash](BIBLIOTECA-hash.md): SHA-256, HMAC-SHA-256, SHA-1, CRC-32 e FNV-1a.
 - [codec](BIBLIOTECA-codec.md): Hexadecimal, Base64 (padrão e URL) e percent-encoding.
 - [path](BIBLIOTECA-path.md): Caminhos de arquivo como texto (`base_name`, `extension`, `join`, `normalize`).
 - [date](BIBLIOTECA-date.md): Data e hora civil UTC, ISO-8601 e data do HTTP.
+- [table](BIBLIOTECA-table.md): CSV/TSV em código safe: `parse_csv` para `Table` e `CsvWriter`.
 - [log](BIBLIOTECA-log.md): Log em stderr com timestamp civil, níveis e filtro.
 - [iteradores](BIBLIOTECA-iteradores.md): Intervalos e pipelines imutáveis sem alocações intermediárias.
 - [eventos](BIBLIOTECA-eventos.md): Fila limitada de uma thread com temporizadores e cancelamento.

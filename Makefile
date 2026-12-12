@@ -101,6 +101,10 @@ test-readability: bin/assis
 test-stdlib-core: bin/assis
 	python3 tests/test-stdlib-core.py
 
+.PHONY: test-stdlib-data
+test-stdlib-data: bin/assis
+	python3 tests/test-stdlib-data.py
+
 test-control-flow: bin/assis
 	python3 tests/test-control-flow.py
 

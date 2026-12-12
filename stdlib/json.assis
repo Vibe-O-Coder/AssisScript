@@ -1,5 +1,8 @@
-import "std/strings.assis";
 namespace json;
+
+import "std/unicode.assis";
+import "std/parse.assis";
+import "std/fmt.assis";
 
 /// Tokens: 0 EOF, 1 string, 2 number, 3 true, 4 false, 5 null; pontuação ASCII.
 /// Os offsets são bytes no buffer original; o token não retém referências.
@@ -19,6 +22,17 @@ safe fn code_unit(borrow data: *byte, size: int, start: int): int {
     let n: int = 0;
     for (let i: int = 0; i < 4; i += 1) { val d: int = hex(data[start + i]); if (d < 0) { return -1; } n = n * 16 + d; }
     return n;
+}
+
+/// Fim da sequência UTF-8 que começa em start, ou -1 se inválida/truncada.
+safe fn utf8_step(borrow data: *byte, size: int, start: int): int {
+    val c: int = int(data[start]);
+    let n: int = 0;
+    if (c < 128) { return start + 1; }
+    if (c >= 194 && c <= 223) { n = 2; } else if (c >= 224 && c <= 239) { n = 3; } else if (c >= 240 && c <= 244) { n = 4; } else { return -1; }
+    if (n > size - start) { return -1; }
+    if (unicode::error(slice_of(data, start, n)) >= 0) { return -1; }
+    return start + n;
 }
 
 /// Lexer estrito, sem alocação. Não valida a gramática do documento sozinho.
@@ -50,9 +64,9 @@ public safe fn next(borrow data: *byte, size: int, start: int): Token {
                     }
                 } else if (e != 34 && e != 92 && e != 47 && e != 98 && e != 102 && e != 110 && e != 114 && e != 116) { return new Token(-1, i - 1, i, i, false); }
             } else if (b >= 128) {
-                val step: Utf8Step = utf8_next(data, size, i - 1);
-                if (!step.valid) { return new Token(-1, i - 1, i, i, false); }
-                i = step.next;
+                val step: int = utf8_step(data, size, i - 1);
+                if (step < 0) { return new Token(-1, i - 1, i, i, false); }
+                i = step;
             }
         }
         return new Token(-1, i, i, i, false);
@@ -126,7 +140,7 @@ public safe fn validate(borrow data: *byte, size: int, profundidade: int, max_to
 /// Serializa bytes UTF-8 como string JSON; NUL vira \u0000. Sem terminador.
 /// -1 para UTF-8/tamanho/capacidade inválidos. Falha preserva destino.
 public safe fn quote(borrow data: *byte, size: int, borrow mut destino: *byte): int {
-    if (!utf8_valid(data, size)) { return -1; }
+    if (size < 0 || size > len(data) || unicode::error(slice_of(data, 0, size)) >= 0) { return -1; }
     let necessario: int = 2;
     for (let i: int = 0; i < size; i += 1) {
         val c: byte = data[i];let extra: int = 1;
@@ -147,4 +161,379 @@ public safe fn quote(borrow data: *byte, size: int, borrow mut destino: *byte): 
         }
     }
     destino[n] = byte(34);return n + 1;
+}
+
+// ---------------------------------------------------------------------------
+// Documento: lê JSON de um slice<byte> para uma árvore de nós indexados.
+// Um nó é um int; -1 é "não existe" e todas as consultas aceitam -1, então
+// doc.get(doc.get(doc.root(), "a"), "b") não precisa de checagem no meio.
+
+/// Tipos de nó devolvidos por Document.kind.
+public const MISSING: int = 0;
+public const OBJECT: int = 1;
+public const ARRAY: int = 2;
+public const STRING: int = 3;
+public const NUMBER: int = 4;
+public const BOOL: int = 5;
+public const NULL: int = 6;
+
+/// Árvore de um documento JSON. Os textos ficam numa cópia da entrada, então o
+/// documento não depende do slice original depois de parse.
+public final class Document {
+    private own data: *byte;
+    private let length: int;
+    private own kinds: *int;
+    private own starts: *int;
+    private own ends: *int;
+    private own child: *int;
+    private own sibling: *int;
+    private own counts: *int;
+    private let nodes: int;
+    private let capacity: int;
+    private let error: int;
+
+    fn init(borrow mut self, borrow entrada: slice<byte>, profundidade: int): void {
+        val n = len(entrada);
+        self.data = alloc<byte>(n + 1);
+        for (i in 0..n) { self.data[i] = entrada[i]; }
+        self.length = n;
+        self.capacity = 16;
+        self.kinds = alloc<int>(16); self.starts = alloc<int>(16); self.ends = alloc<int>(16);
+        self.child = alloc<int>(16); self.sibling = alloc<int>(16); self.counts = alloc<int>(16);
+        self.error = -1;
+        let limite = profundidade;
+        if (limite < 1) { limite = 1; }
+        if (limite > 512) { limite = 512; }
+        let t = self.token(0);
+        if (!t.valid) { self.error = t.start; return; }
+        val raiz = self.parse_value(t, limite);
+        if (raiz < 0) { return; }
+        t = self.token(self.ends[raiz]);
+        if (!t.valid || t.kind != 0) { self.fail(t.start); }
+    }
+
+    /// true se a entrada inteira era JSON válido.
+    fn ok(borrow self): bool { return self.error < 0; }
+    /// Offset (byte) do primeiro erro, ou -1.
+    fn error_at(borrow self): int { return self.error; }
+    /// Nó raiz, ou -1 se o documento é inválido.
+    fn root(borrow self): int { if (self.error >= 0 || self.nodes == 0) { return -1; } return 0; }
+    /// OBJECT, ARRAY, STRING, NUMBER, BOOL, NULL ou MISSING (nó -1).
+    fn kind(borrow self, node: int): int { if (!self.valid(node)) { return MISSING; } return self.kinds[node]; }
+    /// Quantidade de elementos de um array ou de membros de um objeto; 0 nos outros.
+    fn size(borrow self, node: int): int { val k = self.kind(node); if (k != OBJECT && k != ARRAY) { return 0; } return self.counts[node]; }
+    /// Elemento indice de um array, ou valor do membro indice de um objeto; -1 se não existe.
+    fn at(borrow self, node: int, indice: int): int {
+        val item = self.item(node, indice);
+        if (item < 0 || self.kinds[node] != OBJECT) { return item; }
+        return self.child[item];
+    }
+    /// Primeira entrada de um array ou objeto, para percorrer em O(n) com next;
+    /// -1 se vazio. Use value(entrada) e, em objetos, key(entrada, out).
+    ///
+    ///     let e = doc.first(no);
+    ///     while (e >= 0) { usar(doc.value(e)); e = doc.next(e); }
+    fn first(borrow self, node: int): int {
+        val k = self.kind(node);
+        if (k != OBJECT && k != ARRAY) { return -1; }
+        return self.child[node];
+    }
+    /// Entrada seguinte, ou -1 no fim.
+    fn next(borrow self, entrada: int): int { if (!self.valid(entrada)) { return -1; } return self.sibling[entrada]; }
+    /// Valor de uma entrada (o próprio elemento num array; o valor do membro num objeto).
+    fn value(borrow self, entrada: int): int {
+        if (!self.valid(entrada)) { return -1; }
+        if (self.kinds[entrada] == STRING && self.counts[entrada] == -1) { return self.child[entrada]; }
+        return entrada;
+    }
+    /// Chave de uma entrada de objeto em out (limpo antes). false se não é membro de objeto.
+    fn key(borrow self, entrada: int, borrow mut out: unicode::String): bool {
+        out.clear();
+        if (!self.valid(entrada) || self.kinds[entrada] != STRING || self.counts[entrada] != -1) { return false; }
+        return self.decode(entrada, out);
+    }
+    /// Chave do membro indice de um objeto em out (limpo antes). false se não existe.
+    fn key_at(borrow self, node: int, indice: int, borrow mut out: unicode::String): bool {
+        out.clear();
+        if (self.kind(node) != OBJECT) { return false; }
+        val item = self.item(node, indice);
+        if (item < 0) { return false; }
+        return self.decode(item, out);
+    }
+    /// Valor da chave num objeto (a última, se a chave se repete); -1 se não existe.
+    fn get(borrow self, node: int, borrow chave: slice<byte>): int {
+        if (self.kind(node) != OBJECT) { return -1; }
+        let found = -1;
+        let item = self.child[node];
+        while (item >= 0) {
+            if (self.key_equals(item, chave)) { found = self.child[item]; }
+            item = self.sibling[item];
+        }
+        return found;
+    }
+    /// Texto de um STRING, já sem escapes, em out (limpo antes). false nos outros tipos.
+    fn string(borrow self, node: int, borrow mut out: unicode::String): bool {
+        out.clear();
+        if (self.kind(node) != STRING) { return false; }
+        return self.decode(node, out);
+    }
+    /// Valor de um NUMBER como f64; padrao nos outros tipos.
+    fn number_or(borrow self, node: int, padrao: f64): f64 {
+        if (self.kind(node) != NUMBER) { return padrao; }
+        val r = parse::parse_f64(self.raw(node));
+        if (!r.ok) { return padrao; }
+        return r.value;
+    }
+    /// Valor de um NUMBER inteiro que cabe em int; padrao se não é inteiro exato.
+    fn int_or(borrow self, node: int, padrao: int): int {
+        if (self.kind(node) != NUMBER) { return padrao; }
+        val r = parse::parse_i64(self.raw(node));
+        if (!r.ok) { return padrao; }
+        return int(r.value);
+    }
+    /// Valor de um BOOL; padrao nos outros tipos.
+    fn bool_or(borrow self, node: int, padrao: bool): bool {
+        if (self.kind(node) != BOOL) { return padrao; }
+        return self.data[self.starts[node]] == 't';
+    }
+    /// Bytes do nó como estão na entrada (com aspas e escapes, se for STRING).
+    fn raw(borrow self, node: int): borrow(self) slice<byte> {
+        if (!self.valid(node)) { return slice_of(self.data, 0, 0); }
+        return slice_of(self.data, self.starts[node], self.ends[node] - self.starts[node]);
+    }
+
+    private fn valid(borrow self, node: int): bool { return node >= 0 && node < self.nodes && self.error < 0; }
+    private fn item(borrow self, node: int, indice: int): int {
+        val k = self.kind(node);
+        if ((k != OBJECT && k != ARRAY) || indice < 0 || indice >= self.counts[node]) { return -1; }
+        let item = self.child[node];
+        for (i in 0..indice) { item = self.sibling[item]; }
+        return item;
+    }
+    private fn fail(borrow mut self, at: int): int { if (self.error < 0) { self.error = at; } return -1; }
+    private fn token(borrow self, at: int): Token { return next(self.data, self.length, at); }
+    private fn add(borrow mut self, kind: int, start: int, end: int): int {
+        if (self.nodes == self.capacity) {
+            val c = self.capacity * 2;
+            own k: *int = alloc<int>(c); own a: *int = alloc<int>(c); own b: *int = alloc<int>(c);
+            own d: *int = alloc<int>(c); own e: *int = alloc<int>(c); own f: *int = alloc<int>(c);
+            for (i in 0..self.nodes) {
+                k[i] = self.kinds[i]; a[i] = self.starts[i]; b[i] = self.ends[i];
+                d[i] = self.child[i]; e[i] = self.sibling[i]; f[i] = self.counts[i];
+            }
+            self.kinds = move(k); self.starts = move(a); self.ends = move(b);
+            self.child = move(d); self.sibling = move(e); self.counts = move(f);
+            self.capacity = c;
+        }
+        val n = self.nodes;
+        self.kinds[n] = kind; self.starts[n] = start; self.ends[n] = end;
+        self.child[n] = -1; self.sibling[n] = -1; self.counts[n] = 0;
+        self.nodes = n + 1;
+        return n;
+    }
+    /// Lê um valor que começa no token t; devolve o nó (ends = fim do valor) ou -1.
+    private fn parse_value(borrow mut self, t: Token, profundidade: int): int {
+        val k = t.kind;
+        if (k == 1) { return self.add(STRING, t.start, t.end); }
+        if (k == 2) { return self.add(NUMBER, t.start, t.end); }
+        if (k == 3 || k == 4) { return self.add(BOOL, t.start, t.end); }
+        if (k == 5) { return self.add(NULL, t.start, t.end); }
+        if (k != 123 && k != 91) { return self.fail(t.start); }
+        if (profundidade == 0) { return self.fail(t.start); }
+        let kind = ARRAY; let close = 93;
+        if (k == 123) { kind = OBJECT; close = 125; }
+        val node = self.add(kind, t.start, t.end);
+        let last = -1;
+        let u = self.token(t.next);
+        if (!u.valid) { return self.fail(u.start); }
+        if (u.kind == close) { self.ends[node] = u.end; return node; }
+        while (true) {
+            let item = -1;
+            if (kind == OBJECT) {
+                if (u.kind != 1) { return self.fail(u.start); }
+                item = self.add(STRING, u.start, u.end);
+                self.counts[item] = -1;   // marca de chave de membro
+                val colon = self.token(u.next);
+                if (!colon.valid || colon.kind != 58) { return self.fail(colon.start); }
+                val v = self.token(colon.next);
+                if (!v.valid) { return self.fail(v.start); }
+                val inner = self.parse_value(v, profundidade - 1);
+                if (inner < 0) { return -1; }
+                self.child[item] = inner;
+            } else {
+                item = self.parse_value(u, profundidade - 1);
+                if (item < 0) { return -1; }
+            }
+            if (last < 0) { self.child[node] = item; } else { self.sibling[last] = item; }
+            last = item;
+            self.counts[node] = self.counts[node] + 1;
+            let stop = self.ends[item];
+            if (kind == OBJECT) { stop = self.ends[self.child[item]]; }
+            val sep = self.token(stop);
+            if (!sep.valid) { return self.fail(sep.start); }
+            if (sep.kind == close) { self.ends[node] = sep.end; return node; }
+            if (sep.kind != 44) { return self.fail(sep.start); }
+            u = self.token(sep.next);
+            if (!u.valid) { return self.fail(u.start); }
+        }
+        return -1;
+    }
+    private fn key_equals(borrow self, node: int, borrow chave: slice<byte>): bool {
+        // Caminho rápido: chave sem escapes compara bytes direto.
+        val a = self.starts[node] + 1; val b = self.ends[node] - 1;
+        let escaped = false;
+        for (i in a..b) { if (self.data[i] == '\\') { escaped = true; break; } }
+        if (!escaped) {
+            if (b - a != len(chave)) { return false; }
+            for (i in 0..len(chave)) { if (self.data[a + i] != chave[i]) { return false; } }
+            return true;
+        }
+        let s = new unicode::String();
+        if (!self.decode(node, s)) { return false; }
+        val v = s.as_slice();
+        if (len(v) != len(chave)) { return false; }
+        for (i in 0..len(chave)) { if (v[i] != chave[i]) { return false; } }
+        return true;
+    }
+    /// Tira aspas e escapes de um token STRING já validado pelo lexer.
+    private fn decode(borrow self, node: int, borrow mut out: unicode::String): bool {
+        val a = self.starts[node] + 1; val b = self.ends[node] - 1;
+        own buf: *byte = alloc<byte>(b - a + 1);
+        let n = 0; let i = a;
+        while (i < b) {
+            val c = self.data[i];
+            if (c != '\\') { buf[n] = c; n++; i++; continue; }
+            val e = self.data[i + 1];
+            i += 2;
+            if (e == 'n') { buf[n] = byte(10); n++; }
+            else if (e == 't') { buf[n] = byte(9); n++; }
+            else if (e == 'r') { buf[n] = byte(13); n++; }
+            else if (e == 'b') { buf[n] = byte(8); n++; }
+            else if (e == 'f') { buf[n] = byte(12); n++; }
+            else if (e == 'u') {
+                let cp = code_unit(self.data, self.length, i); i += 4;
+                if (cp >= 55296 && cp <= 56319) { cp = 65536 + ((cp - 55296) << 10) + (code_unit(self.data, self.length, i + 2) - 56320); i += 6; }
+                if (cp < 128) { buf[n] = byte(cp); n++; }
+                else if (cp < 2048) { buf[n] = byte(192 | (cp >> 6)); buf[n + 1] = byte(128 | (cp & 63)); n += 2; }
+                else if (cp < 65536) { buf[n] = byte(224 | (cp >> 12)); buf[n + 1] = byte(128 | ((cp >> 6) & 63)); buf[n + 2] = byte(128 | (cp & 63)); n += 3; }
+                else { buf[n] = byte(240 | (cp >> 18)); buf[n + 1] = byte(128 | ((cp >> 12) & 63)); buf[n + 2] = byte(128 | ((cp >> 6) & 63)); buf[n + 3] = byte(128 | (cp & 63)); n += 4; }
+            }
+            else { buf[n] = e; n++; }
+        }
+        return out.append(slice_of(buf, 0, n));
+    }
+}
+
+/// Lê entrada inteira como JSON (profundidade máxima 512). Confira doc.ok().
+public safe fn parse(borrow entrada: slice<byte>): own Document { return new Document(entrada, 512); }
+
+// ---------------------------------------------------------------------------
+// Escrita: monta JSON compacto num unicode::String, com vírgulas automáticas.
+
+/// Acrescenta s como string JSON (aspas e escapes). false se s não é UTF-8 válido.
+public safe fn append_string(borrow mut out: unicode::String, borrow s: slice<byte>): bool {
+    if (unicode::error(s) >= 0) { return false; }
+    own buf: *byte = alloc<byte>(len(s) * 6 + 2);
+    let n = 0;
+    buf[n] = '"'; n++;
+    for (i in 0..len(s)) {
+        val c = s[i];
+        if (c == '"' || c == '\\') { buf[n] = '\\'; buf[n + 1] = c; n += 2; }
+        else if (c == byte(10)) { buf[n] = '\\'; buf[n + 1] = 'n'; n += 2; }
+        else if (c == byte(13)) { buf[n] = '\\'; buf[n + 1] = 'r'; n += 2; }
+        else if (c == byte(9)) { buf[n] = '\\'; buf[n + 1] = 't'; n += 2; }
+        else if (c < byte(32)) {
+            val d = int(c) & 15;
+            buf[n] = '\\'; buf[n + 1] = 'u'; buf[n + 2] = '0'; buf[n + 3] = '0'; buf[n + 4] = byte(48 + int(c) / 16);
+            if (d < 10) { buf[n + 5] = byte(48 + d); } else { buf[n + 5] = byte(87 + d); }
+            n += 6;
+        }
+        else { buf[n] = c; n++; }
+    }
+    buf[n] = '"'; n++;
+    return out.append(slice_of(buf, 0, n));
+}
+
+/// Escritor de JSON compacto. Chame os métodos na ordem do documento; vírgulas
+/// e dois-pontos são postos sozinhos. ok() fica false se a ordem foi violada
+/// (chave fora de objeto, valor sem chave, fechamento errado) ou um texto não
+/// era UTF-8.
+///
+///     own w = new json::Writer();
+///     w.begin_object(); w.key("nome"); w.string("Ana"); w.key("idade"); w.integer(31); w.end_object();
+///     print(w.output());   // {"nome":"Ana","idade":31}
+public final class Writer {
+    private own out: unicode::String;
+    private own stack: *byte;     // 'o' objeto, 'a' array
+    private own filled: *bool;    // já tem elemento neste nível
+    private let depth: int;
+    private let after_key: bool;
+    private let done: bool;
+    private let broken: bool;
+
+    fn init(borrow mut self): void {
+        self.out = new unicode::String();
+        self.stack = alloc<byte>(512); self.filled = alloc<bool>(512);
+    }
+    /// true se o documento está completo e foi escrito na ordem certa.
+    fn ok(borrow self): bool { return !self.broken && self.done && self.depth == 0; }
+    /// JSON escrito até agora.
+    fn output(borrow self): borrow(self) slice<byte> { return self.out.as_slice(); }
+
+    fn begin_object(borrow mut self): void { if (self.before_value()) { self.push('o', "{"); } }
+    fn end_object(borrow mut self): void { self.pop('o', "}"); }
+    fn begin_array(borrow mut self): void { if (self.before_value()) { self.push('a', "["); } }
+    fn end_array(borrow mut self): void { self.pop('a', "]"); }
+    /// Próxima chave do objeto aberto.
+    fn key(borrow mut self, borrow nome: slice<byte>): void {
+        if (self.broken || self.depth == 0 || self.stack[self.depth - 1] != 'o' || self.after_key) { self.broken = true; return; }
+        if (self.filled[self.depth - 1]) { self.out.append(","); }
+        self.filled[self.depth - 1] = true;
+        if (!append_string(self.out, nome)) { self.broken = true; return; }
+        self.out.append(":");
+        self.after_key = true;
+    }
+    fn string(borrow mut self, borrow valor: slice<byte>): void {
+        if (self.before_value()) { if (!append_string(self.out, valor)) { self.broken = true; } self.after_value(); }
+    }
+    /// Número; NaN e infinitos viram null (JSON não os tem).
+    fn number(borrow mut self, valor: f64): void {
+        if (self.before_value()) {
+            if (valor != valor || valor - valor != 0.0) { self.out.append("null"); }
+            else if (!fmt::append_f64(self.out, valor)) { self.broken = true; }
+            self.after_value();
+        }
+    }
+    fn integer(borrow mut self, valor: int): void { if (self.before_value()) { self.out.append_int(valor); self.after_value(); } }
+    fn boolean(borrow mut self, valor: bool): void {
+        if (self.before_value()) { if (valor) { self.out.append("true"); } else { self.out.append("false"); } self.after_value(); }
+    }
+    fn null_value(borrow mut self): void { if (self.before_value()) { self.out.append("null"); self.after_value(); } }
+
+    private fn before_value(borrow mut self): bool {
+        if (self.broken || (self.depth == 0 && self.done)) { self.broken = true; return false; }
+        if (self.depth > 0) {
+            if (self.stack[self.depth - 1] == 'o') {
+                if (!self.after_key) { self.broken = true; return false; }
+            } else {
+                if (self.filled[self.depth - 1]) { self.out.append(","); }
+                self.filled[self.depth - 1] = true;
+            }
+        }
+        self.after_key = false;
+        return true;
+    }
+    private fn after_value(borrow mut self): void { if (self.depth == 0) { self.done = true; } }
+    private fn push(borrow mut self, kind: byte, borrow abre: slice<byte>): void {
+        if (self.depth == 512) { self.broken = true; return; }
+        self.out.append(abre);
+        self.stack[self.depth] = kind; self.filled[self.depth] = false;
+        self.depth++;
+    }
+    private fn pop(borrow mut self, kind: byte, borrow fecha: slice<byte>): void {
+        if (self.broken || self.depth == 0 || self.stack[self.depth - 1] != kind || self.after_key) { self.broken = true; return; }
+        self.out.append(fecha);
+        self.depth--;
+        self.after_value();
+    }
 }

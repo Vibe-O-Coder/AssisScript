@@ -44,20 +44,23 @@ misturar três estilos de API ou cair em `unsafe`.
 | `std/list.assis` (novo) | `sort`/`sort_by` (introsort: 1 milhão de `int` em 70 ms, antes 192 ms com heapsort), `index_of`, `binary_search`, `count`, `sum`, `min_index`/`max_index`, `dedup`. |
 | `std/fs.assis` (novo) | `open`, `read_text` (UTF-8 inteiro, sem cortar caracteres entre blocos), `write_text`, `append_text`, `exists`, `remove`, `rename` (atômico), `error`. |
 | `std/random` (sistema) | `system_fill`, `system_u64`, `system_range`: getrandom (Linux), BCryptGenRandom (Windows), arc4random_buf (macOS). |
+| `std/fs` (pastas e binário) | `read_binary`/`write_binary`, `size`, `is_file`/`is_dir`, `make_dir`/`remove_dir`, `open_dir` com `Dir.next(nome)`. |
+| `std/json` (árvore e escrita) | `json::parse` para `Document` (`get`, `at`, `first`/`next`, `string`, `number_or`, `int_or`, `bool_or`) e `Writer` com vírgulas automáticas; sem depender mais de `std/strings`. Conferido contra o `json` do Python. |
+| `std/table` (novo) | CSV/TSV em `slice<byte>`: `parse_csv` para `Table` (`field`, `column_of`) e `CsvWriter`. Conferido contra o `csv` do Python. |
 | Compilador: imports C sob demanda | `extern` só entra na tabela de imports se for alcançável a partir de `main`; importar `std/io` ou `std/random` sem usar as funções com C deixa o programa sem libc, como antes. |
 | Nomes impróprios | Parâmetros `AssisFodase`/`FodaseAssis` das funções `legacy_*` renomeados (API inalterada). |
 
 ## Próximos itens, em ordem
 
-Já resolvidos desde a primeira versão desta lista: `io::exit` e `env` no macOS
-e `random::system_fill`/`system_u64`/`system_range` (acima); `Set<T>`, `Deque<T>`, mapas percorríveis (`StringMap`, `OrderedMap`),
+Já resolvidos desde a primeira versão desta lista: `io::exit` e `env` no
+macOS, `random::system_fill`/`system_u64`/`system_range`, pastas e binário em
+`std/fs`, `json::Document`/`json::Writer` e `std/table` para CSV (acima);
+`Set<T>`, `Deque<T>`, mapas percorríveis (`StringMap`, `OrderedMap`),
 hex/Base64/percent-encoding e data civil ISO-8601/HTTP, todos da frente
 "bibliotecas" (seção no fim).
 
 | Prioridade | Item | Por quê / o que bloqueia |
 |---|---|---|
-| P1 | `fs::list_dir`, `fs::size`, criar pasta, ler binário em `binary::Buffer` | Mesmo caminho: `extern` por plataforma (opendir/readdir, FindFirstFileW). |
-| P1 | `csv` e `json` em `slice<byte>` | Hoje `text`/`*byte`; migrar para a convenção (o `codec` novo já cobre hex/Base64). |
 | P1 | Iteração de `HashMap` intrínseco em safe | Precisa do compilador (`keys()` não devolve `own`); `StringMap`/`OrderedMap` cobrem até lá. |
 | P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | O navegador vai precisar para busca e formulários. Exige tabelas geradas do Unicode. |
 
