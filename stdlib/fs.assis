@@ -1,0 +1,128 @@
+namespace fs;
+
+import "std/unicode.assis";
+
+// Arquivos em código safe, com caminhos em slice<byte> (literais, val com
+// literal ou unicode::String.as_slice()). Falhas devolvem false ou null;
+// fs::error() diz o código nativo da última falha (capture logo em seguida).
+
+/// Modos de open: leitura, criar/truncar, anexar/criar.
+public const READ: int = 0;
+public const WRITE: int = 1;
+public const APPEND: int = 2;
+
+/// Último código de erro de IO (positivo; não portável entre sistemas).
+public safe fn error(): int { return io_error(); }
+
+/// Abre caminho no modo (READ, WRITE ou APPEND). null em falha, inclusive se o
+/// caminho tem byte zero. O arquivo é fechado sozinho quando o dono sai do escopo.
+public safe fn open(borrow caminho: slice<byte>, modo: int): own File {
+    val n: int = len(caminho);
+    unsafe {
+        let p: *byte = alloc<byte>(n + 1); defer free(p);
+        let i: int = 0;
+        while (i < n) { if (caminho[i] == byte(0)) { return file_open("", 9); } p[i] = caminho[i]; i += 1; }
+        p[n] = byte(0);
+        return file_open(text(p), modo);
+    }
+}
+
+/// Bytes que faltam para completar a última sequência UTF-8 de data[0..n), ou 0.
+safe fn utf8_tail(borrow data: *byte, n: int): int {
+    let back = 0;
+    while (back < 3 && back < n) {
+        val c = int(data[n - 1 - back]);
+        if (c < 128) { return 0; }
+        if (c >= 192) {
+            let need = 2; if (c >= 224) { need = 3; } if (c >= 240) { need = 4; }
+            if (need > back + 1) { return back + 1; }
+            return 0;
+        }
+        back++;
+    }
+    return 0;
+}
+
+/// Lê o arquivo inteiro como texto UTF-8 para out (limpo antes).
+/// false se não abre, se a leitura falha ou se o conteúdo não é UTF-8 válido.
+public safe fn read_text(borrow caminho: slice<byte>, borrow mut out: unicode::String): bool {
+    out.clear();
+    own f: File = open(caminho, READ);
+    if (f == null) { return false; }
+    own chunk: *byte = alloc<byte>(4096);
+    own work: *byte = alloc<byte>(4100);
+    let carry = 0;
+    while (true) {
+        val got = file_read(f, chunk, 4096);
+        if (got < 0) { return false; }
+        if (got == 0) { return carry == 0; }
+        for (i in 0..got) { work[carry + i] = chunk[i]; }
+        val total = carry + got;
+        val keep = utf8_tail(work, total);
+        if (!out.append(slice_of(work, 0, total - keep))) { return false; }
+        for (i in 0..keep) { work[i] = work[total - keep + i]; }
+        carry = keep;
+    }
+    return false;
+}
+
+safe fn write_with(borrow caminho: slice<byte>, borrow dados: slice<byte>, modo: int): bool {
+    own f: File = open(caminho, modo);
+    if (f == null) { return false; }
+    own chunk: *byte = alloc<byte>(4096);
+    let done = 0;
+    while (done < len(dados)) {
+        let n = len(dados) - done; if (n > 4096) { n = 4096; }
+        for (i in 0..n) { chunk[i] = dados[done + i]; }
+        let sent = 0;
+        while (sent < n) {
+            // Escritas parciais: manda o que faltou deste bloco.
+            if (sent > 0) { for (i in 0..n - sent) { chunk[i] = chunk[sent + i]; } n -= sent; sent = 0; }
+            val w = file_write(f, chunk, n);
+            if (w <= 0) { return false; }
+            sent = w; done += w;
+            if (sent == n) { break; }
+        }
+    }
+    return file_close(f) == 0;
+}
+
+/// Cria ou trunca caminho e grava dados inteiros. false em qualquer falha.
+public safe fn write_text(borrow caminho: slice<byte>, borrow dados: slice<byte>): bool { return write_with(caminho, dados, WRITE); }
+/// Acrescenta dados ao fim de caminho (cria se não existe).
+public safe fn append_text(borrow caminho: slice<byte>, borrow dados: slice<byte>): bool { return write_with(caminho, dados, APPEND); }
+
+/// true se caminho existe e pode ser aberto para leitura.
+public safe fn exists(borrow caminho: slice<byte>): bool {
+    own f: File = open(caminho, READ);
+    return f != null;
+}
+
+/// Apaga o arquivo. false se não existe ou não pode ser apagado.
+public safe fn remove(borrow caminho: slice<byte>): bool {
+    val n: int = len(caminho);
+    unsafe {
+        let p: *byte = alloc<byte>(n + 1); defer free(p);
+        let i: int = 0;
+        while (i < n) { if (caminho[i] == byte(0)) { return false; } p[i] = caminho[i]; i += 1; }
+        p[n] = byte(0);
+        return file_remove(text(p)) == 0;
+    }
+}
+
+/// Renomeia origem para destino, substituindo destino se existir (atômico no
+/// mesmo sistema de arquivos). Use para gravar com segurança: escreva num
+/// temporário e depois rename(temporario, final).
+public safe fn rename(borrow origem: slice<byte>, borrow destino: slice<byte>): bool {
+    val a: int = len(origem); val b: int = len(destino);
+    unsafe {
+        let p: *byte = alloc<byte>(a + 1); defer free(p);
+        let q: *byte = alloc<byte>(b + 1); defer free(q);
+        let i: int = 0;
+        while (i < a) { if (origem[i] == byte(0)) { return false; } p[i] = origem[i]; i += 1; }
+        i = 0;
+        while (i < b) { if (destino[i] == byte(0)) { return false; } q[i] = destino[i]; i += 1; }
+        p[a] = byte(0); q[b] = byte(0);
+        return file_replace(text(p), text(q)) == 0;
+    }
+}

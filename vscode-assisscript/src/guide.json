@@ -80,10 +80,10 @@
       "doc": "guia/06-tipos-compostos.md"
     },
     "defer": {
-      "title": "defer: libera no fim do bloco",
-      "summary": "Usado em código manual (`unsafe`/`--legacy`): `defer free(x);` agenda a liberação para quando o bloco terminar. Em código seguro, `own` faz isso sozinho.",
-      "example": "unsafe fn exemplo() {\n    let lista: Array<int> = [1, 2];\n    defer free(lista);\n    print(len(lista));\n}",
-      "doc": "MEMORIA-OWNERSHIP.md"
+      "title": "defer: roda uma ação ao sair do bloco",
+      "summary": "`defer acao;` (ou `defer { ... }`) guarda a ação para quando o bloco terminar: no fim, em `return`, `break`, `continue` ou quando um `?` devolve o erro. Vários defers rodam do último para o primeiro. O valor de `return` é calculado antes. `defer free(x);` continua valendo em código manual.",
+      "example": "fn trabalho(): int {\n    print(\"abrindo\");\n    defer print(\"fechando\");\n    return 42;\n}",
+      "doc": "guia/03-controle-de-fluxo.md#defer"
     },
     "struct": {
       "title": "struct: registro com campos",
@@ -104,10 +104,10 @@
       "doc": "guia/06-tipos-compostos.md#enum-e-match"
     },
     "match": {
-      "title": "match: um caminho para cada variante",
-      "summary": "Compara um enum com todas as suas variantes. Os nomes entre parênteses recebem os dados da variante. Esquecer uma variante é erro de compilação.",
-      "example": "enum Forma { Circulo(int); Vazio; }\n\nfn area(f: Forma): int {\n    match (f) {\n        Circulo(raio) { return 3 * raio * raio; }\n        Vazio { return 0; }\n    }\n}",
-      "doc": "guia/06-tipos-compostos.md#enum-e-match"
+      "title": "match: escolhe um caminho pelo valor",
+      "summary": "Com um enum, há um braço por variante e os nomes entre parênteses recebem os dados; esquecer uma variante é erro. Com números, caracteres ou texto, cada braço é um valor (`1`), uma lista (`2, 3`) ou um intervalo (`4..10`, o fim não entra). `_` (sempre por último) pega o resto.",
+      "example": "fn faixa(nota: int): int {\n    match (nota) {\n        10 { return 3; }\n        7..10 { return 2; }\n        _ { return 1; }\n    }\n}",
+      "doc": "guia/03-controle-de-fluxo.md#match"
     },
     "class": {
       "title": "class: dados com comportamento",
@@ -177,8 +177,8 @@
     },
     "if": {
       "title": "if / else",
-      "summary": "Executa o bloco se a condição (`bool`) for verdadeira. Parênteses e chaves são obrigatórios. Números não viram `bool`: escreva `if (x != 0)`.",
-      "example": "val nota: int = 7;\nif (nota >= 6) {\n    print(\"aprovado\");\n} else {\n    print(\"reprovado\");\n}",
+      "summary": "Executa o bloco se a condição (`bool`) for verdadeira. Parênteses e chaves são obrigatórios. Números não viram `bool`: escreva `if (x != 0)`. Também vale como valor: `val y = if (x > 0) 1 else 0;` (os dois lados com o mesmo tipo).",
+      "example": "val nota: int = 7;\nif (nota >= 6) {\n    print(\"aprovado\");\n} else {\n    print(\"reprovado\");\n}\nval faixa = if (nota >= 9) 3 else 1;\nprint(faixa);",
       "doc": "guia/03-controle-de-fluxo.md"
     },
     "else": {

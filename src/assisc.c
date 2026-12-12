@@ -540,6 +540,7 @@ static void gen_expr_inner(Node *n){
             if(n->op=='-'){if(floating(n->a->ty)){immediate(RCX,n->a->ty.kind==TY_F32?UINT64_C(0x80000000):UINT64_C(0x8000000000000000));INS(0x48,0x31,0xc8);}else{INS(0x48,0xf7,0xd8);}}else if(n->op=='~'){INS(0x48,0xf7,0xd0);}
             else if(n->op=='!'){INS(0x48,0x85,0xc0);bool_result(0x94);}
         }break;
+    case N_COND:{gen_expr(n->a);int no=new_label(),done=new_label();INS(0x48,0x85,0xc0);branch_if(0x84,no);gen_expr(n->b);branch(done);mark(no,&code);gen_expr(n->c);mark(done,&code);break;}
     case N_BINARY:
         gen_expr(n->a);
         if(n->op==T_AND||n->op==T_OR){

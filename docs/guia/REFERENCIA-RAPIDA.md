@@ -40,6 +40,9 @@ fn main() {
     for (x in [10, 20]) { print(x); }
     let n = 2;
     while (n > 0) { n--; }
+    val sinal = if (n == 0) 1 else -1;            // if como valor
+    match (sinal) { 1 { print("um"); } -1, -2 { print("negativo"); } _ { } }
+    defer print("fim do main");                    // roda ao sair do bloco
 }
 ```
 
@@ -176,8 +179,13 @@ fn dividir(a: int, b: int): Result<int, int> {
     return new Result<int, int>.Ok(a / b);
 }
 
+fn metade_da_divisao(a: int, b: int): Result<int, int> {
+    val q = dividir(a, b)?;                    // Err sai da função na hora
+    return new Result<int, int>.Ok(q / 2);
+}
+
 fn main() {
-    match (dividir(6, 3)) {
+    match (metade_da_divisao(12, 3)) {
         Ok(v) { print(v); }
         Err(e) { print("erro", e); }
     }

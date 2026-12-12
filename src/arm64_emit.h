@@ -154,6 +154,7 @@ static void a_value(BackendValue*v){
     case BV_LENGTH:a_value(v->a);if(slice_type(v->a->type)||collection_of(v->a->type)){a_nonnull(v->site);a_mem(true,0,0,8,8);}else if(v->a->type.depth){a_nonnull(v->site);a_mem(true,0,0,-16,8);a_imm(1,(uint64_t)value_size(pointed(v->a->type)));a_rr(0x9ac00800,0,0,1);}else a_rt(RT_len);break;
     case BV_ASSERT:{a_value(v->a);int ok=new_label();a_test(0);a_cond(1,ok);if(v->arguments.n==2){a_value(v->arguments.v[1]);a_imm(1,2);a_rt(RT_print_str);a_imm(0,10);a_imm(1,2);a_rt(RT_print_char);}a_panic(10,v->site);mark(ok,&code);break;}
     case BV_NONNULL:a_value(v->a);a_nonnull(v->site);break;case BV_REINTERPRET:a_value(v->a);break;case BV_RUNTIME:a_runtime(v);break;case BV_MATERIALIZE:a_value(v->a);a_local(2,v->local);a_store(v->type);break;
+    case BV_COND:{a_value(v->a);int no=new_label(),done=new_label();a_test(0);a_cond(0,no);a_value(v->b);a_branch(done);mark(no,&code);a_value(v->c);mark(done,&code);break;}
     default:fatal("ARM64: valor IR inválido %d",v->kind);
     }a_normal(v->type);
 }

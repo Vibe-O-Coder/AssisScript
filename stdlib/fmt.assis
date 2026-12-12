@@ -1,0 +1,185 @@
+namespace fmt;
+
+import "std/unicode.assis";
+import "std/parse.assis";
+
+// Formatação de números para texto, em código safe. Tudo escreve no fim de um
+// unicode::String (o dono) e devolve false se a memória acabar.
+
+/// Dígitos decimais exatos de um f64 positivo e finito: valor = 0.d1d2...dn * 10^point.
+struct Digits { own data: *byte; let count: int; let point: int; }
+
+/// Expansão decimal exata: x = M * 2^e com M inteiro < 2^53; calcula M*2^e ou
+/// M*5^-e (e o ponto decimal correspondente) com inteiros grandes em base 1e9.
+safe fn exact_digits(x: f64): own Digits {
+    let m = x; let e = 0;
+    while (m < 4503599627370496.0) { m = m * 2.0; e--; }
+    while (m >= 9007199254740992.0) { m = m / 2.0; e++; }
+    own limbs: *int = alloc<int>(140);
+    let used = 1; let mantissa = int(m);
+    limbs[0] = mantissa % 1000000000; mantissa = mantissa / 1000000000;
+    while (mantissa > 0) { limbs[used] = mantissa % 1000000000; mantissa = mantissa / 1000000000; used++; }
+    let factor = 2; let steps = e; let shift = 0;
+    if (e < 0) { factor = 5; steps = -e; shift = -e; }
+    while (steps > 0) {
+        // Multiplica por factor^k com k pequeno o bastante para caber em 64 bits.
+        let k = 0; let multiplier = 1;
+        while (k < steps && multiplier < 100000000) { multiplier *= factor; k++; }
+        let carry = 0;
+        for (i in 0..used) { val v = limbs[i] * multiplier + carry; limbs[i] = v % 1000000000; carry = v / 1000000000; }
+        while (carry > 0) { limbs[used] = carry % 1000000000; carry = carry / 1000000000; used++; }
+        steps -= k;
+    }
+    own out: *byte = alloc<byte>(used * 9);
+    let count = 0; let i = used - 1;
+    while (i >= 0) {
+        val limb = limbs[i];
+        let d = 100000000;
+        while (d > 0) {
+            val digit = (limb / d) % 10;
+            if (count > 0 || digit != 0) { out[count] = byte(48 + digit); count++; }
+            d = d / 10;
+        }
+        i--;
+    }
+    return new Digits(move(out), count, count - shift);
+}
+
+/// Arredonda os dígitos para p algarismos significativos (metade para o par),
+/// escreve em destino e devolve a nova posição do ponto.
+safe fn round_digits(borrow source: Digits, p: int, borrow mut destino: *byte): int {
+    let point = source.point;
+    for (i in 0..p) { if (i < source.count) { destino[i] = source.data[i]; } else { destino[i] = '0'; } }
+    if (p >= source.count) { return point; }
+    val next = source.data[p];
+    let up = next > '5';
+    if (next == '5') {
+        let rest = false;
+        for (i in p + 1..source.count) { if (source.data[i] != '0') { rest = true; } }
+        up = rest || (int(destino[p - 1]) - 48) % 2 == 1;
+    }
+    if (up) {
+        let i = p - 1;
+        while (i >= 0 && destino[i] == '9') { destino[i] = '0'; i--; }
+        if (i >= 0) { destino[i] = byte(int(destino[i]) + 1); }
+        else { destino[0] = '1'; point++; }
+    }
+    return point;
+}
+
+/// Escreve p dígitos com o ponto em point (valor = 0.d1..dp * 10^point),
+/// em notação comum para 1e-7 <= |x| < 1e21 e científica fora disso.
+safe fn append_shape(borrow mut out: unicode::String, borrow digits: *byte, p: int, point: int): bool {
+    let n = p;
+    while (n > 1 && digits[n - 1] == '0') { n--; }
+    val exponent = point - 1;
+    if (exponent >= -7 && exponent < 21) {
+        if (point <= 0) {
+            if (!out.append("0.")) { return false; }
+            for (i in 0..-point) { if (!out.append("0")) { return false; } }
+            return out.append(slice_of(digits, 0, n));
+        }
+        if (n <= point) {
+            if (!out.append(slice_of(digits, 0, n))) { return false; }
+            for (i in n..point) { if (!out.append("0")) { return false; } }
+            return true;
+        }
+        if (!out.append(slice_of(digits, 0, point))) { return false; }
+        if (!out.append(".")) { return false; }
+        return out.append(slice_of(digits, point, n - point));
+    }
+    if (!out.append(slice_of(digits, 0, 1))) { return false; }
+    if (n > 1) { if (!out.append(".")) { return false; } if (!out.append(slice_of(digits, 1, n - 1))) { return false; } }
+    if (exponent < 0) { if (!out.append("e-")) { return false; } out.append_int(-exponent); }
+    else { if (!out.append("e+")) { return false; } out.append_int(exponent); }
+    return true;
+}
+
+/// Escreve x no menor decimal que, lido de volta, dá exatamente o mesmo f64
+/// (1.5, 0.1, 1e+300, -2.5e-8). NaN vira "NaN"; infinitos, "inf" e "-inf".
+public safe fn append_f64(borrow mut out: unicode::String, x: f64): bool {
+    if (x != x) { return out.append("NaN"); }
+    val zero = 0.0;
+    if (x == 1.0 / zero) { return out.append("inf"); }
+    if (x == -1.0 / zero) { return out.append("-inf"); }
+    if (x == 0.0) { if (1.0 / x < 0.0) { return out.append("-0"); } return out.append("0"); }
+    let a = x;
+    if (x < 0.0) { if (!out.append("-")) { return false; } a = -x; }
+    own exact = exact_digits(a);
+    own digits: *byte = alloc<byte>(18);
+    let p = 1;
+    while (p <= 17) {
+        val point = round_digits(exact, p, digits);
+        let trial = new unicode::String();
+        if (!append_shape(trial, digits, p, point)) { return false; }
+        val back = parse::parse_f64(trial.as_slice());
+        if (p == 17 || (back.ok && back.value == a)) { return out.append(trial.as_slice()); }
+        p++;
+    }
+    return false;
+}
+
+/// Escreve x com exatamente casas dígitos depois do ponto (0 a 17), arredondando
+/// o valor exato para o mais próximo (metade para o par). Infinito e NaN como em append_f64.
+public safe fn append_fixed(borrow mut out: unicode::String, x: f64, casas: int): bool {
+    if (casas < 0 || casas > 17) { return false; }
+    val zero = 0.0;
+    if (x != x || x == 1.0 / zero || x == -1.0 / zero) { return append_f64(out, x); }
+    let a = x;
+    if (x < 0.0) { a = -x; }
+    if (a == 0.0) {
+        if (!out.append("0")) { return false; }
+        if (casas > 0) { if (!out.append(".")) { return false; } for (i in 0..casas) { if (!out.append("0")) { return false; } } }
+        return true;
+    }
+    own exact = exact_digits(a);
+    // Algarismos até a casa pedida; se o valor arredonda para zero, escreve zeros.
+    val p = exact.point + casas;
+    if (p <= 0) {
+        // |x| < 10^-casas: o resultado é 0 ou 10^-casas (metade exata vai para o par, 0).
+        let round_up = false;
+        if (p == 0 && exact.data[0] > '5') { round_up = true; }
+        if (p == 0 && exact.data[0] == '5') { for (i in 1..exact.count) { if (exact.data[i] != '0') { round_up = true; } } }
+        if (x < 0.0 && round_up) { if (!out.append("-")) { return false; } }
+        if (casas == 0) { if (round_up) { return out.append("1"); } return out.append("0"); }
+        if (!out.append("0.")) { return false; }
+        for (i in 0..casas - 1) { if (!out.append("0")) { return false; } }
+        if (round_up) { return out.append("1"); }
+        return out.append("0");
+    }
+    own digits: *byte = alloc<byte>(p + 1);
+    val point = round_digits(exact, p, digits);
+    val total = point + casas;
+    if (x < 0.0) { if (!out.append("-")) { return false; } }
+    if (point <= 0) { if (!out.append("0")) { return false; } }
+    else { if (!out.append(slice_of(digits, 0, point))) { return false; } }
+    if (casas > 0) {
+        if (!out.append(".")) { return false; }
+        if (point < 0) { for (i in 0..-point) { if (!out.append("0")) { return false; } } }
+        let start = point; if (start < 0) { start = 0; }
+        if (!out.append(slice_of(digits, start, total - start))) { return false; }
+    }
+    return true;
+}
+
+/// Inteiro com pelo menos largura caracteres, completando à esquerda com preenchimento
+/// (por exemplo ' ' ou '0'; com '0' o sinal vem antes dos zeros).
+public safe fn append_padded(borrow mut out: unicode::String, value: int, largura: int, preenchimento: byte): bool {
+    let digits = new unicode::String();
+    digits.append_int(value);
+    let size = digits.size();
+    let negative = value < 0;
+    if (negative && preenchimento == '0') { if (!out.append("-")) { return false; } }
+    let missing = largura - size;
+    own fill: *byte = alloc<byte>(1); fill[0] = preenchimento;
+    while (missing > 0) { if (!out.append(slice_of(fill, 0, 1))) { return false; } missing--; }
+    if (negative && preenchimento == '0') { return out.append(digits.slice_range(1, size - 1)); }
+    return out.append(digits.as_slice());
+}
+
+/// Novo texto com o menor decimal de x (veja append_f64).
+public safe fn f64_text(x: f64): own unicode::String {
+    let s = new unicode::String();
+    assert(append_f64(s, x));
+    return s;
+}

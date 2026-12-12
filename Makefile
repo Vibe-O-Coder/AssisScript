@@ -6,7 +6,7 @@ else
 LDFLAGS ?= -s
 endif
 
-.PHONY: all windows test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 bench clean runtime
+.PHONY: all windows test test-control-flow test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 bench clean runtime
 all: bin/assis
 
 bin/assis: src/assisc.c $(wildcard src/*.h src/*.inc)
@@ -104,6 +104,9 @@ test-stdlib-core: bin/assis
 .PHONY: test-strings-traits
 test-strings-traits: bin/assis
 	python3 tests/test-strings-traits.py
+
+test-control-flow: bin/assis
+	python3 tests/test-control-flow.py
 
 test-functions: bin/assis
 	python3 tests/test-functions.py

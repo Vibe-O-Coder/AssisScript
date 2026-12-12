@@ -124,6 +124,16 @@
       "id": "e-trait-restricao",
       "pattern": "exige [A-Za-z_]+: [^,]+, mas .* não implementa",
       "explanation": "A função genérica exige que o tipo implemente o trait (`<T: Trait>`). Acrescente `implements Trait` à classe ou passe outro tipo."
+    },
+    {
+      "id": "e-interrogacao-retorno",
+      "pattern": "\\? devolve o (Err|None) cedo",
+      "explanation": "O `?` devolve o erro (ou o `None`) da função na hora. Por isso a função que usa `?` precisa devolver `Result` com o mesmo tipo de erro (ou `Option`). Mude o tipo de retorno ou trate o caso com `match`."
+    },
+    {
+      "id": "e-interrogacao-lugar",
+      "pattern": "\\? não pode ser usado",
+      "explanation": "O `?` roda antes da instrução e pode sair da função. Em condições de laço, `else if`, depois de `&&`/`||`, em `if` como valor e em closures curtas isso mudaria a ordem do programa. Guarde o resultado numa variável antes: `val x = buscar()?;`."
     }
   ]
 }

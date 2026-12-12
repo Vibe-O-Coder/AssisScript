@@ -54,6 +54,13 @@ class PageBackend(vm.PageVM):
             body+=f'result+=case_{i}();'
         self.equivalent(''.join(helpers)+'safe fn main():int{'+body+'return result;}',answer)
 
+    def test_if_expression_and_literal_match_evaluate_one_side(self):
+        self.equivalent('safe fn bad():int{let z:int=0;return 1/z;}'
+            'safe fn faixa(n:int):int{match(n){0{return 1;}1,2{return 2;}3..9{return 3;}_{return 4;}}}'
+            'safe fn main():int{let a:int=5;let b:int=if(a>3) 10 else bad();'
+            'let c:int=if(a<3){bad()}else if(a==5){20}else{bad()};'
+            'return b+c+faixa(0)+faixa(2)+faixa(7)+faixa(99);}',40)
+
     def test_lazy_boolean_operators_skip_traps_and_preserve_nested_values(self):
         self.equivalent('safe fn bad():bool{let z:int=0;return 1/z==0;}'
             'safe fn main():int{let a:bool=false;let b:bool=true;'

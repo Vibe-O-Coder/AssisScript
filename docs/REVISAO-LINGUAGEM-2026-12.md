@@ -67,10 +67,10 @@ Proposta (em fases, sem quebrar código antigo):
 | Recurso | Hoje | Proposta |
 |---|---|---|
 | `for (x in xs)` / `for (i in 0..n)` | erro de sintaxe | **implementado nesta revisão** (PR de for-in) |
-| `?` para `Result`/`Option` | "caractere inesperado: 0x3f" | `val v = f()?;` devolve o `Err`/`None` cedo |
-| `match` em inteiros, textos e `_` | "esperado identificador" | padrões literais e curinga |
-| `if` como expressão / ternário | erro | `val y = if (c) 1 else 0;` |
-| `defer` | só `defer free(x);` | `defer qualquer_instrucao;` (a pilha de defers já existe) |
+| `?` para `Result`/`Option` | "caractere inesperado: 0x3f" | **implementado** (PR de controle de fluxo): `val v = f()?;` devolve o `Err`/`None` cedo |
+| `match` em inteiros, textos e `_` | "esperado identificador" | **implementado**: valores, listas, intervalos `a..b` e `_` (também em enums) |
+| `if` como expressão / ternário | erro | **implementado**: `val y = if (c) 1 else 0;` |
+| `defer` | só `defer free(x);` | **implementado**: `defer qualquer_instrucao;` e `defer { ... }` |
 | tuplas | erro | `(int, int)` e `val (a, b) = par();` |
 | `Option`/`Result` | exigem `import "std/errors.assis"` | prelúdio automático |
 

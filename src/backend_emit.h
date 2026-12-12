@@ -365,6 +365,7 @@ static void backend_emit_value(BackendValue *v){
     case BV_REINTERPRET:backend_emit_value(v->a);break;
     case BV_RUNTIME:backend_emit_runtime(v);break;
     case BV_MATERIALIZE:backend_emit_value(v->a);local_address(RDX,v->local);store_value(v->type);break;
+    case BV_COND:{backend_emit_value(v->a);int no=new_label(),done=new_label();INS(0x48,0x85,0xc0);branch_if(0x84,no);backend_emit_value(v->b);branch(done);mark(no,&code);backend_emit_value(v->c);mark(done,&code);break;}
     default:fatal("IR: opcode de valor inválido (%d)",v->kind);
     }
     if(!v->type.depth&&v->type.kind>=TY_I8)normalize_numeric(v->type);
