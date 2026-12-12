@@ -111,7 +111,7 @@ test('debug detecta vazamentos e free duplo pequeno/grande',()=>{
 });
 test('recursão extrema termina com diagnóstico em vez de falha do sistema',()=>{
     for(const flags of [[],['--no-opt']]){
-        const r=invoke(['run',source('fn rec(n:int):int {if(n==0){return 0;}return rec(n-1); }'+main('print(rec(10000000));')),...flags]);assert.equal(r.status,70,r.stderr);assert.match(r.stderr,/pilha/);
+        const r=invoke(['run',source('fn rec(n:int):int {if(n==0){return 0;}return rec(n-1)+1; }'+main('print(rec(10000000));')),...flags]);assert.equal(r.status,70,r.stderr);assert.match(r.stderr,/pilha/);
     }
 });
 test('divisão/resto constantes coincidem com BigInt em todos os sinais e larguras',()=>{

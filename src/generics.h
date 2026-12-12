@@ -74,12 +74,12 @@ static Class *instantiate_class(Class *generic,Vec arguments,Token *where,Collec
     for(int i=0;i<generic->own_methods.n;i++){
         Function *original=generic->own_methods.v[i],*f=mem(sizeof(*f));
         f->t=original->t;f->id=++next_definition;f->owner=c;f->generic=original;f->site=where;f->expansion=expansion;
-        f->private=original->private;f->pure=original->pure;f->safe=original->safe;f->explicit_unsafe=original->explicit_unsafe;f->inferred_pure=original->inferred_pure;f->receiver_mode=original->receiver_mode;f->body=clone_node(original->body);
+        f->private=original->private;f->pure=original->pure;f->safe=original->safe;f->explicit_unsafe=original->explicit_unsafe;f->implicit_receiver=original->implicit_receiver;f->inferred_pure=original->inferred_pure;f->receiver_mode=original->receiver_mode;f->body=clone_node(original->body);
         f->result_mode=original->result_mode;f->result_from=original->result_from;
         if(intrinsic&&intrinsic->map&&intrinsic->key.kind==TY_STR&&same(f->t->text,"_hash"))f->body=clone_node(text_hash_ast);
         f->result=resolve_type(original->result,generic->type_params,arguments,f->t);
         for(int j=0;j<original->params.n;j++){
-            Var *parameter=original->params.v[j],*v=mem(sizeof(*v));v->t=parameter->t;
+            Var *parameter=original->params.v[j],*v=mem(sizeof(*v));v->t=parameter->t;v->implicit_mode=parameter->implicit_mode;
             v->ownership=parameter->ownership;v->ty=resolve_type(parameter->ty,generic->type_params,arguments,v->t);push(&f->params,v);
         }
         push(&c->own_methods,f);push(&all_functions,f);
@@ -135,12 +135,12 @@ static Function *instantiate_function(Function *generic,Vec arguments,Token *whe
     int expansion=parent->expansion+1;
     if(expansion>MAX_GENERIC_EXPANSION)error(where,"limite de expansão de funções genéricas (64) excedido");
     Function *f=mem(sizeof(*f));f->t=generic->t;f->id=++next_definition;f->generic=generic;f->type_args=arguments;
-    f->pure=generic->pure;f->safe=generic->safe;f->explicit_unsafe=generic->explicit_unsafe;f->inferred_pure=generic->inferred_pure;f->site=where;f->expansion=expansion;f->body=clone_node(generic->body);
+    f->pure=generic->pure;f->safe=generic->safe;f->explicit_unsafe=generic->explicit_unsafe;f->implicit_receiver=generic->implicit_receiver;f->inferred_pure=generic->inferred_pure;f->site=where;f->expansion=expansion;f->body=clone_node(generic->body);
     f->result_mode=generic->result_mode;f->result_from=generic->result_from;
     Token *previous_site=instantiation_site;const char *previous_name=instantiation_name;instantiation_site=where;instantiation_name=generic->t->text;
     f->result=resolve_type(generic->result,generic->type_params,arguments,generic->t);
     for(int i=0;i<generic->params.n;i++){
-        Var *original=generic->params.v[i],*v=mem(sizeof(*v));v->t=original->t;
+        Var *original=generic->params.v[i],*v=mem(sizeof(*v));v->t=original->t;v->implicit_mode=original->implicit_mode;
         v->ownership=original->ownership;v->ty=resolve_type(original->ty,generic->type_params,arguments,v->t);push(&f->params,v);
     }
     push(&function_instances,f);push(&all_functions,f);instantiation_site=previous_site;instantiation_name=previous_name;return f;
@@ -317,6 +317,7 @@ static void prepare_generics(void){
         }
     }
     prepare_pending();
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;apply_implicit_modes(f);}
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];instantiation_site=f->site;instantiation_name=f->generic?f->generic->t->text:NULL;signature(f);}
     instantiation_site=NULL;
     infer_purity(&functions);

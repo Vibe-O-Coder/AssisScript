@@ -57,6 +57,27 @@ class Readability(unittest.TestCase):
         self.accepted('unsafe ' + raw + 'fn main(): int { unsafe { print(raw()); } return 0; }', '3\n')
         self.rejected('unsafe fn main(): int { return 0; }', '--safe exige entrada')
 
+    def test_own_and_borrow_are_inferred_for_locals(self):
+        self.accepted('struct Ponto { let x: int; let y: int; }'
+                      'fn main() { let p = new Ponto(10, 20); { let r = p; print(r.x, r.y); } p.x += 1;'
+                      ' let d = move(p); let xs = [d.x, d.y]; print(len(xs), xs[0]); }', '10 20\n2 11\n')
+        # Returning a local owner moves it.
+        self.accepted('fn make(): own Array<int> { let xs = [1, 2]; return xs; } fn main() { let a = make(); print(len(a)); }', '2\n')
+        self.rejected('struct P { let x: int; } fn main() { let p = new P(1); let r = p; r.x = 2; }', 'mutação exige acesso exclusivo')
+
+    def test_parameter_and_receiver_modes_are_inferred(self):
+        self.accepted('class Counter { let n: int; fn init(mut self, n: int) { self.n = n; }'
+                      ' fn value(self): int { return self.n; } fn add(self, k: int) { self.n += k; } }'
+                      'fn main() { let c = new Counter(1); c.add(4); print(c.value()); }', '5\n')
+        self.accepted('fn total(xs: Array<int>): int { let t = 0; for (let i: int = 0; i < len(xs); i += 1) { t += xs[i]; } return t; }'
+                      'fn double(xs: Array<int>) { for (let i: int = 0; i < len(xs); i += 1) { xs[i] *= 2; } }'
+                      'fn main() { let xs = [1, 2, 3]; double(xs); print(total(xs)); }', '12\n')
+        self.accepted('struct Report { own values: Array<int>; let total: int; }'
+                      'fn inspect(r: Report): borrow Array<int> { return r.values; }'
+                      'fn make(xs: Array<int>): Report { return new Report(move(xs), 0); }'
+                      'fn main() { let xs = [1, 2]; let r = make(move(xs)); { let v = inspect(r); print(len(v)); } }', '2\n')
+        self.rejected('fn f(a: Array<int>, b: Array<int>): borrow Array<int> { return a; } fn main() { }', 'ambíguo')
+
     def test_main_without_return_type(self):
         self.accepted('fn main() { print("Assis, mundo."); let x = 40; print("Resposta:", x + 2); }',
                       'Assis, mundo.\nResposta: 42\n')

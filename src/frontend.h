@@ -10,12 +10,12 @@ typedef struct { Token *t; DefId id; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot;Vec capture_roots; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;Vec capture_roots; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST };
-struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,replace_owned,unreachable,bounds_proven; };
-struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
+struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,replace_owned,unreachable,bounds_proven; };
+struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
 typedef struct {Token *t;Type ty;Node *value;int state;} GlobalConstant;
@@ -85,6 +85,7 @@ static const char *type_name(Type t) {
     type_spelling(t,out,4096);return out;
 }
 static Token *peek(void){return tokens.v[cursor];}
+static Token *peek_at(int k){int i=cursor+k;if(i>=tokens.n)i=tokens.n-1;return tokens.v[i];}
 static Token *take(void){Token *t=peek();if(t->kind!=T_EOF)cursor++;return t;}
 static bool accept(int kind){if(peek()->kind==kind){take();return true;}return false;}
 static Token *expect(int kind){Token *t=peek();if(t->kind!=kind)error(t,"esperado %s; encontrado '%s'",kind==T_ID?"identificador":kind<128?(char[2]){(char)kind,0}:"outro token",t->text);return take();}
@@ -111,7 +112,7 @@ static Type *type_copy(Type t){Type *out=mem(sizeof(*out));*out=t;return out;}
 #include "namespaces.h"
 static int parse_ownership(void){if(accept(T_OWN))return 1;if(accept(T_BORROW))return accept(T_MUT)?3:2;return 0;}
 static int parse_result_mode(Token **source,bool indexed,int *index){
-    int mode=parse_ownership();if(mode>=2){expect('(');Token *t=peek()->kind==T_SELF?take():expect(indexed?T_INT:T_ID);expect(')');if(indexed){if(t->number>INT_MAX)error(t,"índice de vida inválido");*index=t->kind==T_SELF?-1:(int)t->number;}else *source=t;}return mode;
+    int mode=parse_ownership();if(mode>=2&&!indexed&&peek()->kind!='('){*source=NULL;return mode;}if(mode>=2){expect('(');Token *t=peek()->kind==T_SELF?take():expect(indexed?T_INT:T_ID);expect(')');if(indexed){if(t->number>INT_MAX)error(t,"índice de vida inválido");*index=t->kind==T_SELF?-1:(int)t->number;}else *source=t;}return mode;
 }
 static Type function_type(Function *f){
     TypeRef *ref=mem(sizeof(*ref));ref->origin=f->t;ref->pure=f->pure;ref->safe=f->safe||f->pure;ref->result=type_copy(f->result);
@@ -222,7 +223,7 @@ static Node *statement_inner(void){
         if(ownership==2&&accept(T_MUT))ownership=3;
         Token *name=expect(T_ID);n=node(N_LET,name);n->ownership=ownership;
         n->op=t->kind;n->immutable=t->kind==T_VAL||t->kind==T_CONST;
-        if(accept(':'))n->decl=parse_type();else n->decl=(Type){TY_INFER,0,NULL,NULL};expect('=');n->a=expression(1);expect(';');return n;
+        if(accept(':'))n->decl=parse_type();else{n->decl=(Type){TY_INFER,0,NULL,NULL};n->inferred_type=true;}expect('=');n->a=expression(1);expect(';');return n;
     }
     if(accept(T_DEFER)){n=node(N_DEFER,t);expect(T_FREE);Vec a={0};args(&a);if(a.n!=1)error(t,"defer free recebe um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
     if(accept(T_FOR)){
@@ -257,8 +258,14 @@ static bool parsing_foreign;
 static Function *parse_function_named(Class *owner,Token *name){
     Function *f=mem(sizeof(*f));f->t=name?name:expect(T_ID);f->id=++next_definition;f->owner=owner;Vec previous=type_parameters;
     parse_type_params(&f->type_params);if(owner&&f->type_params.n)error(f->t,"métodos genéricos ainda não são suportados");type_parameters=owner?owner->type_params:f->type_params;expect('(');
-    if(peek()->kind!=')'){do{Var *v=mem(sizeof(*v));v->ownership=parse_ownership();if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership<2)error(self,"receptor exige borrow self ou borrow mut self na primeira posição");f->receiver_mode=v->ownership;f->safe=true;}else{v->t=expect(T_ID);expect(':');v->ty=parse_type();push(&f->params,v);}}while(accept(','));}
+    if(peek()->kind!=')'){do{Var *v=mem(sizeof(*v));v->ownership=parse_ownership();
+        /* `self` alone is borrow self (borrow mut self when the body assigns
+         * through it); `mut self` is borrow mut self. */
+        bool short_mut=!v->ownership&&owner&&peek()->kind==T_MUT&&peek_at(1)->kind==T_SELF;if(short_mut){take();v->ownership=3;}
+        if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership==1)error(self,"receptor exige self, mut self, borrow self ou borrow mut self na primeira posição");if(!v->ownership){v->ownership=2;f->implicit_receiver=true;}f->receiver_mode=v->ownership;f->safe=true;}
+        else{v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
     expect(')');bool typed=parsing_foreign||peek()->kind!='{';if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
+    if(f->result_mode>=2&&!f->result_source)f->result_from=-2;
     if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
     f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else f->body=block();type_parameters=previous;if(!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
 }
@@ -447,6 +454,7 @@ static void layout(Class *c){
     }
     c->state=2;layout_depth--;
 }
+#include "readability.h"
 #include "generics.h"
 static Vec bindings;static Function *checking;static int scope_start,loop_depth,check_depth;
 static Var *lookup(const char *name){for(int i=bindings.n-1;i>=0;i--){Var *v=bindings.v[i];if(same(v->t->text,name))return v;}return NULL;}
@@ -574,6 +582,15 @@ static bool mentions_type_var(Type t){
     }
     return false;
 }
+/* Finishes classes/functions created while checking (inferred generic calls,
+ * inferred Array<T>): resolve, instantiate collections, sign and lay out. */
+static void late_prepare(int classes_before,int functions_before){
+    int expansion=specialization_expansion;Token *site=instantiation_site;const char *site_name=instantiation_name;
+    prepare_pending();
+    for(int i=functions_before;i<all_functions.n;i++){Function *g=all_functions.v[i];instantiation_site=g->site;instantiation_name=g->generic?g->generic->t->text:NULL;apply_implicit_modes(g);signature(g);}
+    for(int i=classes_before;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}
+    instantiation_site=site;instantiation_name=site_name;specialization_expansion=expansion;
+}
 static Function *infer_generic_call(Function *generic,Node *call){
     Token *name=call->a->t;
     if(call->items.n!=generic->params.n)error(call->t,"esperados %d argumentos; recebidos %d",generic->params.n,call->items.n);
@@ -589,13 +606,9 @@ static Function *infer_generic_call(Function *generic,Node *call){
         if(!set[i])error(name,"não foi possível deduzir %s em %s; escreva %s::<...>",tp->t->text,name->text,name->text);
         push(&arguments,type_copy(slots[i]));
     }
-    int classes_before=classes.n,functions_before=all_functions.n,expansion=specialization_expansion;
-    Token *site=instantiation_site;const char *site_name=instantiation_name;
+    int classes_before=classes.n,functions_before=all_functions.n;
     Function *f=instantiate_function(generic,arguments,name,checking);
-    prepare_pending();
-    for(int i=functions_before;i<all_functions.n;i++){Function *g=all_functions.v[i];instantiation_site=g->site;instantiation_name=g->generic?g->generic->t->text:NULL;signature(g);}
-    for(int i=classes_before;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}
-    instantiation_site=site;instantiation_name=site_name;specialization_expansion=expansion;
+    late_prepare(classes_before,functions_before);
     return f;
 }
 static Type check_expr(Node *n){
@@ -773,8 +786,9 @@ static Type infer_let_type(Node *n){
         if(!init->items.n)error(n->t,"não é possível inferir o tipo de [] vazio; escreva %s: Array<T>",n->t->text);
         Node *first=init->items.v[0];Type element=check_expr(first);
         if(equal_type(element,type_null)||equal_type(element,type_void))error(first->t,"não é possível inferir o tipo do elemento; escreva %s: Array<T>",n->t->text);
+        int classes_before=classes.n,functions_before=all_functions.n;
         Type array=collection_type(element,type_void,false,n->t);Collection *c=collection_of(array);
-        if(!c->instance)error(n->t,"Array<%s> não aparece em nenhuma declaração; escreva %s: Array<%s> = [...]",type_name(element),n->t->text,type_name(element));
+        if(!c->instance)late_prepare(classes_before,functions_before);
         return array;
     }
     Type t=check_expr(init);
@@ -819,7 +833,16 @@ static int check_statement(Node *n,bool scoped){
             expand_constant_names(n->a,true);
         }
         Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
-        if(n->immutable&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
+        bool inferred_ownership=false;
+        if(n->inferred_type&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
+            /* `let xs = [1, 2]` owns a new allocation, an own result or a move;
+             * `let r = dono` borrows it (shared). */
+            Node *init=n->a;bool fresh=init->kind==N_ARRAY||(init->kind==N_NEW&&!value_type(init->ty))||
+                (init->kind==N_BUILTIN&&(init->op==T_MOVE||init->op==T_ALLOC||init->op==T_BUFFER||init->op==T_TRY_BUFFER||init->op==T_FILE_OPEN))||
+                (init->kind==N_CALL&&((init->fn&&init->fn->result_mode==1)||(!init->fn&&function_value(init->a->ty)&&init->a->ty.ref->result_mode==1)));
+            n->ownership=fresh?1:2;inferred_ownership=true;
+        }
+        if(n->immutable&&!inferred_ownership&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
         if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;
         v->immutable=n->immutable;v->constant=n->op==T_CONST;declare(v);n->var=v;break;
