@@ -809,14 +809,16 @@ static void gen_stmt(Node *n){
     n->code_end=code.n;
 }
 #include "backend_emit.h"
+#include "ssa.h"
 #include "page_emit.h"
 #include "page_compile.h"
 static size_t entry_offset;
 #include "arm64_emit.h"
 static void generate(void){
     if(target_arm64){generate_arm64();return;}
+    prepare_ssa();
     if(target_windows)bytes(&code,runtime_win_blob,sizeof(runtime_win_blob));else if(target_macos)bytes(&code,runtime_macos_blob,sizeof(runtime_macos_blob));else bytes(&code,runtime_blob,sizeof(runtime_blob));
-    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=native_import(f->foreign_library[target_windows?1:0],f->foreign_symbol);}
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->ssa)f->ssa_label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=native_import(f->foreign_library[target_windows?1:0],f->foreign_symbol);}
     for(int i=0;i<classes.n;i++){Class *c=classes.v[i];c->label=new_label();if(has_owned_fields(c)||!c->record)c->drop_label=new_label();}
     entry_offset=code.n;
     if(target_macos){INS(0x31,0xed,0x56,0x57);rt_call_raw(MRT_init);INS(0x5f,0x5e);}
@@ -831,6 +833,7 @@ static void generate(void){
     for(int i=0;i<all_functions.n;i++){
         Function *f=all_functions.v[i];generating=f;mark(f->label,&code);return_label=new_label();loop_count=0;cleanups.n=0;
         if(f->foreign){emit_c_import(f);f->code_end=code.n;continue;}
+        if(f->ssa){ssa_emit(f);f->code_end=code.n;continue;}
         INS(0x55,0x48,0x89,0xe5);
         unsigned saved[4],saved_count=0;
         const unsigned candidates[]={3,12,13,14};
@@ -986,6 +989,7 @@ static void help(void){
          "      --no-opt                     desativa otimizações para comparação\n"
          "      --debug                      acusa vazamentos e preenche memória liberada\n"
          "      --symbols                    build com mapa JSON e símbolos ELF/PE/Mach-O\n"
+         "      --no-ssa                     usa só o gerador acumulador (sem backend SSA)\n"
          "      --app                        bundle macOS com ícone v1 (saída nova)\n"
          "      --safe                       perfil padrão: entrada safe e fronteiras unsafe\n"
          "      --legacy                     compatibilidade explícita com entrada legada\n"
@@ -1102,6 +1106,7 @@ static int compiler_main(int argc,char **argv){
         }else if(same(argv[i],"-I")){if(i+1>=argc)fatal("-I exige uma pasta");push(&include_dirs,argv[++i]);}
         else if(same(argv[i],"--diagnostics=json")){}
         else if(same(argv[i],"--no-opt")){optimize=false;}
+        else if(same(argv[i],"--no-ssa")){ssa_disabled=true;}
         else if(same(argv[i],"--debug")){debug_memory=true;}
         else if(same(argv[i],"--app")){if(!build)fatal("--app exige build");bundle_app=true;}
         else if(same(argv[i],"--symbols")){if(!build)fatal("--symbols exige build");debug_symbols=true;}

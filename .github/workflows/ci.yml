@@ -49,6 +49,8 @@ jobs:
           python3 tests/test-crawlfrontier.py
           python3 tools/generate-ssc-coefficients.py --check
           python3 tools/report-ecosystem-progress.py --check
+          python3 tests/test-ssa.py
+          ASSIS_SSA_REGS=1 python3 tests/test-ssa.py --programas 60 --semente 7
       - run: |
           mkdir -p build/review-tests
           set -o pipefail
@@ -135,7 +137,7 @@ jobs:
           $env:ASSIS_BIN = (Resolve-Path bin/assis.exe).Path
           $env:CC = Join-Path $env:ASSIS_TOOLCHAIN_BIN 'gcc.exe'
           $env:PYTHONUTF8 = '1'
-          foreach ($suite in @('htdl-recovery','htdl-catalog','htmlstatic','fluxstyle','flowpage','sanscript','pageframe','pagepresent','motionpage','framereader','framehost','frame-forms','frame-editing','catalog-frame','frame-worker','page-resources','localresources','frame-responsiveness','install-mask','searchindex','searchsegments','searchservice','robots','crawlfrontier')) {
+          foreach ($suite in @('htdl-recovery','htdl-catalog','htmlstatic','fluxstyle','flowpage','sanscript','pageframe','pagepresent','motionpage','framereader','framehost','frame-forms','frame-editing','catalog-frame','frame-worker','page-resources','localresources','frame-responsiveness','install-mask','searchindex','searchsegments','searchservice','robots','crawlfrontier','ssa')) {
             python "tests/test-$suite.py"
             if ($LASTEXITCODE -ne 0) { throw "Local presentation profile failed: $suite" }
           }
@@ -245,6 +247,7 @@ jobs:
       - run: python3 tests/test-stdlib-extra.py
       - run: python3 tests/test-backend-evolution.py
       - run: python3 tests/test-complete-ir.py
+      - run: python3 tests/test-ssa.py
       - run: python3 tests/test-owned-mutation.py
       - run: python3 tests/test-fallible-allocation.py
       - run: python3 tests/test-htdl-readiness.py
