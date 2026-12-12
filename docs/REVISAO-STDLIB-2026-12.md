@@ -39,16 +39,18 @@ misturar três estilos de API ou cair em `unsafe`.
 | `std/str.assis` (novo) | Texto em safe sobre `slice<byte>`: `equals`, `compare`, `starts_with`, `ends_with`, `find`, `find_last`, `contains`, `count`, `trim*`, `split_next`/`piece`, classificação ASCII. Sem alocação. |
 | `val nome = "literal"` → `slice<byte>` | O compilador trata o nome como o próprio literal ao passar para `slice<byte>` (era erro). `let` continua recusado, porque pode ser reatribuído. |
 | `std/math.assis` | Inteiros: `sign`, `gcd`, `lcm`, `pow_int`. Ponto flutuante: `PI`, `E`, `sqrt` (exata), `floor`, `ceil`, `round`, `trunc`, `exp`, `ln`, `log2`, `log10`, `pow`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `is_nan`... todas `pure`, sem libc, conferidas contra a libm do Python. |
+| `std/fmt.assis` (novo) | `append_f64` (menor decimal exato, como o `repr` do Python), `append_fixed` (casas fixas com arredondamento exato), `append_padded`. |
+| `std/io.assis` (novo) | `read_line`, `argc`/`argv`, `env` (Linux e Windows). |
+| `std/list.assis` (novo) | `sort`, `sort_by`, `index_of`, `binary_search`, `count`, `sum`, `min_index`/`max_index`, `dedup`. |
 | Nomes impróprios | Parâmetros `AssisFodase`/`FodaseAssis` das funções `legacy_*` renomeados (API inalterada). |
 
 ## Próximos itens, em ordem
 
 | Prioridade | Item | Por quê |
 |---|---|---|
-| P0 | `fmt`: `append_f64(s, x, casas)`, `append_int`, preenchimento/largura em `unicode::String` | `print(f64)` sai em hexadecimal; até o runtime mudar, é o único jeito de mostrar decimais. |
-| P0 | `io`: `read_line(): own unicode::String`, `args(): own Array<...>`, `env(nome)`, `exit(codigo)` | Entrada e saída básicas de programa de linha de comando. |
+| P1 | `io::exit(codigo)` e `env` no macOS | Hoje: `return` de `main` e Linux/Windows. |
 | P0 | `fs`: `read_all(caminho)`, `write_all(caminho, dados)`, `exists`, `list_dir` com `Result` | Hoje é `file_open` com ponteiro bruto. |
-| P1 | Coleções: `xs.sort()`, `sort_by`, `index_of`, `reverse`, `Set<T>`, `Deque<T>`, iteração de `HashMap` | `algorithms::sort` existe mas é pouco visível; o resto falta. |
+| P1 | Coleções: `Set<T>`, `Deque<T>`, iteração de `HashMap` | `sort`/`index_of`/`binary_search` já estão em `std/list`. |
 | P1 | `csv`, `encoding` (hex/base64) e `json` em `slice<byte>` | Hoje `text`/`*byte`; migrar para a convenção. |
 | P1 | `random::system_bytes` (getrandom/BCryptGenRandom) | Necessário para o navegador (tokens, TLS, privacidade). |
 | P2 | Data e hora civil (`time::now_utc`, ISO-8601) | Logs, cabeçalhos HTTP, cookies. |

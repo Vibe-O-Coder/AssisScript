@@ -553,6 +553,27 @@
       "doc": "BIBLIOTECA-str.md",
       "description": "Texto em código safe: comparar, buscar, recortar e dividir slice<byte>.",
       "dependencies": []
+    },
+    {
+      "name": "fmt",
+      "required": false,
+      "doc": "BIBLIOTECA-fmt.md",
+      "description": "Formatação de números: f64 no menor decimal exato, casas fixas, largura e preenchimento.",
+      "dependencies": ["unicode", "parse"]
+    },
+    {
+      "name": "io",
+      "required": false,
+      "doc": "BIBLIOTECA-io.md",
+      "description": "Entrada do programa: read_line, argumentos e variáveis de ambiente.",
+      "dependencies": ["unicode"]
+    },
+    {
+      "name": "list",
+      "required": false,
+      "doc": "BIBLIOTECA-list.md",
+      "description": "Operações em Array<T>: ordenar, buscar, contar, somar, inverter e remover repetidos.",
+      "dependencies": []
     }
   ]
 }
