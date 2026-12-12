@@ -31,7 +31,7 @@ fn main() {
 
 | Método de `Document` | Resultado |
 |---|---|
-| `ok()`, `error_at()`, `root()` | Validade, offset do primeiro erro, nó raiz (`-1` se inválido). Profundidade máxima 512. |
+| `ok()`, `error_at()`, `root()` | Validade, offset do primeiro erro, nó raiz (`-1` se inválido). Profundidade máxima 1000; a leitura não usa recursão, então não depende da pilha. |
 | `kind(no)` | `json::OBJECT`, `ARRAY`, `STRING`, `NUMBER`, `BOOL`, `NULL` ou `MISSING`. |
 | `get(objeto, chave)` | Valor da chave (a última, se repetida), ou `-1`. Chaves com escapes são comparadas já decodificadas. |
 | `size(no)`, `at(no, i)`, `key_at(objeto, i, out)` | Tamanho de array/objeto e acesso por posição (O(i)). |

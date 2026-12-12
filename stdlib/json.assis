@@ -203,10 +203,10 @@ public final class Document {
         self.error = -1;
         let limite = profundidade;
         if (limite < 1) { limite = 1; }
-        if (limite > 512) { limite = 512; }
+        if (limite > 100000) { limite = 100000; }
         let t = self.token(0);
         if (!t.valid) { self.error = t.start; return; }
-        val raiz = self.parse_value(t, limite);
+        val raiz = self.parse_tree(t, limite);
         if (raiz < 0) { return; }
         t = self.token(self.ends[raiz]);
         if (!t.valid || t.kind != 0) { self.fail(t.start); }
@@ -331,50 +331,94 @@ public final class Document {
         self.nodes = n + 1;
         return n;
     }
-    /// Lê um valor que começa no token t; devolve o nó (ends = fim do valor) ou -1.
-    private fn parse_value(borrow mut self, t: Token, profundidade: int): int {
-        val k = t.kind;
-        if (k == 1) { return self.add(STRING, t.start, t.end); }
-        if (k == 2) { return self.add(NUMBER, t.start, t.end); }
-        if (k == 3 || k == 4) { return self.add(BOOL, t.start, t.end); }
-        if (k == 5) { return self.add(NULL, t.start, t.end); }
-        if (k != 123 && k != 91) { return self.fail(t.start); }
-        if (profundidade == 0) { return self.fail(t.start); }
-        let kind = ARRAY; let close = 93;
-        if (k == 123) { kind = OBJECT; close = 125; }
-        val node = self.add(kind, t.start, t.end);
-        let last = -1;
-        let u = self.token(t.next);
-        if (!u.valid) { return self.fail(u.start); }
-        if (u.kind == close) { self.ends[node] = u.end; return node; }
+    /// Liga item ao pai do nível depth (no lugar da chave pendente, num objeto).
+    private fn link(borrow mut self, borrow mut parents: *int, borrow mut lasts: *int, borrow keys: *int, depth: int, item: int): void {
+        if (depth == 0) { return; }
+        val p = parents[depth - 1];
+        if (self.kinds[p] == OBJECT) { self.child[keys[depth - 1]] = item; return; }
+        if (lasts[depth - 1] < 0) { self.child[p] = item; } else { self.sibling[lasts[depth - 1]] = item; }
+        lasts[depth - 1] = item;
+        self.counts[p] = self.counts[p] + 1;
+    }
+    /// Lê "chave": no objeto do nível depth e devolve o primeiro token do valor.
+    private fn member(borrow mut self, u: Token, borrow mut parents: *int, borrow mut lasts: *int, borrow mut keys: *int, depth: int): Token {
+        if (u.kind != 1) { self.fail(u.start); return new Token(-1, u.start, u.start, u.start, false); }
+        val key = self.add(STRING, u.start, u.end);
+        self.counts[key] = -1;   // marca de chave de membro
+        val p = parents[depth - 1];
+        if (lasts[depth - 1] < 0) { self.child[p] = key; } else { self.sibling[lasts[depth - 1]] = key; }
+        lasts[depth - 1] = key;
+        keys[depth - 1] = key;
+        self.counts[p] = self.counts[p] + 1;
+        val colon = self.token(u.next);
+        if (!colon.valid || colon.kind != 58) { self.fail(colon.start); return new Token(-1, colon.start, colon.start, colon.start, false); }
+        val v = self.token(colon.next);
+        if (!v.valid) { self.fail(v.start); }
+        return v;
+    }
+    /// Lê o documento sem recursão (a pilha de níveis fica no heap), então a
+    /// profundidade não depende do tamanho da pilha da plataforma. -1 em erro.
+    private fn parse_tree(borrow mut self, first: Token, limite: int): int {
+        own parents: *int = alloc<int>(limite + 1);
+        own lasts: *int = alloc<int>(limite + 1);
+        own keys: *int = alloc<int>(limite + 1);
+        let depth = 0;
+        let t = first;
         while (true) {
+            // t é o primeiro token de um valor.
+            val k = t.kind;
             let item = -1;
-            if (kind == OBJECT) {
-                if (u.kind != 1) { return self.fail(u.start); }
-                item = self.add(STRING, u.start, u.end);
-                self.counts[item] = -1;   // marca de chave de membro
-                val colon = self.token(u.next);
-                if (!colon.valid || colon.kind != 58) { return self.fail(colon.start); }
-                val v = self.token(colon.next);
-                if (!v.valid) { return self.fail(v.start); }
-                val inner = self.parse_value(v, profundidade - 1);
-                if (inner < 0) { return -1; }
-                self.child[item] = inner;
-            } else {
-                item = self.parse_value(u, profundidade - 1);
-                if (item < 0) { return -1; }
+            let end = t.end;
+            if (k == 1) { item = self.add(STRING, t.start, t.end); }
+            else if (k == 2) { item = self.add(NUMBER, t.start, t.end); }
+            else if (k == 3 || k == 4) { item = self.add(BOOL, t.start, t.end); }
+            else if (k == 5) { item = self.add(NULL, t.start, t.end); }
+            else if (k == 123 || k == 91) {
+                if (depth == limite) { return self.fail(t.start); }
+                let kind = ARRAY; let close = 93;
+                if (k == 123) { kind = OBJECT; close = 125; }
+                item = self.add(kind, t.start, t.end);
+                self.link(parents, lasts, keys, depth, item);
+                parents[depth] = item; lasts[depth] = -1; keys[depth] = -1;
+                depth++;
+                val u = self.token(t.next);
+                if (!u.valid) { return self.fail(u.start); }
+                if (u.kind != close) {
+                    if (kind == OBJECT) { t = self.member(u, parents, lasts, keys, depth); if (!t.valid) { return -1; } }
+                    else { t = u; }
+                    continue;
+                }
+                self.ends[item] = u.end;
+                depth--;
+                end = u.end;
+                if (depth == 0) { return item; }
             }
-            if (last < 0) { self.child[node] = item; } else { self.sibling[last] = item; }
-            last = item;
-            self.counts[node] = self.counts[node] + 1;
-            let stop = self.ends[item];
-            if (kind == OBJECT) { stop = self.ends[self.child[item]]; }
-            val sep = self.token(stop);
-            if (!sep.valid) { return self.fail(sep.start); }
-            if (sep.kind == close) { self.ends[node] = sep.end; return node; }
-            if (sep.kind != 44) { return self.fail(sep.start); }
-            u = self.token(sep.next);
-            if (!u.valid) { return self.fail(u.start); }
+            else { return self.fail(t.start); }
+            if (k != 123 && k != 91) {
+                self.link(parents, lasts, keys, depth, item);
+                if (depth == 0) { return item; }
+            }
+            // Depois de um valor completo: vírgula, ou fechamento de um ou mais níveis.
+            let next_value = false;
+            while (!next_value) {
+                val p = parents[depth - 1];
+                let close = 93;
+                if (self.kinds[p] == OBJECT) { close = 125; }
+                val sep = self.token(end);
+                if (!sep.valid) { return self.fail(sep.start); }
+                if (sep.kind == close) {
+                    self.ends[p] = sep.end;
+                    end = sep.end;
+                    depth--;
+                    if (depth == 0) { return p; }
+                } else if (sep.kind == 44) {
+                    val u = self.token(sep.next);
+                    if (!u.valid) { return self.fail(u.start); }
+                    if (self.kinds[p] == OBJECT) { t = self.member(u, parents, lasts, keys, depth); if (!t.valid) { return -1; } }
+                    else { t = u; }
+                    next_value = true;
+                } else { return self.fail(sep.start); }
+            }
         }
         return -1;
     }
@@ -424,8 +468,9 @@ public final class Document {
     }
 }
 
-/// Lê entrada inteira como JSON (profundidade máxima 512). Confira doc.ok().
-public safe fn parse(borrow entrada: slice<byte>): own Document { return new Document(entrada, 512); }
+/// Lê entrada inteira como JSON (até 1000 níveis de arrays/objetos; a leitura
+/// não usa recursão). Confira doc.ok().
+public safe fn parse(borrow entrada: slice<byte>): own Document { return new Document(entrada, 1000); }
 
 // ---------------------------------------------------------------------------
 // Escrita: monta JSON compacto num unicode::String, com vírgulas automáticas.
@@ -473,7 +518,7 @@ public final class Writer {
 
     fn init(borrow mut self): void {
         self.out = new unicode::String();
-        self.stack = alloc<byte>(512); self.filled = alloc<bool>(512);
+        self.stack = alloc<byte>(1000); self.filled = alloc<bool>(1000);
     }
     /// true se o documento está completo e foi escrito na ordem certa.
     fn ok(borrow self): bool { return !self.broken && self.done && self.depth == 0; }
@@ -525,7 +570,7 @@ public final class Writer {
     }
     private fn after_value(borrow mut self): void { if (self.depth == 0) { self.done = true; } }
     private fn push(borrow mut self, kind: byte, borrow abre: slice<byte>): void {
-        if (self.depth == 512) { self.broken = true; return; }
+        if (self.depth == 1000) { self.broken = true; return; }
         self.out.append(abre);
         self.stack[self.depth] = kind; self.filled[self.depth] = false;
         self.depth++;

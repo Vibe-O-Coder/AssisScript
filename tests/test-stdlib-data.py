@@ -110,8 +110,15 @@ fn main() {
         for data in invalid:
             with self.subTest(data=data):
                 self.assertTrue(self.run_program(program, data).startswith('erro '))
-        self.assertTrue(self.run_program(program, b'[' * 600 + b']' * 600).startswith('erro '))
-        self.assertTrue(self.run_program(program, b'[' * 500 + b']' * 500).startswith('true '))
+        # A leitura não é recursiva: 1000 níveis funcionam em qualquer pilha
+        # (inclusive a de 1 MiB do Windows); 1001 é erro, não estouro.
+        deep = self.build('json-deep', 'import "std/json.assis";\nfn main() {\n' + READ_STDIN +
+                          ' own d = json::parse(slice_of(buffer, 0, n)); let node = d.root(); let levels = 0;'
+                          ' while (d.kind(node) == json::OBJECT) { node = d.get(node, "a"); levels++; }'
+                          ' print(d.ok(), d.error_at(), levels, d.int_or(node, -1)); }')
+        self.assertEqual(self.run_program(deep, b'{"a":' * 1000 + b'7' + b'}' * 1000), 'true -1 1000 7\n')
+        self.assertEqual(self.run_program(deep, b'{"a":' * 1001 + b'7' + b'}' * 1001), 'false 5000 0 -1\n')
+        self.assertTrue(self.run_program(program, b'[' * 100000).startswith('erro '))
 
     def test_json_access_and_writer_order(self):
         self.accepted('import "std/json.assis";\nimport "std/unicode.assis";\n'
