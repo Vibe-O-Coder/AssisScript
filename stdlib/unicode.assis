@@ -83,12 +83,15 @@ public final class String {
 
     /// Decimal formatting of the full signed int range, including INT64_MIN.
     fn append_int(borrow mut self,value:int):void {
-        own digits:*byte=alloc<byte>(20);let count:int=0;let n:int=value;
+        // Digits go straight into the reserved buffer: no allocation and no
+        // UTF-8 revalidation (ASCII digits are always valid).
+        self.reserve(self.count+20);
+        let count:int=0;let n:int=value;val start:int=self.count;
         if(n>0){n=-n;}
-        while(true){digits[count]=byte(48-(n%10));count+=1;n/=10;if(n==0){break;}}
-        if(value<0){digits[count]='-';count+=1;}
-        for(let i:int=0;i<count/2;i+=1){val c:byte=digits[i];digits[i]=digits[count-i-1];digits[count-i-1]=c;}
-        assert(self.append(slice_of(digits,0,count)));
+        while(true){self.data[start+count]=byte(48-(n%10));count+=1;n/=10;if(n==0){break;}}
+        if(value<0){self.data[start+count]='-';count+=1;}
+        for(let i:int=0;i<count/2;i+=1){val c:byte=self.data[start+i];self.data[start+i]=self.data[start+count-i-1];self.data[start+count-i-1]=c;}
+        self.count+=count;
     }
 
     /// Fixed decimal formatting, 0..9 fractional places, rounding half away
