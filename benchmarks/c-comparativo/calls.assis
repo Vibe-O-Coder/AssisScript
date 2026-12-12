@@ -1,0 +1,6 @@
+pure fn mix(a: int, b: int): int { return (a * 31 + b) & 65535; }
+safe fn main(): int {
+    let i: int = 0; let h: int = 0;
+    while (i < 200000000) { h = mix(h, i); i += 1; }
+    print(h); return 0;
+}

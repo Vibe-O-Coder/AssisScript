@@ -182,9 +182,17 @@ static void mark(int label,Buffer *b){Label *l=labels.v[label];if(l->defined)fat
 static void fix(Buffer *b,int label,bool relative){Fix *f=mem(sizeof(*f));f->buffer=b;f->position=b->n;f->label=label;f->relative=relative;push(&fixes,f);if(relative)u32(b,0);else u64(b,0);}
 static void branch(int label){u8(&code,0xe9);fix(&code,label,true);}
 static void branch_if(unsigned condition,int label){INS(0x0f);u8(&code,condition);fix(&code,label,true);}
-static void call_label(int label){u8(&code,0xe8);fix(&code,label,true);}
+/* Caller-saved variable registers (R8-R11) of the function being emitted.
+ * They live in fixed frame slots across every call; RBP-relative stores do
+ * not move RSP, so pushed arguments keep their offsets. */
+static int spill_regs[4],spill_count,spill_base;
+static void spill_move(bool save){
+    for(int i=0;i<spill_count;i++){u8(&code,0x4c);u8(&code,save?0x89:0x8b);u8(&code,0x85+(unsigned)((spill_regs[i]&7)*8));u32(&code,(uint32_t)(-8*(spill_base+i+1)));}
+}
+static void call_label(int label){spill_move(true);u8(&code,0xe8);fix(&code,label,true);spill_move(false);}
 static void rt_call_raw(size_t offset){u8(&code,0xe8);int64_t rel=(int64_t)offset-(int64_t)(code.n+4);if(rel<INT32_MIN||rel>INT32_MAX)fatal("chamada fora do alcance");u32(&code,(uint32_t)(int32_t)rel);}
 static void rt_call(size_t offset){
+    bool noreturn=offset==RT_error;
     if(target_windows){
 #define MAP_RT(name) case RT_##name: offset=WRT_##name;break
         switch(offset){
@@ -205,7 +213,8 @@ static void rt_call(size_t offset){
         }
 #undef MAP_RT
     }
-    rt_call_raw(offset);
+    if(noreturn){rt_call_raw(offset);return;}
+    spill_move(true);rt_call_raw(offset);spill_move(false);
 }
 enum { RAX,RCX,RDX,RBX,RSP,RBP,RSI,RDI };
 static void immediate(int reg,uint64_t value){
@@ -217,14 +226,27 @@ static void movreg(int dst,int src){if(optimize&&dst==src)return;INS(0x48,0x89);
 static void load_stack(int reg,int offset){INS(0x48,0x8b);u8(&code,0x84+(unsigned)(reg*8));u8(&code,0x24);u32(&code,(uint32_t)offset);}
 static void load_label(int label){if(target_windows){INS(0x48,0xb8);fix(&code,label,false);}else{INS(0x48,0x8d,0x05);fix(&code,label,true);}}
 static void call_virtual(int slot){
-    INS(0x48,0x8b,0x00);
+    INS(0x48,0x8b,0x00);spill_move(true);
     if(target_windows){INS(0xff,0x90);u32(&code,(uint32_t)(slot*8));}
     else{INS(0x48,0x8d,0x90);u32(&code,(uint32_t)(slot*8));INS(0x48,0x8b,0x02,0x48,0x01,0xd0,0xff,0xd0);}
+    spill_move(false);
 }
 static void clean_stack(int count){if(count){INS(0x48,0x81,0xc4);u32(&code,(uint32_t)count*8);}}
 static void site(int reg,Token *t);
 static void panic_at(int reason,Token *t){immediate(RDI,(uint64_t)reason);site(RSI,t);rt_call(RT_error);INS(0x0f,0x0b);}
-static void nonnull(Token *t){int ok=new_label();INS(0x48,0x85,0xc0);branch_if(0x85,ok);panic_at(1,t);mark(ok,&code);}
+/* Optimized function bodies move failing checks out of line: the hot path
+ * falls through a not-taken branch and the trap stubs follow the epilogue. */
+typedef struct {int label,reason;Token *site;} ColdTrap;
+static Vec cold_traps;static bool cold_active;
+static void trap_if(unsigned condition,int reason,Token *t){
+    if(!cold_active){int ok=new_label();branch_if(condition^1,ok);panic_at(reason,t);mark(ok,&code);return;}
+    ColdTrap *trap=mem(sizeof(*trap));trap->label=new_label();trap->reason=reason;trap->site=t;push(&cold_traps,trap);branch_if(condition,trap->label);
+}
+static void emit_cold_traps(void){
+    for(int i=0;i<cold_traps.n;i++){ColdTrap *trap=cold_traps.v[i];mark(trap->label,&code);panic_at(trap->reason,trap->site);free(trap);}
+    cold_traps.n=0;
+}
+static void nonnull(Token *t){INS(0x48,0x85,0xc0);trap_if(0x84,1,t);}
 static int string_label(const char *s,size_t len){
     for(int i=0;i<strings.n;i++){String *old=strings.v[i];if(old->len==len&&!memcmp(old->str,s,len))return old->label;}
     String *str=mem(sizeof(*str));str->str=s;str->len=len;str->label=new_label();push(&strings,str);
@@ -379,8 +401,8 @@ static void gen_operation(int op,Type left,Type right,Token *t){
     case '*':INS(0x48,0x0f,0xaf,0xc1);break;
     case '&':INS(0x48,0x21,0xc8);break;case '|':INS(0x48,0x09,0xc8);break;case '^':INS(0x48,0x31,0xc8);break;
     case '/':case '%':{
-        int zero_ok=new_label(),safe=new_label(),done=new_label();
-        INS(0x48,0x85,0xc9);branch_if(0x85,zero_ok);panic_at(op=='/'?2:8,t);mark(zero_ok,&code);
+        int safe=new_label(),done=new_label();
+        INS(0x48,0x85,0xc9);trap_if(0x84,op=='/'?2:8,t);
         if(unsigned_integer(left)&&left.kind!=TY_U8){INS(0x31,0xd2,0x48,0xf7,0xf1);if(op=='%')movreg(RAX,RDX);break;}
         INS(0x48,0x83,0xf9,0xff);branch_if(0x85,safe);immediate(RDX,UINT64_C(0x8000000000000000));
         INS(0x48,0x39,0xd0);branch_if(0x85,safe);if(op=='%'){INS(0x31,0xc0);}branch(done);
@@ -813,11 +835,13 @@ static void generate(void){
         const unsigned candidates[]={3,12,13,14};
         if(optimize)for(int r=0;r<4;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==(int)candidates[r]){saved[saved_count++]=candidates[r];break;}
         uint32_t slots=(uint32_t)(f->slots+(f->owner?1:0));
-        uint32_t locals=(slots+saved_count)*8;locals=(locals+15)&~15u;
+        int caller_saved[4],caller_count=0;
+        if(optimize&&!target_arm64)for(int r=8;r<12;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==r){caller_saved[caller_count++]=r;break;}
+        uint32_t locals=(slots+saved_count+(unsigned)caller_count)*8;locals=(locals+15)&~15u;
         /* Check before touching the frame: also covers exceptionally large
          * locals, not just recursive call count. Keep headroom for diagnostics. */
-        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);
-        int stack_ok=new_label();branch_if(0x83,stack_ok);panic_at(11,f->t);mark(stack_ok,&code);
+        cold_active=optimize&&!debug_symbols;
+        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);trap_if(0x82,11,f->t);cold_active=false;
         if(target_windows&&locals>=4096){
             /* Grow through every Windows guard page before the first call.
              * Jumping directly over it can fault in otherwise valid functions. */
@@ -826,21 +850,24 @@ static void generate(void){
             if(locals%4096){INS(0x48,0x81,0xec);u32(&code,locals%4096);}
         }else{INS(0x48,0x81,0xec);u32(&code,locals);}
         for(unsigned r=0;r<saved_count;r++){u8(&code,saved[r]>=8?0x4c:0x48);u8(&code,0x89);u8(&code,0x85+((saved[r]&7)*8));u32(&code,(uint32_t)(-8*(slots+r+1)));}
+        for(int r=0;r<caller_count;r++)spill_regs[r]=caller_saved[r];spill_count=caller_count;spill_base=(int)(slots+saved_count);
         int count=f->params.n+(f->owner?1:0);
         if(f->owner){INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1)));INS(0x48,0x89,0x45,0xf8);}
         for(int j=0;j<f->params.n;j++){
             Var *v=f->params.v[j];int index=j+(f->owner?1:0);
-            INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1-index)));
-            store_local(v);
+            uint32_t from=(uint32_t)(16+8*(count-1-index));
+            if(optimize&&v->reg>=0&&!inline_type(v->ty)&&(v->ty.depth||v->ty.kind==TY_I64||v->ty.kind==TY_U64||v->ty.kind==TY_F64||v->ty.kind==TY_OBJ)){
+                u8(&code,v->reg>=8?0x4c:0x48);INS(0x8b);u8(&code,0x85+(unsigned)((v->reg&7)*8));u32(&code,from);
+            }else{INS(0x48,0x8b,0x85);u32(&code,from);store_local(v);}
             if(v->ownership==1)push(&cleanups,v);
         }
         for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];if(v->length_slot>=0){load_local(RAX,v);cache_text_length(v);}}
         generating_body=new_label();mark(generating_body,&code);
-        if(optimize)backend_emit_function(backend_function(f));
+        if(optimize){cold_active=!debug_symbols;backend_emit_function(backend_function(f));cold_active=false;}
         else{gen_stmt(f->body);gen_cleanup(0);if(isvoid(f->result)){INS(0x31,0xc0);}else panic_at(7,f->t);}
-        mark(return_label,&code);
+        mark(return_label,&code);spill_count=0;
         for(unsigned r=0;r<saved_count;r++){u8(&code,saved[r]>=8?0x4c:0x48);u8(&code,0x8b);u8(&code,0x85+((saved[r]&7)*8));u32(&code,(uint32_t)(-8*(slots+r+1)));}
-        INS(0xc9,0xc3);f->code_end=code.n;
+        INS(0xc9,0xc3);emit_cold_traps();f->code_end=code.n;
     }
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(f->callback)emit_c_callback(f);}
     /* One drop function per concrete record. Calls keep recursive types finite

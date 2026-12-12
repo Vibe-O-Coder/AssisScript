@@ -1,0 +1,74 @@
+# Backend x86_64: otimizações de dezembro de 2026
+
+Comparação direta com C em [benchmarks/c-comparativo](../benchmarks/c-comparativo).
+Cada carga tem um `.assis` e um `.c` com a mesma saída. Reproduza com:
+
+```sh
+python3 benchmarks/c-comparativo/comparar.py --amostras 5
+ASSIS_BIN=caminho/do/compilador-antigo python3 benchmarks/c-comparativo/comparar.py
+```
+
+## Resultado (Linux x86_64, gcc, melhor de 5, inclui início do processo)
+
+Razão = tempo AssisScript / tempo C `-O2`. Menor é melhor.
+
+| Carga | O que exercita | Antes | Depois |
+| --- | --- | ---: | ---: |
+| loop | aritmética inteira em laço | 1,8x | 1,3x |
+| calls | chamada de função pura pequena | 1,3x | 1,2x |
+| mandel | f64 em laço apertado | 3,4x | 2,3x |
+| sieve | `Array<int>` grande, escrita com passo | 2,0x | 2,0x |
+| hash | `HashMap<int,int>` set/get | 3,7x | 3,2x |
+| fib | recursão | 5,3x | 5,3x |
+| matmul | `Array<f64>`, índice `i*n+j` | 9,4x | 5,4x |
+| array | `push` + soma de `Array<int>` | 6,3x | 5,5x |
+| objects | método de classe + `value struct` | 15,3x | 5,9x |
+
+O código gerado já empata com C `-O0` em fib/calls e o supera em loop,
+mandel, matmul. A distância restante para `-O2` vem principalmente de
+chamadas de método não inlinadas (`push`, `get`, `set` das coleções), de
+checagens de limite que não são provadas fora do laço e de recursão que o
+GCC transforma em laço (fib).
+
+## O que mudou no gerador
+
+- **Mais registradores.** O alocador por coloração usa também R8–R11
+  (caller-saved). Cada chamada salva e recarrega esses registradores em slots
+  fixos do quadro (endereçados por RBP, sem mover RSP). Locais de referência
+  (objetos, coleções, ponteiros) também entram, exceto quando o backend
+  precisa do endereço do local (`&x`, `move(x)`, `free(x)`, troca de `own`).
+  Locais `own`/`defer` interferem com todos, porque o drop no fim do escopo é
+  um uso implícito. ARM64 continua com os 4 registradores anteriores.
+- **f64 em XMM.** Árvores de `+ - * /`, negação, conversão de `int` e leituras
+  de array/campo ficam em XMM0–XMM5, sem passar por RAX a cada operação.
+  Comparações usam `ucomisd` com a ordem certa para NaN (falso). XMM6+ não são
+  usados por serem callee-saved no ABI Windows.
+- **Índices sem push/pop.** Quando o índice não chama nem escreve, a base local
+  é lida depois dele. O mesmo vale para operandos de `+`, `<` etc.
+- **Atualização no lugar.** `x = x op k`, `x += y` e `x = k` operam direto no
+  registrador ou no slot; comparações registrador×imediato/registrador
+  dispensam cópias.
+- **Rotação de laço.** O teste escalar do `while`/`for` é repetido na aresta
+  de volta: um desvio condicional por iteração em vez de dois.
+- **Checagens frias.** Falhas de nulo, limite, divisão por zero e pilha saltam
+  para stubs depois do epílogo; o caminho normal segue sem desvio tomado.
+- **Devirtualização.** Programa inteiro é conhecido: se nenhuma classe abaixo
+  da classe estática sobrescreve o método, a chamada é direta (inclui os
+  métodos das coleções).
+- **`value struct`.** Construção pequena com stores diretos em vez de
+  `rep stosb`; ler `p.x` de um local Copy não copia o registro inteiro.
+- **Prólogo.** Parâmetros vão direto da pilha para o registrador.
+
+Semântica preservada: ordem de avaliação observável, overflow modular,
+IEEE, mensagens e códigos de erro em execução. `--no-opt` e `--symbols`
+mantêm os caminhos anteriores (rotação e stubs frios ficam desligados com
+`--symbols` para manter os sites de depuração).
+
+## Próximos passos de maior ganho
+
+1. Inline de métodos pequenos (`Array.push/get/set`, `HashMap.get`) e de
+   funções puras com argumentos não triviais.
+2. `self` em registrador dentro de métodos.
+3. Provar limites de `a[i*n+j]` e hoistar a carga de `_data`/`_length` em
+   laços sem chamadas.
+4. Passagem de argumentos em registradores (ABI interna), hoje pela pilha.

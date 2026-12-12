@@ -1,0 +1,16 @@
+safe fn main(): int {
+    let y: int = 0; let count: int = 0;
+    while (y < 600) {
+        let x: int = 0;
+        while (x < 800) {
+            let cr: f64 = f64(x) / 400.0 - 1.5; let ci: f64 = f64(y) / 300.0 - 1.0;
+            let zr: f64 = 0.0; let zi: f64 = 0.0; let k: int = 0;
+            while (k < 200 && zr * zr + zi * zi < 4.0) {
+                let t: f64 = zr * zr - zi * zi + cr; zi = 2.0 * zr * zi + ci; zr = t; k += 1;
+            }
+            count += k; x += 1;
+        }
+        y += 1;
+    }
+    print(count); return 0;
+}

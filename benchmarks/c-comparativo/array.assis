@@ -1,0 +1,7 @@
+safe fn main(): int {
+    own v: Array<int> = []; let i: int = 0;
+    while (i < 10000000) { v.push(i); i += 1; }
+    let r: int = 0; let total: int = 0;
+    while (r < 10) { i = 0; while (i < len(v)) { total += v[i]; i += 1; } r += 1; }
+    print(total); return 0;
+}

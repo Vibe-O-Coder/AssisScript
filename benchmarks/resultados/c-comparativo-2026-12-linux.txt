@@ -1,0 +1,10 @@
+carga      assis s  C -O2 s  C -O0 s   razão  saída
+array        0.369    0.067    0.345    5.5x  igual
+calls        0.249    0.200    0.215    1.2x  igual
+fib          0.658    0.125    0.659    5.3x  igual
+hash         1.028    0.318    0.440    3.2x  igual
+loop         0.201    0.154    0.864    1.3x  igual
+mandel       0.201    0.089    0.204    2.3x  igual
+matmul       0.552    0.102    0.648    5.4x  igual
+objects      0.249    0.042    0.166    5.9x  igual
+sieve        1.689    0.840    1.431    2.0x  igual
