@@ -70,7 +70,7 @@ class OwnershipFunctions(unittest.TestCase):
             ('fn f(own p:P):borrow(p) P{return p;}', 'origem borrow'),
             ('fn f(borrow p:P):borrow mut(p) P{return p;}', 'origem borrow'),
             ('fn f(borrow p:P):P{return p;}', 'não pode escapar'),
-            ('fn f():own P{own p:P=new P();return p;}', 'alocação nova'),
+            ('fn f(borrow p:P):own P{return p;}', 'alocação nova'),
         ]:
             self.rejected(RECORD + fn + main(''), message)
 

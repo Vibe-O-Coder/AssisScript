@@ -287,6 +287,10 @@ static int memory_stmt(Node *n){
         flow=(body&FLOW_RETURN)|FLOW_NORMAL;break;
     }
     case N_RETURN:
+        /* `return dono` of a local own binding moves it: same as return move(dono). */
+        if(n->a&&checking->result_mode==1&&n->a->kind==N_NAME&&n->a->var&&n->a->var->ownership==1){
+            Node *m=node(N_BUILTIN,n->a->t);m->op=T_MOVE;push(&m->items,n->a);m->ty=n->a->ty;n->a=m;
+        }
         if(n->a&&checking->result_mode==1)memory_take(n->a);
         else if(n->a&&checking->result_mode>=2){
             Var *v=borrow_reference(n->a,checking->result_mode);loans_end(0);Var *expected=checking->result_from==-1?checking->receiver:checking->params.v[checking->result_from];
