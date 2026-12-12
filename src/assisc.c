@@ -840,8 +840,8 @@ static void generate(void){
         uint32_t locals=(slots+saved_count+(unsigned)caller_count)*8;locals=(locals+15)&~15u;
         /* Check before touching the frame: also covers exceptionally large
          * locals, not just recursive call count. Keep headroom for diagnostics. */
-        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);
-        int stack_ok=new_label();branch_if(0x83,stack_ok);panic_at(11,f->t);mark(stack_ok,&code);
+        cold_active=optimize&&!debug_symbols;
+        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);trap_if(0x82,11,f->t);cold_active=false;
         if(target_windows&&locals>=4096){
             /* Grow through every Windows guard page before the first call.
              * Jumping directly over it can fault in otherwise valid functions. */
@@ -855,8 +855,10 @@ static void generate(void){
         if(f->owner){INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1)));INS(0x48,0x89,0x45,0xf8);}
         for(int j=0;j<f->params.n;j++){
             Var *v=f->params.v[j];int index=j+(f->owner?1:0);
-            INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1-index)));
-            store_local(v);
+            uint32_t from=(uint32_t)(16+8*(count-1-index));
+            if(optimize&&v->reg>=0&&!inline_type(v->ty)&&(v->ty.depth||v->ty.kind==TY_I64||v->ty.kind==TY_U64||v->ty.kind==TY_F64||v->ty.kind==TY_OBJ)){
+                u8(&code,v->reg>=8?0x4c:0x48);INS(0x8b);u8(&code,0x85+(unsigned)((v->reg&7)*8));u32(&code,from);
+            }else{INS(0x48,0x8b,0x85);u32(&code,from);store_local(v);}
             if(v->ownership==1)push(&cleanups,v);
         }
         for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];if(v->length_slot>=0){load_local(RAX,v);cache_text_length(v);}}

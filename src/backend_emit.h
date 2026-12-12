@@ -95,6 +95,17 @@ static void backend_emit_index_address(BackendValue *v){
     if(size==1||size==2||size==4||size==8){INS(0x48,0x8d,0x04);u8(&code,0x08+(size==8?192:size==4?128:size==2?64:0));}
     else{if(size>1){INS(0x48,0x69,0xc9);u32(&code,(uint32_t)size);}INS(0x48,0x01,0xc8);}
 }
+/* Whole-program devirtualization: every class is known at emission. When
+ * no class at or below the receiver's static class fills the slot with a
+ * different method, the dynamic target is the static one. */
+static bool backend_final_method(Function *callee,int slot){
+    Class *owner=callee->owner;if(!owner||slot<0)return false;
+    for(int i=0;i<classes.n;i++){
+        Class *c=classes.v[i];bool below=false;for(Class *base=c;base;base=base->base)if(base==owner){below=true;break;}
+        if(below&&(slot>=c->methods.n||c->methods.v[slot]!=callee))return false;
+    }
+    return true;
+}
 static void backend_emit_call(BackendValue *v){
     if(v->mode==BC_CLOSURE){
         backend_emit_value(v->a);
@@ -110,7 +121,7 @@ static void backend_emit_call(BackendValue *v){
     if(v->temp){local_address(RAX,v->temp);INS(0x50);}
     if(v->mode==BC_VIRTUAL||v->mode==BC_SUPER){backend_emit_value(v->a);INS(0x50);}
     for(int i=0;i<v->arguments.n;i++){backend_emit_value(v->arguments.v[i]);INS(0x50);}
-    if(v->mode==BC_VIRTUAL||v->mode==BC_SUPER){load_stack(RAX,v->arguments.n*8);nonnull(v->site);if(v->mode==BC_SUPER)call_label(v->callee->label);else call_virtual(v->offset);}
+    if(v->mode==BC_VIRTUAL||v->mode==BC_SUPER){load_stack(RAX,v->arguments.n*8);nonnull(v->site);if(v->mode==BC_SUPER||backend_final_method(v->callee,v->offset))call_label(v->callee->label);else call_virtual(v->offset);}
     else call_label(v->callee->label);
     clean_stack(v->arguments.n+((v->mode==BC_VIRTUAL||v->mode==BC_SUPER)?1:0)+(v->temp?1:0));
 }
@@ -139,9 +150,13 @@ static void backend_emit_try_construct(BackendValue *v){
 static void backend_emit_construct(BackendValue *v){
     if(v->op==T_TRY_NEW){backend_emit_try_construct(v);return;}
     if(v->layout->value){
-        local_address(RDI,v->temp);immediate(RCX,(uint64_t)v->layout->size);INS(0x31,0xc0,0xfc,0xf3,0xaa);
-        if(v->tagged){local_address(RDX,v->temp);INS(0x48,0xc7,0x02);u32(&code,(uint32_t)v->offset);}
-        for(int i=0;i<v->arguments.n;i++){backend_emit_value(v->arguments.v[i]);Field *field=v->fields.v[i];local_address(RDX,v->temp);INS(0x48,0x81,0xc2);u32(&code,(uint32_t)field->offset);store_value(field->ty);}
+        int32_t base=-8*(v->temp->slot+1),size=v->layout->size;
+        /* Small Copy values: direct qword stores instead of `rep stosb`,
+         * whose startup cost dominates a 16-byte construction. */
+        if(size<=128){for(int32_t k=0;k<size;k+=8){INS(0x48,0xc7,0x85);u32(&code,(uint32_t)(base+k));u32(&code,0);}}
+        else{local_address(RDI,v->temp);immediate(RCX,(uint64_t)size);INS(0x31,0xc0,0xfc,0xf3,0xaa);}
+        if(v->tagged){INS(0x48,0xc7,0x85);u32(&code,(uint32_t)base);u32(&code,(uint32_t)v->offset);}
+        for(int i=0;i<v->arguments.n;i++){backend_emit_value(v->arguments.v[i]);Field *field=v->fields.v[i];INS(0x48,0x8d,0x95);u32(&code,(uint32_t)(base+field->offset));store_value(field->ty);}
         local_address(RAX,v->temp);return;
     }
     immediate(RDI,(uint64_t)v->layout->size);site(RSI,v->site);rt_call(RT_alloc);INS(0x50);
@@ -195,7 +210,14 @@ static void backend_emit_value(BackendValue *v){
     case BV_SELF:INS(0x48,0x8b,0x45,0xf8);break;
     case BV_FUNCTION:load_label(v->mode?v->callee->callback_label:v->callee->label);break;
     case BV_ADDR_LOCAL:local_address(RAX,v->local);break;
-    case BV_ADDR_FIELD:backend_emit_value(v->a);if(v->nonnull)nonnull(v->site);INS(0x48,0x05);u32(&code,(uint32_t)v->offset);break;
+    case BV_ADDR_FIELD:{
+        BackendValue *base=v->a;
+        /* A field of a Copy local is a fixed frame address. A snapshot of the
+         * local made only to read this field is the local itself. */
+        if(base->kind==BV_MATERIALIZE&&base->a->kind==BV_LOCAL)base=base->a;
+        if(!v->nonnull&&base->kind==BV_LOCAL&&inline_type(base->local->ty)&&value_type(base->local->ty)){INS(0x48,0x8d,0x85);u32(&code,(uint32_t)(-8*(base->local->slot+1)+v->offset));break;}
+        backend_emit_value(v->a);if(v->nonnull)nonnull(v->site);if(v->offset){INS(0x48,0x05);u32(&code,(uint32_t)v->offset);}break;
+    }
     case BV_ADDR_INDEX:backend_emit_index_address(v);break;
     case BV_ADDR_DEREF:backend_emit_value(v->a);nonnull(v->site);break;
     case BV_LOAD:backend_emit_value(v->a);load_value(v->type);break;
