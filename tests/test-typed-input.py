@@ -136,7 +136,7 @@ class TypedInput(unittest.TestCase):
                         self.assertEqual(code, '3')
                     else:
                         self.assertEqual(code, '0')
-                        self.assertEqual(struct.pack(fmt, float.fromhex(real)), struct.pack(fmt, oracle))
+                        self.assertEqual(struct.pack(fmt, float(real)), struct.pack(fmt, oracle))
 
     def test_syntax_and_owned_utf8(self):
         body = '''
@@ -183,7 +183,7 @@ class TypedInput(unittest.TestCase):
             own zero:cli::Stdin = new cli::Stdin(-1);
             print(zero.readln().code);'''
         data = b'\n' + 'aé💡'.encode() + b'\r\n12345678\r\n' + b'x' * 8500 + b'\n-42\n\xff\n--1\n2.5\ntrue'
-        expected = b'0 0\n7 ' + 'aé💡'.encode() + b'\n0 8 12345678\n7 8 -42 2 0 2 0x1.4000000000000p+1 true 5 5\n7\n'
+        expected = b'0 0\n7 ' + 'aé💡'.encode() + b'\n0 8 12345678\n7 8 -42 2 0 2 2.5 true 5 5\n7\n'
         self.assertEqual(self.run_program(body, data), expected)
 
     def test_zero_limit_crlf_and_final_cr(self):

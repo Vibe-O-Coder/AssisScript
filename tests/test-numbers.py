@@ -18,16 +18,16 @@ class Numbers(base.Evolution):
             'print(f32(4611686293305294849),f32(u64(9223372586610589697)));'
             'val a:P=new P(0.0);val b:P=new P(-0.0);val c:P=new P(0.0/0.0);'
             'print(a==b,c==c,new E.A(a)==new E.A(b),new E.A(a)!=new E.B(f32(0.0)));'),
-            '0x1.0000020000000p+62 0x1.0000020000000p+63\ntrue false true true\n')
+            '4611686568183202000 9223373136366404000\ntrue false true true\n')
 
     def test_mixed_virtual_abi_and_float_tail_recursion(self):
         code='class A{let v:f64;fn init(v:f64):void{self.v=v;}fn f(a:i16,b:f32,c:u64):f64{return self.v+f64(a)+f64(b)+f64(c);}}'
         code+='class B extends A{fn f(a:i16,b:f32,c:u64):f64{return self.v+f64(a)+f64(b)+f64(c)+1.0;}}'
         code+='pure fn sum(n:int,a:f64):f64{if(n==0){return a;}return sum(n-1,a+0.5);}'
         self.accepted(code+main('let b:B=new B(20.0);let a:A=b;print(a.f(i16(10),f32(10.0),u64(1)),sum(84,0.0));free(b);'),
-                      '0x1.5000000000000p+5 0x1.5000000000000p+5\n')
+                      '42 42\n')
         result=self.invoke('run',self.source(code+main('print(sum(1000000,0.0));')),'--debug')
-        self.assertEqual((result.returncode,result.stdout,result.stderr),(0,float(500000).hex()+'\n',''))
+        self.assertEqual((result.returncode,result.stdout,result.stderr),(0,'500000\n',''))
 
     def test_integer_widths_modular_and_signed_loads(self):
         self.accepted(main('let a:i8=i8(127);a+=i8(1);let b:i16=i16(32767);b+=i16(1);'
@@ -60,8 +60,8 @@ class Numbers(base.Evolution):
     def test_float_arithmetic_ieee_and_exact_output(self):
         self.accepted(main('val a:f64=1.5;val b:f64=2.0;print(a+b,a-b,a*b,a/b,-a);'
                            'val x:f32=f32(0.1);print(x);'),
-                      '0x1.c000000000000p+1 -0x1.0000000000000p-1 0x1.8000000000000p+1 0x1.8000000000000p-1 -0x1.8000000000000p+0\n'
-                      +float(struct.unpack('<f',struct.pack('<f',0.1))[0]).hex()+'\n')
+                      '3.5 -0.5 3 0.75 -1.5\n'
+                      +repr(float(struct.unpack('<f',struct.pack('<f',0.1))[0]))+'\n')
 
     def test_nan_infinity_zero_and_ordered_comparisons(self):
         self.accepted(main('val z:f64=0.0;val nan:f64=z/z;val inf:f64=1.0/z;'
@@ -69,14 +69,14 @@ class Numbers(base.Evolution):
                            'print(inf>1.0,-inf<z,z==-z,bool(-z),bool(nan));'
                            'if(nan<z){print(9);}else{print(42);}print(z,-z,inf,-inf);'),
                       'false true false false false false\ntrue true true false true\n42\n'
-                      '0x0.0000000000000p+0 -0x0.0000000000000p+0 inf -inf\n')
+                      '0 -0 inf -inf\n')
 
     def test_saturating_float_conversions_and_unsigned_64(self):
         self.accepted(main('print(i8(200.0),i8(-200.0),u16(-1.0),u16(70000.0),int(0.0/0.0),int(1.0/0.0),int(-1.0/0.0));'
                            'print(u64(18446744073709551616.0),u64(9223372036854775808.0),u64(-1.0),f64(u64(0xffffffffffffffff)));'
                            'print(int(42.9),int(-42.9),byte(300.0));'),
                       '127 -128 0 65535 0 9223372036854775807 -9223372036854775808\n'
-                      '18446744073709551615 9223372036854775808 0 0x1.0000000000000p+64\n42 -42 255\n')
+                      '18446744073709551615 9223372036854775808 0 18446744073709552000\n42 -42 255\n')
 
     def test_buffers_records_callbacks_generics_and_abi(self):
         code='value struct P{let x:f32;let y:i16;}pure fn id<T>(x:T):T{return x;}pure fn f(x:f64):f64{return x*2.0;}'
@@ -85,7 +85,7 @@ class Numbers(base.Evolution):
                                'val cb:pure fn(f64):f64=f;print(cb(id::<f64>(21.0)));'
                                'val p:P=id::<P>(new P(f32(1.5),i16(-42)));print(p.x,p.y);'
                                'own v:Array<f64>=[1.5,2.0];v.push(3.0);print(v[0]+v.pop());'),
-                      '-42 42 2 0x1.8000000000000p+0\n0x1.5000000000000p+5\n0x1.8000000000000p+0 -42\n0x1.2000000000000p+2\n')
+                      '-42 42 2 1.5\n42\n1.5 -42\n4.5\n')
 
     def test_decimal_literals_roundtrip_extremes_and_random(self):
         rng=random.Random(933)
@@ -97,7 +97,7 @@ class Numbers(base.Evolution):
         for flags in [[],['--no-opt']]:
             result=self.invoke('run',source,*flags)
             self.assertEqual(result.returncode,0,result.stderr)
-            actual=[float.fromhex(line) for line in result.stdout.splitlines()]
+            actual=[float(line) for line in result.stdout.splitlines()]
             self.assertEqual([struct.pack('<d',x) for x in actual],[struct.pack('<d',x) for x in values])
 
     def test_numeric_rejections_and_output_preservation(self):

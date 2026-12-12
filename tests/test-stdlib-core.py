@@ -54,7 +54,7 @@ class StdlibCore(unittest.TestCase):
         result = self.invoke('run', file)
         self.assertEqual(result.returncode, 0, result.stderr)
         for (name, x, expected, tolerance), line in zip(checks, result.stdout.split()):
-            got = float.fromhex(line)
+            got = float(line)
             with self.subTest(function=name, x=x):
                 if tolerance == 0.0:
                     self.assertEqual(got, expected)

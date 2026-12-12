@@ -84,6 +84,20 @@ static Type module_type(Type t,Token *where){
         if(element.kind==TY_OBJ&&!element.depth&&element.name&&(same(element.name,"unicode::String")||(element_class&&element_class->trait)))
             for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"owned::OwnedArray")){t.name=s->qualified;break;}}
     }
+    /* Prelude: HashMap<String, V> keeps its own copy of each key, which the
+     * intrinsic map cannot do for owned texts: it is collections::StringMap<V>
+     * (set/get/get_or/has/remove/size, key_at/value_at by index), or
+     * owned::OwnedStringMap<V> when V has an owner (String, class, trait). */
+    if(t.kind==TY_APPLY&&!t.depth&&same(t.name,"HashMap")&&t.ref->arguments.n==2){
+        Type key=*(Type*)t.ref->arguments.v[0];
+        if(key.kind==TY_OBJ&&!key.depth&&key.name&&same(key.name,"unicode::String")){
+            Type value=*(Type*)t.ref->arguments.v[1];Class *value_class=value.kind==TY_OBJ&&!value.depth&&value.name?find_class(value.name):NULL;
+            /* Owned values (String, classes, traits) need owned::OwnedStringMap. */
+            const char *target=value.kind==TY_OBJ&&!value.depth&&value.name&&!(value_class&&value_class->value)?"owned::OwnedStringMap":"collections::StringMap";
+            for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,target)){
+                t.name=s->qualified;Type value=*(Type*)t.ref->arguments.v[1];*(Type*)t.ref->arguments.v[0]=value;t.ref->arguments.n=1;break;}}
+        }
+    }
     return t;
 }
 static Vec module_bindings;

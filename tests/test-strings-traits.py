@@ -27,6 +27,40 @@ class StringsTraits(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, stdout)
 
+    def test_hashmap_with_string_keys(self):
+        # HashMap<String, V> guarda uma cópia de cada chave: escalar vira
+        # collections::StringMap<V>, valor com dono vira owned::OwnedStringMap<V>.
+        self.both('trait Forma { fn area(self): f64; }\n'
+                  'class Quadrado implements Forma { let l: f64; fn init(mut self, l: f64) { self.l = l; } fn area(self): f64 { return self.l * self.l; } }\n'
+                  'fn contar(borrow texto: slice<byte>): HashMap<String, int> {\n'
+                  '    let m = new HashMap<String, int>(); let inicio = 0;\n'
+                  '    for (i in 0..len(texto) + 1) { if (i == len(texto) || texto[i] == \' \') {\n'
+                  '        if (i > inicio) { val p = slice_of(texto, inicio, i - inicio); m.set(p, m.get_or(p, 0) + 1); } inicio = i + 1; } }\n'
+                  '    return m;\n'
+                  '}\n'
+                  'fn main() {\n'
+                  '    own m = contar("o rato roeu a roupa do rei de roma o rato");\n'
+                  '    let chave: String = "ra" + "to";\n'
+                  '    print(len(m), m.get(chave), m.get_or("gato", 0), m.has("rei"), m.remove("rei"), m.has("rei"), len(m));\n'
+                  '    let nomes = new HashMap<String, String>();\n'
+                  '    nomes.set("ana", "Ana Lima"); nomes.set("bia", "Beatriz"); nomes.set("ana", "Ana " + "Souza");\n'
+                  '    print(len(nomes), nomes.get("ana"), nomes.has("bia"));\n'
+                  '    print(nomes.remove("ana"));\n'
+                  '    print(len(nomes), nomes.key_at(0), nomes.value_at(0));\n'
+                  '    let formas = new HashMap<String, Forma>(); formas.set("q", new Quadrado(3.0));\n'
+                  '    print(formas.get("q").area());\n'
+                  '}\n',
+                  '9 2 0 true true false 8\n2 Ana Souza true\ntrue\n1 bia Beatriz\n9\n')
+
+    def test_print_f64_shortest_decimal(self):
+        self.both('fn main() {\n'
+                  '    print(1.5, 0.1 + 0.2, 1e300, 2.0 / 3.0, 3.0, 5e-324, -0.0);\n'
+                  '    let x: f32 = f32(0.1); print(x);\n'
+                  '    val z = 0.0; print(z / z, 1.0 / z, -1.0 / z);\n'
+                  '    write(2.5, " ", 1e21); print("");\n'
+                  '}\n',
+                  '1.5 0.30000000000000004 1e+300 0.6666666666666666 3 5e-324 -0\n0.10000000149011612\nNaN inf -inf\n2.5 1e+21\n')
+
     def test_concat_interpolation_and_append(self):
         self.both('fn main() {\n'
                   '    val nome = "Ana" + " " + "Silva";\n'

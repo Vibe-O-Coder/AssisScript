@@ -1,5 +1,7 @@
 namespace owned;
 
+import "std/collections.assis";
+
 struct Link<T> { own value:T; own next:Link<T>; }
 
 safe fn element<T>(borrow no:Link<T>,indice:int):borrow(no) T {
@@ -167,4 +169,43 @@ public final class OwnedArray<T> {
         assert(self.count>0);self.count-=1;val index:int=self.count;val capacity:int=self.capacity;
         return array_take::<T>(self.root,index,capacity);
     }
+}
+
+/// Dicionário com chave de texto (copiada para dentro) e valores com dono:
+/// String, classes, traits. É o tipo que `HashMap<String, V>` vira quando V
+/// tem dono; com V escalar o compilador usa collections::StringMap<V>.
+/// Percorra com `for (i in 0..m.size()) { m.key_at(i); m.value_at(i); }`.
+/// remove move a última entrada para o lugar da removida.
+public final class OwnedStringMap<V> {
+    private own index: collections::StringMap<bool>;
+    private own values: OwnedArray<V>;
+    fn init(borrow mut self): void { self.index = new collections::StringMap<bool>(); self.values = new OwnedArray<V>(); }
+    fn size(borrow self): int { return self.values.size(); }
+    fn has(borrow self, borrow key: slice<byte>): bool { return self.index.has(key); }
+    /// Posição da chave (0..size()-1) ou -1.
+    fn position(borrow self, borrow key: slice<byte>): int { return self.index.position(key); }
+    /// Grava o valor da chave; um valor anterior é liberado.
+    fn set(borrow mut self, borrow key: slice<byte>, own value: V): void {
+        val p = self.index.position(key);
+        if (p >= 0) { own old: V = self.values.replace(p, move(value)); return; }
+        self.index.set(key, true);
+        self.values.push(move(value));
+    }
+    /// Valor emprestado da chave; ausente encerra com erro (use has antes).
+    fn get(borrow self, borrow key: slice<byte>): borrow(self) V {
+        val p = self.index.position(key);
+        assert(p >= 0);
+        return self.values.get(p);
+    }
+    /// Remove e libera o valor; false se a chave não existia.
+    fn remove(borrow mut self, borrow key: slice<byte>): bool {
+        val p = self.index.position(key);
+        if (p < 0) { return false; }
+        self.index.remove(key);
+        own old: V = self.values.swap_remove(p);
+        return true;
+    }
+    fn key_at(borrow self, i: int): borrow(self) slice<byte> { return self.index.key_at(i); }
+    fn value_at(borrow self, i: int): borrow(self) V { return self.values.get(i); }
+    fn clear(borrow mut self): void { self.index.clear(); self.values.clear(); }
 }
