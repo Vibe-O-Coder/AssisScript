@@ -72,3 +72,36 @@ mantêm os caminhos anteriores (rotação e stubs frios ficam desligados com
 3. Provar limites de `a[i*n+j]` e hoistar a carga de `_data`/`_length` em
    laços sem chamadas.
 4. Passagem de argumentos em registradores (ABI interna), hoje pela pilha.
+
+## Backend SSA (etapa 1)
+
+`src/ssa.h` é o novo gerador x86_64 (Linux, Windows e macOS x64). Ele lê a IR
+tipada de `backend_ir.h`, nunca a AST, e cobre por enquanto funções cujos
+locais, parâmetros e resultado são `int` ou `bool`: `if`/`while`/`break`/
+`continue`, `&&`/`||` preguiçosos, `if` como valor, chamadas diretas,
+recursão em cauda e `print`. Qualquer outra construção faz a função voltar
+inteira para o gerador acumulador, que continua igual. As duas famílias de
+funções se chamam livremente.
+
+- **Construção SSA** (Braun et al.) direto dos blocos da IR, com dobra de
+  constantes, remoção de phis triviais e de código morto.
+- **Inline antes da alocação de registradores**: funções SSA pequenas (até
+  48 instruções, 3 níveis) são expandidas dentro do chamador.
+- **Alocação linear** sobre RBX, R12–R14 (preservados) e RSI, RDI, R8–R11.
+  Valores vivos através de uma chamada só usam os preservados ou uma vaga do
+  quadro; RAX, RCX e RDX ficam como rascunho.
+- **Argumentos em registradores** entre funções SSA (RDI, RSI, R8–R11). Cada
+  função SSA mantém a entrada antiga pela pilha para o gerador acumulador,
+  ponteiros de função e o início do programa.
+- **Emissão** com comparação fundida ao desvio, rotação de laço e as mesmas
+  checagens frias e motivos de erro (divisão por zero, deslocamento, pilha).
+
+Desligado com `--no-opt`, `--symbols`, `--no-ssa` e nos alvos ARM64/página.
+`ASSIS_SSA_DUMP=1` mostra a SSA alocada; `ASSIS_SSA_REGS=n` reduz os
+registradores para testar vagas no quadro. `tests/test-ssa.py` compara
+programas aleatórios entre SSA, `--no-ssa` e `--no-opt`.
+
+Resultado: fib 5,2x → 3,0x do C `-O2`; as demais cargas usam `Array`,
+objetos ou `f64` e ainda passam pelo gerador antigo. Próximas etapas: métodos
+com `self` em registrador, `Array<int>` com limites içados para fora do laço,
+`f64` em XMM e outros inteiros (`u8`, `u64`, `i32`).
