@@ -1,7 +1,7 @@
 /* Types, parser, resolution and semantic passes, separate from native emission. */
 typedef uint32_t DefId;
 typedef uint32_t TypeId;
-typedef enum { TY_I64,TY_U8,TY_BOOL,TY_STR,TY_VOID,TY_OBJ,TY_NULL,TY_VAR,TY_APPLY,TY_FN,TY_FILE,TY_I8,TY_I16,TY_I32,TY_U16,TY_U32,TY_U64,TY_F32,TY_F64,TY_SLICE } TypeKind;
+typedef enum { TY_I64,TY_U8,TY_BOOL,TY_STR,TY_VOID,TY_OBJ,TY_NULL,TY_VAR,TY_APPLY,TY_FN,TY_FILE,TY_I8,TY_I16,TY_I32,TY_U16,TY_U32,TY_U64,TY_F32,TY_F64,TY_SLICE,TY_INFER } TypeKind;
 typedef struct TypeRef TypeRef;
 typedef struct { TypeKind kind; int depth; char *name; TypeRef *ref; } Type;
 struct TypeRef { DefId definition; Vec arguments,modes; Token *origin; Type *result; bool pure,safe,closure; int result_mode,result_from,receiver_mode; };
@@ -222,7 +222,7 @@ static Node *statement_inner(void){
         if(ownership==2&&accept(T_MUT))ownership=3;
         Token *name=expect(T_ID);n=node(N_LET,name);n->ownership=ownership;
         n->op=t->kind;n->immutable=t->kind==T_VAL||t->kind==T_CONST;
-        expect(':');n->decl=parse_type();expect('=');n->a=expression(1);expect(';');return n;
+        if(accept(':'))n->decl=parse_type();else n->decl=(Type){TY_INFER,0,NULL,NULL};expect('=');n->a=expression(1);expect(';');return n;
     }
     if(accept(T_DEFER)){n=node(N_DEFER,t);expect(T_FREE);Vec a={0};args(&a);if(a.n!=1)error(t,"defer free recebe um argumento");n->a=a.v[0];free(a.v);expect(';');return n;}
     if(accept(T_FOR)){
@@ -700,6 +700,24 @@ static Type check_expr(Node *n){
     n->ty=ty;if(inline_type(ty))n->temp=temporary_value(ty,n->t);check_depth--;return ty;
 }
 enum { FLOW_NORMAL=1,FLOW_RETURN=2,FLOW_BREAK=4,FLOW_CONTINUE=8 };
+/* Local type inference: `let x = 2;`, `own xs = [1, 2];`. The initializer is
+ * checked once without context; an array literal takes its element type from
+ * the first item. The inferred type then goes through the normal let checks. */
+static Type infer_let_type(Node *n){
+    Node *init=n->a;
+    if(init->kind==N_ARRAY){
+        if(!init->items.n)error(n->t,"não é possível inferir o tipo de [] vazio; escreva %s: Array<T>",n->t->text);
+        Node *first=init->items.v[0];Type element=check_expr(first);
+        if(equal_type(element,type_null)||equal_type(element,type_void))error(first->t,"não é possível inferir o tipo do elemento; escreva %s: Array<T>",n->t->text);
+        Type array=collection_type(element,type_void,false,n->t);Collection *c=collection_of(array);
+        if(!c->instance)error(n->t,"Array<%s> não aparece em nenhuma declaração; escreva %s: Array<%s> = [...]",type_name(element),n->t->text,type_name(element));
+        return array;
+    }
+    Type t=check_expr(init);
+    if(equal_type(t,type_null))error(n->t,"não é possível inferir o tipo de null; escreva %s: Tipo",n->t->text);
+    if(equal_type(t,type_void))error(n->t,"expressão sem valor não pode inicializar %s",n->t->text);
+    return t;
+}
 static int check_statement(Node *n,bool scoped){
     if(++check_depth>MAX_NEST)error(n->t,"bloco aninhado demais");
     if(checking->pure&&(n->kind==N_PRINT||n->kind==N_FREE||n->kind==N_DEFER||n->kind==N_UNSAFE))error(n->t,"efeito não permitido em pure: %s",n->t->text);
@@ -729,12 +747,14 @@ static int check_statement(Node *n,bool scoped){
         if(scoped){bindings.n=old;scope_start=previous;}break;
     }
     case N_LET:{
+        bool inferred=n->decl.kind==TY_INFER;
+        if(inferred)n->decl=infer_let_type(n);
         valid_type(n->decl,n->t,false);
         if(n->op==T_CONST){
             if(!constant_type(n->decl))error(n->t,"const aceita números, bool ou texto estático");
             expand_constant_names(n->a,true);
         }
-        Type value=expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
+        Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
         if(n->immutable&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
         if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;

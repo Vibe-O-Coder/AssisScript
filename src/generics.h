@@ -150,6 +150,13 @@ static void resolve_node(Node *n,Function *f){
     Vec arguments=f->type_args;
     if(f->owner&&f->owner->generic){parameters=f->owner->generic->type_params;arguments=f->owner->type_args;}
     if(n->kind==N_NEW&&n->decl.kind==TY_OBJ&&!n->decl.ref&&!find_class(n->decl.name)&&!find_generic_class(n->decl.name))error(n->t,"classe inexistente para new: %s",n->decl.name);
+    if(n->kind==N_LET&&n->decl.kind==TY_INFER&&n->a&&n->a->kind==N_ARRAY&&n->a->items.n){
+        /* `let xs = [1, 2]`: literal elements fix the Array<T> before collections are instantiated. */
+        Node *first=n->a->items.v[0];
+        if(first->kind==N_INT)n->decl=collection_type(first->t->kind==T_CHAR?type_u8:first->t->kind==T_REAL?(Type){TY_F64,0,NULL,NULL}:type_i64,type_void,false,n->t);
+        else if(first->kind==N_BOOL)n->decl=collection_type(type_bool,type_void,false,n->t);
+        else if(first->kind==N_STR)n->decl=collection_type(type_str,type_void,false,n->t);
+    }
     if(n->kind==N_LET||n->kind==N_NEW||n->kind==N_IS||n->kind==N_CAST||(n->kind==N_BUILTIN&&(n->op==T_BUFFER||n->op==T_TRY_BUFFER)))n->decl=resolve_type(n->decl,parameters,arguments,n->t);
     if(n->kind==N_NAME&&n->specialized){
         Function *generic=find_generic_function(n->t->text);
