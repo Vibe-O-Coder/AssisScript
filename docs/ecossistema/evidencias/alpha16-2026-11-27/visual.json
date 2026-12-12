@@ -1,0 +1,224 @@
+{
+  "source": "native GDI client raster from test-only provider",
+  "desktop_capture": false,
+  "compiler_sha256": "197406b1dd159ed78636f1e20fa45713a46a803d7b3404416a56da6517083e09",
+  "provider_sha256": "0c1afa2ee2b873db808abb6cafecdcefe61410edd8a6758bb468fb4f61f116d9",
+  "worker_sha256": "4f40236383c49ab3011dfaeb57b4a9f39035716b8b746aaea3e07afdf4961eaf",
+  "skipped": [],
+  "native_runs": {
+    "optimized": {
+      "reading": {
+        "stdout": "FRAME WORKER WINDOW 2 11",
+        "stderr": "",
+        "sha256": "31f0e842570cb7e750b6e80aea6490f481323464f56e68ae40cb8699167d3c98"
+      },
+      "panels": {
+        "stdout": "MOTION FRAME 2 10",
+        "stderr": "",
+        "sha256": "79af8b88e2e160d203603fa31904e0a731644de428ba878e54a0c2b157341351"
+      },
+      "forms": {
+        "stdout": "FORMS WINDOW 3 1",
+        "stderr": "",
+        "sha256": "debdcc70b2d19097fbe6210460eb006de21c478973db6f9a815d32a588d3046c"
+      },
+      "editing": {
+        "stdout": "EDITABLE FORM 4",
+        "stderr": "",
+        "sha256": "b2e5305abf3e071ebecb843138f444e890c5ead7387a8f715df3848416b18770"
+      },
+      "standalone": {
+        "stdout": "READING FRAME 2 6",
+        "stderr": "",
+        "sha256": "03f5f1c9c0d76fd9d8a86a25d744ff934536547771eded2216e172cff5b7e61c"
+      },
+      "catalog": {
+        "stdout": "HTML WINDOW 2 9",
+        "stderr": "",
+        "sha256": "6dfea056d81ef4f3eead10b87f5cae91e0be3299daccd2d49e1704c2a6b2dc5e"
+      }
+    },
+    "reference": {
+      "reading": {
+        "stdout": "FRAME WORKER WINDOW 2 11",
+        "stderr": "",
+        "sha256": "3cc3b5a30abae71559500131a4ca815f53d5da3fade15b39fa989fabb842577c"
+      },
+      "panels": {
+        "stdout": "MOTION FRAME 2 10",
+        "stderr": "",
+        "sha256": "837b622d9992df1e1766de70b44128c76167789f71b02d4f31637b2aae575dde"
+      },
+      "forms": {
+        "stdout": "FORMS WINDOW 3 1",
+        "stderr": "",
+        "sha256": "19c2a7ada509944e49c1bbe595738509fefd9c6015a68a9ccd8da80c83d27418"
+      },
+      "editing": {
+        "stdout": "EDITABLE FORM 4",
+        "stderr": "",
+        "sha256": "a9dfc2fd80d46d43276a8b1f6cf62d1e044f2e50e941306dbc03d564a0d4308a"
+      },
+      "standalone": {
+        "stdout": "READING FRAME 2 6",
+        "stderr": "",
+        "sha256": "f45ac1d88af2c0f6e419f133bd957297847501355a40eeb659ebd6501d1b9e1e"
+      },
+      "catalog": {
+        "stdout": "HTML WINDOW 2 9",
+        "stderr": "",
+        "sha256": "dc98eb8a4ff39aecc86b30499bbbefd7aeadace6232c4a3458652c4d769bbc87"
+      }
+    }
+  },
+  "artifacts": {
+    "reading-100.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "3cbd029d9dfee79d0843d2af62d97d9c20fc24df6dba80b3048d6b4c4306ccbc"
+    },
+    "reading-counter.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "b757fbab3f61925e0c8204a5f6cc49137dc5e3f4f74587ddbf04edca662b7f60"
+    },
+    "reading-200.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "efb754478e29cc5f0aa3f519ab08c5d0d479b382651642538b91ed84464f6353"
+    },
+    "panels-initial.png": {
+      "width": 600,
+      "height": 360,
+      "sha256": "c07a3fe01ae5eaa8bf1cfd153b12dce200c2390d987fa7931b1a0f88e2d8ee6a"
+    },
+    "panels-moved.png": {
+      "width": 600,
+      "height": 360,
+      "sha256": "54067ac128973a801afabfe93e6525c148e42df46f1fa5699fed5580dc4df024"
+    },
+    "forms-unchecked.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "a49e974efd115f57660cb4f024b0a7e340fb5e166d8eba680fefb2bc63360e30"
+    },
+    "forms-checked.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "7fbda097a331e142a21e86a06eeea494c73ca89331d91c907c226178ee060112"
+    },
+    "forms-200.png": {
+      "width": 620,
+      "height": 360,
+      "sha256": "833036b33afa3a580e5c50bac21b676b750bfdb116a2abe8d5e95ca7e11f2dc1"
+    },
+    "editing-initial.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "bd4fdb0d615b6dbcf614e95d40c45561018a1726f373eb9b03b529e83fe9f8bc"
+    },
+    "editing-200.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7d1bdc8d0e18c69083825d16c8c9b5d093e28aebcb3ec30821894780c2b43f78"
+    },
+    "editing-drag.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "5e5fc2124e236b4750d447a62552888c0499d0dba2cbc349c5534eb8c0f13283"
+    },
+    "editing-preview.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7a749ac0bef8437f5021ac394b415587bded174e2e5ede30a05bdb627b835632"
+    },
+    "editing-cancelled.png": {
+      "width": 640,
+      "height": 400,
+      "sha256": "7d1bdc8d0e18c69083825d16c8c9b5d093e28aebcb3ec30821894780c2b43f78"
+    },
+    "standalone-100.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "700169bfbe951cda1ed1af3cc3da3a825ed253806619e4bc5f9815be9fcf755c"
+    },
+    "standalone-200.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "176b7265b6fb7d9e71cccffa1cf52aca29cbdef87148dfc613ae9d8adbab3afb"
+    },
+    "html-imported.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "b81816bb70174dda1fb05ffd63c4cae72fb382fe85d325f615622dc5b61382c7"
+    },
+    "html-fragment.png": {
+      "width": 640,
+      "height": 420,
+      "sha256": "da482205e5ff9f532c71cc39f6a766300a33ef90e4ef3a257eb1aa5b85c1da40"
+    }
+  },
+  "difference_boxes": {
+    "panels": [
+      16,
+      16,
+      236,
+      209
+    ],
+    "checkbox": [
+      24,
+      105,
+      46,
+      127
+    ],
+    "form_zoom": [
+      0,
+      29,
+      620,
+      351
+    ],
+    "edit_zoom": [
+      0,
+      30,
+      640,
+      391
+    ],
+    "reading_zoom": [
+      0,
+      20,
+      640,
+      420
+    ],
+    "edit_drag": [
+      0,
+      140,
+      640,
+      391
+    ],
+    "edit_preview": [
+      24,
+      140,
+      616,
+      185
+    ],
+    "html_fragment": [
+      20,
+      0,
+      236,
+      396
+    ],
+    "counter": [
+      87,
+      398,
+      99,
+      409
+    ],
+    "zoom": [
+      20,
+      20,
+      620,
+      409
+    ]
+  },
+  "byte_identical_modes": true
+}

@@ -1,0 +1,17 @@
+{
+  "execution": "qemu-aarch64 Linux user-mode on WSL2 x64",
+  "version": "AssisScript 3.3.0-alpha.17 (nativo, Linux ARM64)",
+  "compilerSha256": "983a437fd14aab9079791420116f4aeb6464adab5a223757ac493a1d6fbac420",
+  "programSha256": "0ca88033b45ff90c30c927e31d1066e335d9d3e63dfa735f1c291c3077a95aa4",
+  "asixSha256": "24228cdfdaf10a052527586267fec2ff90600daf7150657de27ed647c55abefc",
+  "asisSha256": "9e83809142c422b81ab85a8c13986f00e77e23eaa94af94f0b5bef18c7f5459c",
+  "checks": [
+    "native-format compiler version",
+    "arm64 compile",
+    "migrate-segmented",
+    "query-segmented",
+    "migrate-local",
+    "query",
+    "snapshot byte equality"
+  ]
+}

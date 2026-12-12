@@ -1,0 +1,181 @@
+{
+  "format": "AssisScript-link-audit-v1",
+  "platform": "posix",
+  "auditToolSha256": "f0af7dae9c1a1fcb8c60dc733665609724941fbe315a8d71c5d5063645bd9988",
+  "compiler": {
+    "version": "x86_64-linux-gnu-gcc-13 (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0",
+    "target": "x86_64-linux-gnu",
+    "sha256": "1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26"
+  },
+  "sourceHashes": {
+    "src/arm64_emit.h": "2bc2e8710eca7950bb2b876c13b88755deb619bd8d515821c40b705f7b565cbc",
+    "src/assisc.c": "e7a88d9813f4a7fe7e2ac42893a0e71b477aef34db781fcafe2ec5815e69bd2e",
+    "src/backend_emit.h": "7bc608866fec74e5e42d32348d9ad1da22afd25c1cab1f09693faf78834af4b9",
+    "src/backend_ir.h": "3efbc9e271eb8ff452b86a62f2228c5f4f537b52f4fb93cc973e973e1cbfdeaa",
+    "src/collections.h": "905c4242cba5c3ba08e066f89574f5c0391f4226d8ab58539587c07025f2d1cf",
+    "src/debug_info.h": "ed8249fbda79302b92fa6fbfeedb3f031500913209153bf59b9df1df8a340f9c",
+    "src/devtools.h": "503cf4cbaf3a302227404e1eabeab606e456825ebe14b1dc30e5d32bf8e9c6c2",
+    "src/elf_format.h": "8aa29e334756432f62b458f411bd16dd29d86da6f2746814c3309b1d2c910322",
+    "src/expression_emit.h": "acf8fc3e2aa9583667db3d2c67a6dfbd3d5c3c81f63062e09968f33c64eaf830",
+    "src/expression_ir.h": "6bdc26bfd75bc61fd621f33ac3831c4ac87bddba2095d94d8976be43d9f46cd4",
+    "src/ffi_elf.h": "bcb9e1d4c3ceabae15d798ff64f41dd60afd1480765c4e4a352bf06928ce50ea",
+    "src/ffi_emit.h": "010053ca3165871397b5004ac50ca99c869ddd2d2a811d699d8fa1823dc187a8",
+    "src/frontend.h": "779dfe237513501817ff76909b687ab781362e58aa2001c68b800880fa02d820",
+    "src/generics.h": "101a6d09e61bd0b240918bb906252498348f00e9b252f77207a7ebeffdd84069",
+    "src/icon_blob.h": "4c52392780110640152fa702b9447f8403e9bfa4e40b468b4cbe2ca5711a90c5",
+    "src/icon_icns.h": "ba42070a47ae1c6034769bd82cfbdce1c2353a466efe7c51fc52f98aed2fe636",
+    "src/install_files.inc": "e31b343d91251c73f781dda26d92eaa666650a93cc74dd92cc609583eb13efc7",
+    "src/install_optional.inc": "390a94ceef3e6fe123e6481d2d132f1f4dd819a0d5cb11945ddebc33b7bd29e8",
+    "src/ir.h": "d9414d74afa95620f5f703dd908bfc8ceca6a59f8eb7f41b7e551c12f9fc03c0",
+    "src/lexer.h": "9b502b5ebfaaf130e3ca3e94e19a57ea46031a17d229a91bd26de53a1faf6d96",
+    "src/macho_writer.h": "789a9fa959c1b936e60025e7f90cc03f82237fb3b83e4be0ce34e50666761c7c",
+    "src/modules.h": "84662a3c9d41125ceedd2e0c665df48f935667c76903e0df491cb6e723f56a4e",
+    "src/namespaces.h": "7f31c7828c09c20e36da673ec408768f69447248e5c8acb7be9f62cf0c6afed1",
+    "src/numeric.h": "a6264e101ddeff3ff503cb8e601365988c5df0cbc44baa85cc85464fa65f4feb",
+    "src/numeric_emit.h": "90d9991939841fbadb2048a3f913b5d654c6c65f720d6a72a8847a05550594ba",
+    "src/ownership.h": "4a3148f4fba02cdecc74a750399f0bd1947dcdcf0b64830f62e88836c145e1b1",
+    "src/packages.h": "e372900c7befe0ee8d812c17a5f05cfb56e63a78589facd626f928abc488eb32",
+    "src/pe_writer.h": "1426b3a2104dc2555ed05a3ae1ce8b1a875cc2d5b49c3d70c60b2e0d92f2463e",
+    "src/ranges.h": "b3291ef9ad5c641fbf46f443cf270759842f5d823c329438d5fbd013da5b42ca",
+    "src/registers.h": "be284d42de984addf242ec0f45cde57f638d5c94dd509749d33458530502e678",
+    "src/runtime.S": "9cb1371662938ad7acfdacf2029d438d9ae580c437b26f2a9c5c5b0fa4ce2f70",
+    "src/runtime_arm64.c": "aaca6a58d08fc4f0a1b090e0b773efa25155a0b01f54fa358e22a3d412961d00",
+    "src/runtime_arm64_linux.h": "b7e59e6ac55201842364c70cebb67dc45e2ffad0a4db334fcb5e12fc1c625e00",
+    "src/runtime_arm64_macos.h": "adeb1efbaf723b3b7cea2c5b7a99a163a549bef40376005708312ebbe472377a",
+    "src/runtime_blob.h": "e398ba9c1a4cce091b4f350ed4c10005dc3aa6091d19aab461bdbb0f61092bda",
+    "src/runtime_files.inc": "64a20a5ec8db2ffd3fe0e3d0414574c2ffd4d71d507acd7422d3b0b618943e43",
+    "src/runtime_io.inc": "012bba759ce7516082c3da327c03e0db9cd31d3b61d37123b7b4dfa7b9afeaa9",
+    "src/runtime_macos.S": "1ebf175ebcd4ca4f3eca42bf74e09fc739c4ae5ade2275f3588c9b955418470b",
+    "src/runtime_macos_blob.h": "5a3e41af86d491aad8fe79e2de89dee06d58b00f89f8a8bfa880bd509ed15474",
+    "src/runtime_memory.inc": "3ea9ff21a662e587f05a499ff82f9be5d8b8efb6763f6b5d92bd9704e6af067a",
+    "src/runtime_numeric.inc": "f17f1bcc70b1634cb8714882ee648bd0f904262041fc4bd383f105cf84606cb2",
+    "src/runtime_system.inc": "254389a232be341125fd55ab0023c5499fbbdbfb191ea8e6ba1c4b32c59b97e5",
+    "src/runtime_win.S": "7b5cfdb4c0019a050534a4cb2da4a92f09a39b93444e4eb24fcb4e09c8e3f861",
+    "src/runtime_win_blob.h": "59de03b24d1dea77f0aa6d1277d4519f849536b33f1d6354edc9743b32eefb10",
+    "src/safety.h": "8edc1b728efa0a31340f231e1f6117d13edcea42fdfee1a536ae2354bcf22b22",
+    "src/sha256.h": "db32be4734bdc0d90a82ca8f0654fbf9b16159baa1538da416558f941614230b",
+    "src/version.h": "7000caab95cfacf0fe3f728266c324291370e3f9532b7b8ef62db8dcb20a166f",
+    "src/windows_setup.c": "7f72e0a53467d2e528cef728860f7cde759c8d296a79e2ac66fc062a8be181c9"
+  },
+  "assetHashes": {
+    "assets/IDENTIDADE-V1.json": "64fd0c3469bde3b9263b497ce0ca91a67e5c2be6c737bd6c8b7556060a9b5d7f",
+    "assets/compiled.icns": "cc97eddf3e01f4f81e0e6220e7cb2b7d0456c04048f5f34943830af200037864",
+    "assets/compiled.ico": "45211afc931a7912f202e671d764ba35932051194aa6a5712062286cbf7a6fdc",
+    "assets/compiled.png": "f380b436fa56fc3cfdb6de0c3822e56c84d1ec8bd4287e8e1c87a3653e351747",
+    "assets/compiler.rc": "51d02a679cf9cb036b925198d03a2f648068d2be6671366ac233abca46be57f4",
+    "assets/installer.rc": "5840c30410ba61ba1761ba97e6c6bbb3d094af8f3446a1e149f3a5006d0a121a",
+    "assets/source.icns": "69eda356ccb6929a6f745d0fe3499a6da1dc1eb8849d6c6d2a8c96a1aadc63c8",
+    "assets/source.ico": "9e03cb1e04c8e1d3ad4331483ded3a538b25d59635bc671376802c7b720fd329",
+    "assets/source.png": "73837cedaa62d6beeef626b5b68af18dcd294ede5e09858b5ada48bc7d474a55"
+  },
+  "binaries": [
+    {
+      "path": "bin/assis",
+      "source": "src/assisc.c",
+      "sourceObjectSha256": "53b94a79d96a53812075884089c251c6aca8065bc96f80b0d262e61cc43e4317",
+      "sha256": "683804bb2d8685847bd0f635ea21b0df0f153a9cd976b68e474c7650e0a2e4f9",
+      "identicalToRelease": true,
+      "flags": [
+        "-O2",
+        "-std=c11",
+        "-Wall",
+        "-Wextra",
+        "-Wpedantic",
+        "-Wno-misleading-indentation",
+        "-s"
+      ],
+      "projectResourceObjects": [],
+      "linkLibraries": [],
+      "systemImports": [
+        "libc.so.6"
+      ],
+      "inputs": [
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+          "sha256": "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/Scrt1.o",
+          "sha256": "9438d15c4bac893a0e3aad2c2c86ccbceb59d5872bd07101949f237ee1c92a8b",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/crti.o",
+          "sha256": "077ccb6c68db1794da3ee262c4a16a3c6f8e902845dd0829110ad4b7065e5aa3",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/crtn.o",
+          "sha256": "a2266079f95b84ccc2162ebbf279bcd78858a748aa1882e0bdb912316c76a58f",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libc.so",
+          "sha256": "fe2a4ce2930fc6b3966aa987fae808375446c8d3823b8c21792e991aad9c75df",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libgcc_s.so.1",
+          "sha256": "d93224d2b0dab4247598be683adca02f5cf00586f99c187579cd7e92058fb7cb",
+          "licenseGroup": "GCC runtime / GPL-3.0 with GCC Runtime Library Exception",
+          "package": "libgcc-s1:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o",
+          "sha256": "667ff5f1edc931d44d1f2bb44d313907aa274bcc207c0beff71a398335f0d29f",
+          "licenseGroup": "GCC runtime / GPL-3.0 with GCC Runtime Library Exception",
+          "package": "libgcc-13-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o",
+          "sha256": "9c8b2caad195193301ef072895dc89bea1d23371d4c19accd821debe27773063",
+          "licenseGroup": "GCC runtime / GPL-3.0 with GCC Runtime Library Exception",
+          "package": "libgcc-13-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a",
+          "sha256": "d9376c55f97863a4e5fbb6c6beca2591b319bf786f3a7ca56da8964c5662171f",
+          "licenseGroup": "GCC runtime / GPL-3.0 with GCC Runtime Library Exception",
+          "package": "libgcc-13-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so",
+          "sha256": "69a56a9993b7729b29b274e65016031c81f2397f176ed5ad44d59bd50425e0bd",
+          "licenseGroup": "GCC runtime / GPL-3.0 with GCC Runtime Library Exception",
+          "package": "libgcc-13-dev:amd64",
+          "members": []
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libc_nonshared.a",
+          "sha256": "3341391290ddd596521a61152b4e2612f4625cc85f737d875b918f6cfb2b2786",
+          "licenseGroup": "GNU C Library / LGPL-2.1-or-later and component notices",
+          "package": "libc6-dev:amd64",
+          "members": []
+        }
+      ],
+      "syntheticInputs": []
+    }
+  ]
+}

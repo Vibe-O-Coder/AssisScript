@@ -27,6 +27,8 @@ static char *executable_directory(void){
     wchar_t path[32768];DWORD n=GetModuleFileNameW(NULL,path,32768);
     if(!n||n>=32768)fatal("não foi possível localizar o compilador");
     char *utf8=utf8_path(path),*dir=path_directory(utf8);free(utf8);return dir;
+#elif defined(__APPLE__)
+    char path[PATH_MAX];uint32_t size=sizeof(path);if(_NSGetExecutablePath(path,&size))fatal("caminho do compilador excedido");char *full=absolute_path(path),*dir=path_directory(full);free(full);return dir;
 #else
     char path[PATH_MAX];ssize_t n=readlink("/proc/self/exe",path,sizeof(path)-1);
     if(n<0||(size_t)n>=sizeof(path)-1)fatal("não foi possível localizar o compilador");path[n]=0;return path_directory(path);
@@ -58,6 +60,10 @@ static void package_import_boundary(Token *t,const char *path);
 static void package_alias_boundary(Token *t,const char *original,const char *alias);
 static char *resolve_module(Token *where){
     if(!where->len||strlen(where->str)!=where->len)error(where,"caminho de importação vazio ou contém byte nulo");
+    if(page_compile_worker){
+        if(!same(where->str,"std/page.assis"))error(where,"page-compile-worker: somente std/page.assis embutido");
+        return copy("std/page.assis",14);
+    }
     const char *name=where->str;char *package=resolve_package(where,name);if(package)return package;
     char *dir=path_directory(where->file->path),*found=module_candidate(dir,name);free(dir);
     if(found){package_import_boundary(where,found);return found;}
@@ -76,10 +82,20 @@ static char *resolve_module(Token *where){
     error(where,"módulo não encontrado: %s (use caminho relativo, -I ou ASSIS_PATH)",name);
 }
 static char *read_module_text(const char *path,bool from_stdin){
+    if(page_compile_worker){
+        const char *input=same(path,"page.assis")?page_stream_source:page_stream_sdk;
+        size_t n=strlen(input);source_bytes+=n;
+        if(source_bytes>65536)fatal("page-asv2: fonte e SDK excedem 64 KiB");
+        last_source_digest=source_sha256((const unsigned char*)input,n);
+        char *text=copy(input,n);
+        if(n>=3&&(unsigned char)text[0]==0xef&&(unsigned char)text[1]==0xbb&&(unsigned char)text[2]==0xbf)memmove(text,text+3,n-2);
+        return text;
+    }
     FILE *f=from_stdin?stdin:fopen(overlay_path(path),"rb");if(!f)fatal("não foi possível ler %s: %s",path,strerror(errno));
     size_t n=0,cap=4096;char *text=mem(cap+1);
     for(;;){
         size_t got=fread(text+n,1,cap-n,f);n+=got;
+        if(target_page&&(n>65536||source_bytes>65536-n)){if(!from_stdin)fclose(f);fatal("page-asv2: fonte excede 64 KiB");}
         if(n>MAX_SOURCE){if(!from_stdin)fclose(f);fatal("arquivo maior que o limite de 16 MiB");}
         if(n<cap){if(ferror(f))fatal("erro ao ler %s",path);break;}
         cap=cap>MAX_SOURCE/2?MAX_SOURCE+1:cap*2;text=realloc(text,cap+1);if(!text)fatal("memória insuficiente");
@@ -92,16 +108,18 @@ static char *read_module_text(const char *path,bool from_stdin){
     return text;
 }
 static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,int depth){
+    if(target_page&&depth>16)error(where,"page-asv2: limite de 16 módulos");
     if(depth>128)error(where,"importação aninhada demais");
-    char *absolute=absolute_path(path);
+    char *absolute=page_compile_worker?copy(path,strlen(path)):absolute_path(path);
     for(int i=0;i<source_files.n;i++){
         SourceFile *old=source_files.v[i];
-        if(same(old->path,absolute)||same_file(old->path,absolute)){
+        if(same(old->path,absolute)||(!page_compile_worker&&same_file(old->path,absolute))){
             if(old->state==1)error(where,"ciclo de importação detectado: %s",old->path);
             package_alias_boundary(where,old->path,absolute);
             if(!same(old->path,absolute)){
                 bool seen=false;for(int j=0;j<source_aliases.n;j++)if(same(((SourceAlias*)source_aliases.v[j])->path,absolute))seen=true;
                 if(!seen){
+                    if(target_page&&source_files.n+source_aliases.n>=16)error(where,"page-asv2: limite de 16 módulos/aliases");
                     if(source_files.n+source_aliases.n>=1024)error(where,"limite de 1024 módulos/aliases excedido");
                     SourceAlias *alias=mem(sizeof(*alias));alias->path=absolute;alias->digest=old->digest;push(&source_aliases,alias);return;
                 }
@@ -109,22 +127,19 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
             free(absolute);return;
         }
     }
+    if(target_page&&source_files.n+source_aliases.n>=16)error(where,"page-asv2: limite de 16 módulos");
     if(source_files.n+source_aliases.n>=1024)error(where,"limite de 1024 módulos excedido");
     SourceFile *file=mem(sizeof(*file));file->path=absolute;file->text=read_module_text(absolute,from_stdin);file->digest=last_source_digest;file->state=1;push(&source_files,file);
     Vec previous=tokens;SourceFile *previous_file=current_source;
     current_source=file;filename=file->path;source=file->text;tokens=(Vec){0};lex();Vec raw=tokens;tokens=previous;
-    int braces=0;size_t pathlen=strlen(path);bool package=pathlen>=7&&same(path+pathlen-7,".pillow");
+    int braces=0;
     for(int i=0;i<raw.n-1;i++){
         Token *t=raw.v[i];
-        if((t->kind==T_YURI||t->kind==T_BODY)&&braces==0){
-            char *resolved=resolve_module(t);load_module(resolved,t,false,out,depth+1);free(resolved);
-            if(((Token*)raw.v[i+1])->kind==';')i++;
-            Token *next=raw.v[i+1];if(next->kind!=T_EOF&&next->line==t->line)error(next,"diretiva deve ocupar uma linha própria");
-        }else if(t->kind==T_IMPORT&&braces==0&&!package){
-            Token *name=raw.v[++i];if(name->kind!=T_STR)error(name,"importa exige um caminho entre aspas");
-            Token *end=raw.v[++i];if(end->kind!=';')error(end,"esperado ; após importa");
+        if(t->kind==T_IMPORT&&braces==0){
+            Token *name=raw.v[++i];if(name->kind!=T_STR)error(name,"import exige um caminho entre aspas");
+            Token *end=raw.v[++i];if(end->kind!=';')error(end,"esperado ; após import");
             char *resolved=resolve_module(name);load_module(resolved,name,false,out,depth+1);free(resolved);
-        }else{if(package)error(t,"pacote .pillow aceita somente #yuri e #body");push(out,t);if(t->kind=='{')braces++;else if(t->kind=='}')braces--;}
+        }else{push(out,t);if(t->kind=='{')braces++;else if(t->kind=='}')braces--;}
     }
     Token *end=raw.v[raw.n-1];if(depth)end->kind=T_FILE_END;push(out,end);free(raw.v);file->state=2;
     current_source=previous_file?previous_file:file;filename=current_source->path;source=current_source->text;

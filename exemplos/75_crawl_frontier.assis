@@ -1,0 +1,22 @@
+import "std/crawlfrontier.assis";
+
+safe fn main():int {
+    own frontier:crawlfrontier::Frontier=try_new crawlfrontier::Frontier(16,1000);
+    if(frontier==null || !frontier.is_open()){return 4;}
+    assert(frontier.enqueue(utf8("https://Example.test/private#fragment"),0)==1);
+    assert(frontier.enqueue(utf8("https://example.test:443/private"),0)==1);
+    assert(frontier.enqueue(utf8("https://example.test/public"),0)==2);
+    val first:crawlfrontier::Job=frontier.claim(0);
+    borrow policy:slice<byte>=utf8("User-agent: *\nDisallow: /private\n");
+    assert(first.id==1 && frontier.allowed(first,policy,utf8("AssisBot"))==0);
+    assert(frontier.finish(first,0,false));
+    assert(frontier.claim(999).id==0);
+    val next:crawlfrontier::Job=frontier.claim(1000);
+    assert(next.id==2 && frontier.allowed(next,policy,utf8("AssisBot"))==1);
+    assert(frontier.finish(next,1000,true));
+    assert(frontier.claim(1999).id==0);
+    val retry:crawlfrontier::Job=frontier.claim(2000);
+    assert(retry.id==2 && retry.attempt==2);
+    print("CRAWL FRONTIER",frontier.size(),retry.attempt);
+    return 0;
+}

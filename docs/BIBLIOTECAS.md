@@ -1,6 +1,22 @@
-# Bibliotecas e pacotes 3.1
+# Bibliotecas — alpha.14
 
-**Atualização alpha.10:** sintaxe e APIs canônicas em inglês; imports e nomes antigos da stdlib exigem migração. Veja [ENGLISH-API.md](ENGLISH-API.md) e o [handoff atual](HANDOFF-3.3-ALPHA.10.md). As grafias históricas da sintaxe continuam aliases.
+São 28 módulos nos fontes de desenvolvimento, incluindo a [arena geracional](BIBLIOTECA-arena.md), o [pool com orçamento conjunto de buffers](BIBLIOTECA-buffers.md), a [árvore ordenada](BIBLIOTECA-doctree.md), os [documentos candidatos](BIBLIOTECA-documents.md) e a [janela nativa Windows](BIBLIOTECA-window.md). O provider da janela é opcional e ainda exige build separado; os pacotes anteriores não o contêm.
+O [Reader HTDL](BIBLIOTECA-reader.md) acrescenta seleção/cópia de leitura, zoom 100/200% e projeção MSAA Windows; não foi promovido a release.
+O [pagereader](BIBLIOTECA-pagereader.md) prepara Reader e worker ASV2 juntos,
+encaminha ativações nativas ao SDK e preserva leitura/rollback após falha.
+O caminho recomendado para novos programas é unicode, own/borrow
+e slices. A revisão acrescenta random, o builder Unicode, sort safe e
+owned::OwnedArray de recursos Move. Consulte [o manual atual](LINGUAGEM.md).
+As atualizações abaixo preservam a história dos contratos anteriores.
+
+
+**Atualização alpha.13:** closures e variantes Move próprias usam o [novo contrato](CAPTURAS-E-VARIANTES-MOVE.md). As limitações históricas abaixo sobre sua ausência foram superadas; demais limites permanecem.
+
+**Atualização alpha.12:** 19 bibliotecas. [net](BIBLIOTECA-net.md) acrescenta HTTP(S) com polling/cancelamento; [safe é o padrão](SAFE-DEFAULT.md). As atualizações abaixo são históricas.
+
+**Atualização alpha.11:** ABI C escalar, callbacks e recursos externos documentados em [FFI-C.md](FFI-C.md). Novos módulos opcionais [http](BIBLIOTECA-http.md) e [process](BIBLIOTECA-process.md), totalizando 18 bibliotecas. O texto seguinte é histórico quando descreve a ausência de FFI/B/C.
+
+**Atualização alpha.10:** sintaxe e APIs canônicas em inglês; imports e nomes antigos da stdlib exigem migração. Veja [ENGLISH-API.md](ENGLISH-API.md) e o [handoff atual](HANDOFF-3.3-ALPHA.10.md). A alpha.14 removeu as grafias históricas; consulte o manual atual.
 
 **Atualização alpha.9:** [Recursos/fatias e backend](RECURSOS-E-FATIAS.md) complementam os contratos abaixo: classes gerenciadas com receptor, slice<T>, texto UTF-8 com comprimento, vtable com drop e ELF PIE. [Handoff atual](HANDOFF-3.3-ALPHA.9.md).
 
@@ -11,8 +27,8 @@ Alpha.6: algoritmos acrescenta map_own/filter_own/fold_borrow com contratos gere
 ## Inclusão de fontes
 
 ```assis
-#yuri <std/math.assis>
-#yuri <bibliotecas/geometria.assis>
+import "std/math.assis";
+import "bibliotecas/geometria.assis";
 ```
 
 `#yuri` exige `<...>` e extensão .assis. Cada diretiva ocupa uma linha própria; um ponto e vírgula final é opcional. A busca começa na pasta do arquivo importador, depois usa `-I`, `ASSIS_PATH` e os caminhos padrão de `std/`. Bibliotecas são fontes compilados e incorporados ao executável; não são carregadas em tempo de execução.
@@ -21,15 +37,15 @@ Alpha.6: algoritmos acrescenta map_own/filter_own/fold_borrow com contratos gere
 
 ```assis
 // assis.assis
-#body src.pillow
+import "src.pillow";
 ```
 
 O arquivo src.pillow pode conter:
 
 ```assis
-#yuri <src/modelos.assis>
-#yuri <src/calculos.assis>
-#body dependencias.pillow
+import "src/modelos.assis";
+import "src/calculos.assis";
+import "dependencias.pillow";
 ```
 
 O sufixo .pillow é obrigatório. O manifesto aceita somente #yuri, #body e comentários. Caminhos dentro dele são relativos ao próprio manifesto. Um caminho pontuado como `#body meu.pacote.pillow` tenta primeiro o arquivo literal e depois `meu/pacote.pillow`. Não há download, resolução de versões ou namespaces; todos os símbolos públicos compartilham o mesmo espaço global.
@@ -44,7 +60,7 @@ Fontes repetidos são incluídos uma única vez, inclusive se referenciados por 
 | --- | --- |
 | `std/math.assis` | `min`, `max`, `clamp`, `abs` |
 | `std/strings.assis` | `starts_with`, `ends_with`, `contains` |
-| `std/memory.assis` | `fill`, `copy` |
+| `std/memory.assis` | `ByteBuffer` com reserva recuperável e limite de payload; `fill`, `copy` legados |
 | `std/errors.assis` | `IntResult`, `checked_add`, `checked_div`, `error_message` |
 | `std/convert.assis` | `parse_int`, `int_to_string` |
 | `std/algorithms.assis` (opcional) | Heapsort, busca binária, deduplicação |
@@ -58,6 +74,7 @@ O instalador inclui as cinco obrigatórias em todos os perfis. Por padrão insta
 - [Matemática](BIBLIOTECA-matematica.md)
 - [Texto, busca KMP e Texto proprietário](BIBLIOTECA-texto.md)
 - [Memória](BIBLIOTECA-memoria.md)
+- [Buffers com orçamento compartilhado](BIBLIOTECA-buffers.md)
 - [Erros e resultados](BIBLIOTECA-erros.md)
 - [Conversões](BIBLIOTECA-conversoes.md)
 - [Algoritmos](BIBLIOTECA-algoritmos.md)
@@ -74,7 +91,7 @@ Array<T> e HashMap<K, V> são intrínsecos e não exigem importação. As funç�
 /// Retorna x*x + y*y sem extrair raiz, com overflow modular de 64 bits.
 /// @param codepoint Referência válida a Ponto.
 /// @return Quadrado da distância à origem.
-assis distancia_quadrada(codepoint: Ponto): int {
+fn distancia_quadrada(codepoint: Ponto): int {
     return codepoint.x * codepoint.x + codepoint.y * codepoint.y;
 }
 ```
@@ -95,3 +112,25 @@ A sintaxe antiga `importa "std/math";` ainda funciona e permite omitir extensão
 - [eventos](BIBLIOTECA-eventos.md): Fila limitada de uma thread com temporizadores e cancelamento.
 
 Há 14 bibliotecas: cinco obrigatórias e nove opcionais. O instalador seleciona dependências opcionais automaticamente (`log` inclui `cli`). Todas continuam locais e só entram no programa ao importar.
+
+## Continuação do ecossistema — 02/11/2026
+
+O catálogo atual contém cinco bibliotecas obrigatórias e 29 opcionais.
+[page](BIBLIOTECA-page.md) oferece o SDK escalar htdl_v1/read-only-1;
+[pagehost](BIBLIOTECA-pagehost.md) integra ASV2/projeção HTDL/eventos e
+escalonamento cooperativo local. São perfis experimentais, sem sandbox do OS.
+`--with page,pagehost` seleciona suas dependências. Os números das seções
+anteriores descrevem suas respectivas versões históricas.
+
+[pagewire](BIBLIOTECA-pagewire.md) e [pageworker](BIBLIOTECA-pageworker.md)
+acrescentam ASIP/1, supervisão e navegação transacional em processo separado.
+`--with pageworker` inclui pagewire; worker/provider nativos são construídos
+separadamente no repositório, sem promessa de distribuição binária automática.
+Linux x64 tem restrições nativas delimitadas; Windows exige opt-in local e
+recusa isolamento obrigatório. G2 permanece aberto.
+
+Continuação de apresentação local: catálogo com 34 opcionais e cinco
+obrigatórias. [fluxstyle](BIBLIOTECA-fluxstyle.md),
+[sanscript](BIBLIOTECA-sanscript.md) e [flowpage](BIBLIOTECA-flowpage.md)
+oferecem FS tipado, SSC finito e transações de saídas por página.
+`--with flowpage` inclui o fechamento de dependências do FS.

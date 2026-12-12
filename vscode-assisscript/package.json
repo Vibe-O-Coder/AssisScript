@@ -1,8 +1,8 @@
 {
   "name": "assisscript",
   "displayName": "AssisScript",
-  "description": "IntelliSense, diagnósticos do compilador nativo e tarefas para AssisScript.",
-  "version": "3.3.0-alpha.10",
+  "description": "Linguagem AssisScript no VS Code: explicações com exemplos ao passar o mouse, erros explicados com correções rápidas, modelos de código, guia offline e o compilador nativo incluído.",
+  "version": "3.3.0-alpha.17",
   "publisher": "assisscript-local",
   "engines": {
     "vscode": "^1.85.0"
@@ -14,7 +14,8 @@
   "activationEvents": [
     "onLanguage:assisscript",
     "onTaskType:assisscript",
-    "onLanguage:assisscript-package"
+    "onLanguage:assisscript-package",
+    "onLanguage:htdl"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -53,6 +54,16 @@
           "light": "./icons/source.png",
           "dark": "./icons/source.png"
         }
+      },
+      {
+        "id": "htdl",
+        "aliases": [
+          "HTDL"
+        ],
+        "extensions": [
+          ".htdl"
+        ],
+        "configuration": "./htdl-configuration.json"
       }
     ],
     "grammars": [
@@ -65,6 +76,11 @@
         "language": "assisscript-package",
         "scopeName": "source.pillow",
         "path": "./syntaxes/pillow.tmLanguage.json"
+      },
+      {
+        "language": "htdl",
+        "scopeName": "text.htdl",
+        "path": "./syntaxes/htdl.tmLanguage.json"
       }
     ],
     "snippets": [
@@ -88,11 +104,12 @@
       },
       {
         "command": "assisscript.run",
-        "title": "AssisScript: Compilar e run"
+        "title": "AssisScript: Compilar e executar",
+        "icon": "$(play)"
       },
       {
         "command": "assisscript.documentation",
-        "title": "AssisScript: Abrir documentação da linguagem"
+        "title": "AssisScript: Abrir guia da linguagem"
       },
       {
         "command": "assisscript.icons",
@@ -109,6 +126,10 @@
       {
         "command": "assisscript.doc",
         "title": "AssisScript: Gerar documentação da API"
+      },
+      {
+        "command": "assisscript.openGuide",
+        "title": "AssisScript: Escolher capítulo do guia"
       }
     ],
     "menus": {
@@ -141,7 +162,7 @@
         "assisscript.entryFile": {
           "type": "string",
           "default": "assis.assis",
-          "description": "File de entrada das tarefas, relativo à pasta do projeto.",
+          "description": "Arquivo de entrada das tarefas, relativo à pasta do projeto.",
           "scope": "resource"
         },
         "assisscript.diagnostics": {
@@ -154,7 +175,7 @@
           "type": "number",
           "default": 350,
           "minimum": 100,
-          "description": "Range sem digitação antes da verificação (ms).",
+          "description": "Tempo sem digitação antes da verificação, em milissegundos.",
           "scope": "resource"
         },
         "assisscript.runTimeout": {
@@ -163,6 +184,17 @@
           "minimum": 0.01,
           "description": "Limite de execução em segundos.",
           "scope": "resource"
+        },
+        "assisscript.legacyMode": {
+          "type": "boolean",
+          "default": false,
+          "description": "Compilar com --legacy (memória manual), para projetos que ainda não migraram para safe fn main."
+        },
+        "assisscript.explainErrors": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Acrescentar aos erros do compilador uma explicação simples, um link para o guia e correções rápidas quando houver."
         }
       }
     },
@@ -222,10 +254,66 @@
         "label": "AssisScript (Miyabi)",
         "path": "./icons/assisscript-icons.json"
       }
+    ],
+    "walkthroughs": [
+      {
+        "id": "assisscript.primeirosPassos",
+        "title": "Primeiros passos com AssisScript",
+        "description": "Do primeiro programa às ideias principais da linguagem: efeitos (safe/pure) e memória (own/borrow).",
+        "steps": [
+          {
+            "id": "criar",
+            "title": "Crie o primeiro programa",
+            "description": "Crie um arquivo .assis e digite main para inserir um programa completo.\n[Novo arquivo AssisScript](command:workbench.action.files.newUntitledFile?%7B%22languageId%22%3A%22assisscript%22%7D)",
+            "media": {
+              "markdown": "walkthrough/01-criar.md"
+            }
+          },
+          {
+            "id": "executar",
+            "title": "Execute",
+            "description": "Salve o arquivo numa pasta confiável e use o botão ▶ no topo do editor.\n[Compilar e executar](command:assisscript.run)",
+            "media": {
+              "markdown": "walkthrough/02-executar.md"
+            }
+          },
+          {
+            "id": "efeitos",
+            "title": "Entenda safe, pure e unsafe",
+            "description": "Cada função declara o que pode fazer. Passe o mouse sobre essas palavras no editor para ver explicações.",
+            "media": {
+              "markdown": "walkthrough/03-efeitos.md"
+            }
+          },
+          {
+            "id": "memoria",
+            "title": "Entenda own, borrow e move",
+            "description": "Cada recurso tem um dono e é liberado sozinho. Esta é a ideia mais nova da linguagem.",
+            "media": {
+              "markdown": "walkthrough/04-memoria.md"
+            }
+          },
+          {
+            "id": "ajuda",
+            "title": "Use a ajuda do editor",
+            "description": "Erros explicados, correções rápidas (Ctrl+.), modelos de código e o guia offline.\n[Abrir guia da linguagem](command:assisscript.documentation)",
+            "media": {
+              "markdown": "walkthrough/05-ajuda.md"
+            }
+          }
+        ]
+      }
     ]
   },
   "scripts": {
     "test": "node --test test/*.test.js"
   },
-  "icon": "icons/source.png"
+  "icon": "icons/source.png",
+  "keywords": [
+    "assisscript",
+    "assis",
+    "linguagem",
+    "compilador",
+    "nativo"
+  ]
 }

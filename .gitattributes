@@ -3,5 +3,28 @@ bin/assis -text
 *.exe -text
 *.png -text
 *.ico -text
+*.icns -text
 *.zip -text
 *.vsix -text
+# Preserve imported historical snapshots byte-for-byte.
+historical/** -text
+# Pinned external Unicode data and raw diagnostic logs retain original bytes.
+tests/fixtures/unicode-17.0.0/** -text -whitespace
+docs/ecossistema/evidencias/m3-unicode-vm-2026-11-01/*.log -whitespace
+docs/ecossistema/evidencias/m0-page-runtime-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m0-page-worker-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m0-page-integration-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m0-resource-budget-2026-11-02/*.log -text -whitespace
+
+docs/ecossistema/evidencias/m0-windows-isolation-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-htdl-catalog-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-htdl-recovery-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-presentation-core-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m5-page-styles-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m5-page-frame-2026-11-02/*.log -text -whitespace
+
+docs/ecossistema/evidencias/m5-page-motion-2026-11-02/*.log -text -whitespace
+docs/ecossistema/evidencias/m5-frame-reader-2026-11-03/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-catalog-frame-2026-11-03/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-frame-worker-2026-11-03/*.log -text -whitespace
+docs/ecossistema/evidencias/m3-local-resources-2026-11-04/*.log -text -whitespace

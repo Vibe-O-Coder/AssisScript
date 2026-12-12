@@ -57,15 +57,41 @@ asrt_init_memory:
 asrt_alloc:
 .Lalloc:
     push r12
+    mov r12, rsi
+    test rdi, rdi
+    js .Lfatal_bad_alloc
+    mov rax, 0x7fffffffffffffdf
+    cmp rdi, rax
+    ja .Lfatal_bad_alloc
+    call .Ltry_alloc
+    test rax, rax
+    jz .Lfatal_no_memory
+    pop r12
+    ret
+.Lfatal_bad_alloc:
+    mov edi, 4
+    mov rsi, r12
+    jmp .Lerror
+.Lfatal_no_memory:
+    mov edi, 5
+    mov rsi, r12
+    jmp .Lerror
+
+/* Same managed header/zeroing/free contract, but never traps on size or OOM.
+ * Failure does not consume a free block or increment the live counter. */
+.global asrt_try_alloc
+asrt_try_alloc:
+.Ltry_alloc:
+    push r12
     push r13
     push r14
     mov r12, rsi
     mov r13, rdi
     test rdi, rdi
-    js .Lbad_alloc
+    js .Ltry_alloc_failed
     mov rax, 0x7fffffffffffffdf
     cmp rdi, rax
-    ja .Lbad_alloc
+    ja .Ltry_alloc_failed
     lea rcx, [rdi+32]
     mov edx, 64
     xor r14d, r14d
@@ -79,7 +105,7 @@ asrt_alloc:
     mov rdi, rcx
     call .Los_map
     test rax, rax
-    jz .Lno_memory
+    jz .Ltry_alloc_failed
     lea rcx, [r13+32]
     mov qword ptr [rax], rcx
     mov qword ptr [rax+8], 10
@@ -91,7 +117,7 @@ asrt_alloc:
     mov edi, 65536
     call .Los_map
     test rax, rax
-    jz .Lno_memory
+    jz .Ltry_alloc_failed
     mov qword ptr [r15+r14*8], rax
     mov ecx, r14d
     mov edx, 64
@@ -133,14 +159,12 @@ asrt_alloc:
     pop r13
     pop r12
     ret
-.Lbad_alloc:
-    mov edi, 4
-    mov rsi, r12
-    jmp .Lerror
-.Lno_memory:
-    mov edi, 5
-    mov rsi, r12
-    jmp .Lerror
+.Ltry_alloc_failed:
+    xor eax, eax
+    pop r14
+    pop r13
+    pop r12
+    ret
 
 .global asrt_free
 asrt_free:
@@ -152,24 +176,51 @@ asrt_free:
     jne .Linvalid_free
     mov qword ptr [r8+24], 0x46524545
     dec qword ptr [r15+80]
+    mov rdx, qword ptr [r8+8]
+    cmp rdx, 10
+    jae .Lfree_large
     cmp qword ptr [r15+88], 0
     je .Lfree_link
     mov rcx, qword ptr [r8+16]
     mov al, 0xdd
     rep stosb
 .Lfree_link:
-    mov rdx, qword ptr [r8+8]
-    cmp rdx, 10
-    jae .Lfree_large
     mov rcx, qword ptr [r15+rdx*8]
     mov qword ptr [r8+16], rcx
     mov qword ptr [r15+rdx*8], r8
 .Lfree_done:
     ret
 .Lfree_large:
-    /* Debug retains large freed blocks so a second free has a diagnostic. */
+    /* Keep the freed header readable in debug, but release the payload
+     * pages. Poisoning the entire mapping commits even untouched pages. */
     cmp qword ptr [r15+88], 0
-    jne .Lfree_done
+    je .Lfree_large_release
+.ifdef AS_WINDOWS
+    push rbp
+    mov rbp, rsp
+    and rsp, -16
+    sub rsp, 32
+    lea rcx, [r8+4096]
+    mov rdx, qword ptr [r8]
+    sub rdx, 4096
+    mov r8d, 0x4000  /* MEM_DECOMMIT, preserves the reservation and header. */
+    api VirtualFree
+    mov rsp, rbp
+    pop rbp
+.else
+.ifdef AS_MACOS
+    .set ASRT_FREE_HEADER, 16384
+.else
+    .set ASRT_FREE_HEADER, 4096
+.endif
+    lea rdi, [r8+ASRT_FREE_HEADER]
+    mov rsi, qword ptr [r8]
+    sub rsi, ASRT_FREE_HEADER
+    mov eax, 11
+    syscall
+.endif
+    ret
+.Lfree_large_release:
 .ifdef AS_WINDOWS
     push rbp
     mov rbp, rsp
@@ -216,6 +267,9 @@ asrt_finish:
     jz .Lfinish_done
     mov esi, 2
     call .Lprint_int
+    mov edi, 10
+    mov esi, 2
+    call .Lprint_char
     mov edi, 13
     xor esi, esi
     jmp .Lerror

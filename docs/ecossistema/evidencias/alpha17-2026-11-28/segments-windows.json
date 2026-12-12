@@ -1,0 +1,24 @@
+{
+  "command": "python tests/test-searchsegments.py",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "python": "3.14.6",
+  "compilerSha256": "3c6b7101851349e064a43459151d8e8f8e9737b32c2fc391b285570af278c703",
+  "executed": 18,
+  "skipped": 1,
+  "optimized": {
+    "binarySha256": "866a93db1aac0810faf3a5580dc79a7a271befcc2c01644992facd8573da317b",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927,
+    "killedMigrationCandidateSha256": "9e83809142c422b81ab85a8c13986f00e77e23eaa94af94f0b5bef18c7f5459c",
+    "migrationAsixSha256": "ab75fb6fd2cded56f39729e139d42b6de9f71d3806c078e5fc1c6e7df6fc53d0",
+    "migrationAsisSha256": "54657b9dce7352bc82df4b61ed9bd29026af2db452bb05522524220376affae9"
+  },
+  "reference": {
+    "binarySha256": "559ab8c1dabe582686859ee47ac357da57c9d74b2c1433a8becc887b79897987",
+    "modelBundleSha256": "89b03fe213c0b77320982ea60d8b232f185e9a63fed72ee6c5eb219f6b3e28de",
+    "modelBundleBytes": 77927,
+    "killedMigrationCandidateSha256": "9e83809142c422b81ab85a8c13986f00e77e23eaa94af94f0b5bef18c7f5459c",
+    "migrationAsixSha256": "ab75fb6fd2cded56f39729e139d42b6de9f71d3806c078e5fc1c6e7df6fc53d0",
+    "migrationAsisSha256": "54657b9dce7352bc82df4b61ed9bd29026af2db452bb05522524220376affae9"
+  }
+}

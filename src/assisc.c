@@ -1,10 +1,22 @@
 /* AssisScript 3.3 alpha. Compilador nativo C11 -> ELF64 / PE32+ x86_64.
  * O binário distribuído não invoca Python, um compilador C ou um assembler.
  */
+#ifdef __APPLE__
+/* Darwin hides mkdtemp behind its full API level when POSIX is requested. */
+#define _DARWIN_C_SOURCE 1
+#endif
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
-#if (!defined(__linux__) && !defined(_WIN32)) || !defined(__x86_64__)
-#error "Esta versão do compilador é destinada a Linux/Windows x86_64."
+#if (!defined(__linux__) && !defined(_WIN32) && !defined(__APPLE__)) || (!defined(__x86_64__) && !((defined(__aarch64__) || defined(__arm64__)) && !defined(_WIN32)))
+#error "Hosts suportados: Linux/macOS x86_64 ou ARM64, Windows x86_64. Destinos: x86_64 e ARM64 Linux/macOS."
+#endif
+#if defined(__aarch64__) || defined(__arm64__)
+#define HOST_ARCH "ARM64"
+#define HOST_RUN_X64 0
+#else
+#define HOST_ARCH "x86_64"
+#define HOST_RUN_X64 1
 #endif
 #include <stdint.h>
 #include <stdbool.h>
@@ -34,13 +46,28 @@ static bool target_windows=true;
 #include <sys/wait.h>
 #include <unistd.h>
 #include <signal.h>
-#define HOST_NAME "Linux x86_64"
+#define HOST_NAME "Linux " HOST_ARCH
 static bool target_windows=false;
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#undef HOST_NAME
+#define HOST_NAME "macOS " HOST_ARCH
+static bool target_macos=true;
+#else
+static bool target_macos=false;
+#endif
+static bool target_arm64=!HOST_RUN_X64;
+static bool target_page;
+static bool page_compile_worker;
+static char *page_stream_source;
+static const char page_stream_sdk[] =
+#include "page_sdk.inc"
+;
 
 #include "version.h"
 #define VERSION ASSIS_VERSION
-#define ENTRY "assis_assis"
+#define ENTRY "main"
 #define CTOR "init"
 #define MAX_SOURCE (16 * 1024 * 1024)
 #define MAX_NEST 512
@@ -55,7 +82,7 @@ typedef struct { char *path,*snapshot; } SourceOverlay;
 static Vec source_overlays;
 static SourceFile *current_source;
 static bool json_diagnostics,library_check,stdin_source;
-static bool optimize=true,debug_memory,safe_entry,debug_symbols;
+static bool optimize=true,debug_memory,safe_entry=true,debug_symbols,bundle_app;
 static char *compiler_directory;
 static void json_string(FILE *out,const char *s){
     fputc('"',out);for(const unsigned char *p=(const unsigned char*)s;*p;p++){
@@ -66,7 +93,7 @@ static void json_string(FILE *out,const char *s){
 static void fatal(const char *fmt, ...) {
     char message[4096];va_list ap;va_start(ap,fmt);vsnprintf(message,sizeof(message),fmt,ap);va_end(ap);
     if(json_diagnostics){fputs("{\"code\":\"A002\",\"message\":",stderr);json_string(stderr,message);fputs("}\n",stderr);}
-    else fprintf(stderr,"FODASE: %s\n",message);exit(2);
+    else fprintf(stderr,"assis: %s\n",message);exit(2);
 }
 static void *mem(size_t n) { void *p=calloc(1,n?n:1); if(!p) fatal("memória insuficiente"); return p; }
 static char *copy(const char *s, size_t n) { char *p=mem(n+1); memcpy(p,s,n); return p; }
@@ -127,8 +154,13 @@ static void protect_output(const char *path){
 
 #include "runtime_blob.h"
 #include "runtime_win_blob.h"
+#include "runtime_macos_blob.h"
 typedef struct { unsigned char *v;size_t n,cap; } Buffer;
 static Buffer code,data;
+static size_t native_import_rva;
+typedef struct {char *library,*symbol;int label;size_t slot;} NativeImport;
+static Vec native_imports;
+static int callback_state_label=-1;
 typedef struct {size_t offset;Token *token;} DebugSite;
 static Vec debug_sites;
 static void bytes(Buffer *b,const void *p,size_t n){
@@ -150,20 +182,39 @@ static void mark(int label,Buffer *b){Label *l=labels.v[label];if(l->defined)fat
 static void fix(Buffer *b,int label,bool relative){Fix *f=mem(sizeof(*f));f->buffer=b;f->position=b->n;f->label=label;f->relative=relative;push(&fixes,f);if(relative)u32(b,0);else u64(b,0);}
 static void branch(int label){u8(&code,0xe9);fix(&code,label,true);}
 static void branch_if(unsigned condition,int label){INS(0x0f);u8(&code,condition);fix(&code,label,true);}
-static void call_label(int label){u8(&code,0xe8);fix(&code,label,true);}
+/* Caller-saved variable registers (R8-R11) of the function being emitted.
+ * They live in fixed frame slots across every call; RBP-relative stores do
+ * not move RSP, so pushed arguments keep their offsets. */
+static int spill_regs[4],spill_count,spill_base;
+static void spill_move(bool save){
+    for(int i=0;i<spill_count;i++){u8(&code,0x4c);u8(&code,save?0x89:0x8b);u8(&code,0x85+(unsigned)((spill_regs[i]&7)*8));u32(&code,(uint32_t)(-8*(spill_base+i+1)));}
+}
+static void call_label(int label){spill_move(true);u8(&code,0xe8);fix(&code,label,true);spill_move(false);}
 static void rt_call_raw(size_t offset){u8(&code,0xe8);int64_t rel=(int64_t)offset-(int64_t)(code.n+4);if(rel<INT32_MIN||rel>INT32_MAX)fatal("chamada fora do alcance");u32(&code,(uint32_t)(int32_t)rel);}
 static void rt_call(size_t offset){
+    bool noreturn=offset==RT_error;
     if(target_windows){
 #define MAP_RT(name) case RT_##name: offset=WRT_##name;break
         switch(offset){
         MAP_RT(stdout_write);MAP_RT(sleep);MAP_RT(civil);MAP_RT(file_sync);MAP_RT(file_replace);MAP_RT(file_remove);MAP_RT(print_float);MAP_RT(print_uint);MAP_RT(write);MAP_RT(print_str);MAP_RT(print_int);MAP_RT(print_char);MAP_RT(print_bool);MAP_RT(print_ptr);
-        MAP_RT(alloc);MAP_RT(free);MAP_RT(len);MAP_RT(streq);MAP_RT(strbyte);MAP_RT(error);MAP_RT(finish);MAP_RT(read);MAP_RT(now);
+        MAP_RT(alloc);MAP_RT(try_alloc);MAP_RT(free);MAP_RT(len);MAP_RT(streq);MAP_RT(strbyte);MAP_RT(error);MAP_RT(finish);MAP_RT(read);MAP_RT(now);
         MAP_RT(args_init);MAP_RT(argc);MAP_RT(arg_len);MAP_RT(arg_copy);MAP_RT(io_error);MAP_RT(file_open);MAP_RT(file_close);MAP_RT(file_drop);MAP_RT(file_read);MAP_RT(file_write);
         default:fatal("rotina Windows desconhecida");
         }
 #undef MAP_RT
     }
-    rt_call_raw(offset);
+    else if(target_macos){
+#define MAP_RT(name) case RT_##name: offset=MRT_##name;break
+        switch(offset){
+        MAP_RT(stdout_write);MAP_RT(sleep);MAP_RT(civil);MAP_RT(file_sync);MAP_RT(file_replace);MAP_RT(file_remove);MAP_RT(print_float);MAP_RT(print_uint);MAP_RT(write);MAP_RT(print_str);MAP_RT(print_int);MAP_RT(print_char);MAP_RT(print_bool);MAP_RT(print_ptr);
+        MAP_RT(alloc);MAP_RT(try_alloc);MAP_RT(free);MAP_RT(len);MAP_RT(streq);MAP_RT(strbyte);MAP_RT(error);MAP_RT(finish);MAP_RT(read);MAP_RT(now);
+        MAP_RT(args_init);MAP_RT(argc);MAP_RT(arg_len);MAP_RT(arg_copy);MAP_RT(io_error);MAP_RT(file_open);MAP_RT(file_close);MAP_RT(file_drop);MAP_RT(file_read);MAP_RT(file_write);
+        default:fatal("rotina macOS desconhecida");
+        }
+#undef MAP_RT
+    }
+    if(noreturn){rt_call_raw(offset);return;}
+    spill_move(true);rt_call_raw(offset);spill_move(false);
 }
 enum { RAX,RCX,RDX,RBX,RSP,RBP,RSI,RDI };
 static void immediate(int reg,uint64_t value){
@@ -175,14 +226,27 @@ static void movreg(int dst,int src){if(optimize&&dst==src)return;INS(0x48,0x89);
 static void load_stack(int reg,int offset){INS(0x48,0x8b);u8(&code,0x84+(unsigned)(reg*8));u8(&code,0x24);u32(&code,(uint32_t)offset);}
 static void load_label(int label){if(target_windows){INS(0x48,0xb8);fix(&code,label,false);}else{INS(0x48,0x8d,0x05);fix(&code,label,true);}}
 static void call_virtual(int slot){
-    INS(0x48,0x8b,0x00);
+    INS(0x48,0x8b,0x00);spill_move(true);
     if(target_windows){INS(0xff,0x90);u32(&code,(uint32_t)(slot*8));}
     else{INS(0x48,0x8d,0x90);u32(&code,(uint32_t)(slot*8));INS(0x48,0x8b,0x02,0x48,0x01,0xd0,0xff,0xd0);}
+    spill_move(false);
 }
 static void clean_stack(int count){if(count){INS(0x48,0x81,0xc4);u32(&code,(uint32_t)count*8);}}
 static void site(int reg,Token *t);
 static void panic_at(int reason,Token *t){immediate(RDI,(uint64_t)reason);site(RSI,t);rt_call(RT_error);INS(0x0f,0x0b);}
-static void nonnull(Token *t){int ok=new_label();INS(0x48,0x85,0xc0);branch_if(0x85,ok);panic_at(1,t);mark(ok,&code);}
+/* Optimized function bodies move failing checks out of line: the hot path
+ * falls through a not-taken branch and the trap stubs follow the epilogue. */
+typedef struct {int label,reason;Token *site;} ColdTrap;
+static Vec cold_traps;static bool cold_active;
+static void trap_if(unsigned condition,int reason,Token *t){
+    if(!cold_active){int ok=new_label();branch_if(condition^1,ok);panic_at(reason,t);mark(ok,&code);return;}
+    ColdTrap *trap=mem(sizeof(*trap));trap->label=new_label();trap->reason=reason;trap->site=t;push(&cold_traps,trap);branch_if(condition,trap->label);
+}
+static void emit_cold_traps(void){
+    for(int i=0;i<cold_traps.n;i++){ColdTrap *trap=cold_traps.v[i];mark(trap->label,&code);panic_at(trap->reason,trap->site);free(trap);}
+    cold_traps.n=0;
+}
+static void nonnull(Token *t){INS(0x48,0x85,0xc0);trap_if(0x84,1,t);}
 static int string_label(const char *s,size_t len){
     for(int i=0;i<strings.n;i++){String *old=strings.v[i];if(old->len==len&&!memcmp(old->str,s,len))return old->label;}
     String *str=mem(sizeof(*str));str->str=s;str->len=len;str->label=new_label();push(&strings,str);
@@ -251,6 +315,7 @@ static bool constant(Node *n,uint64_t *value){
 }
 #include "ranges.h"
 #include "ir.h"
+#include "backend_ir.h"
 static void load_local(int reg,Var *v){
     if(inline_type(v->ty)){local_address(reg,v);return;}
     if(optimize&&v->reg>=0){u8(&code,v->reg>=8?0x4c:0x48);u8(&code,0x89);u8(&code,0xc0+(unsigned)((v->reg&7)*8+reg));return;}
@@ -264,6 +329,7 @@ static bool operand_rcx(Node *n){
     if(n->kind==N_NAME&&n->var){load_local(RCX,n->var);return true;}return false;
 }
 static void gen_expr(Node *n);
+static void gen_release(Type ty);
 /* Keep the thin-pointer ABI for legacy text/buffer interop. Immutable local
  * text bindings cache a length alongside their stack slot, including params. */
 static void gen_text_length(Node *n){
@@ -276,13 +342,14 @@ static void cache_text_length(Var *v){
     INS(0x50);movreg(RDI,RAX);rt_call(RT_len);INS(0x48,0x89,0x85);u32(&code,(uint32_t)(-8*(v->length_slot+1)));INS(0x58);
 }
 static void gen_address(Node *n){
+    if(optimize)fatal("emissor AST indisponível após lowering da IR");
     if(n->kind==N_NAME){INS(0x48,0x8d,0x85);u32(&code,(uint32_t)(-8*(n->var->slot+1)));}
     else if(n->kind==N_MEMBER){
         if(optimize&&value_type(n->a->ty)&&n->a->kind==N_NAME)local_address(RAX,n->a->var);else gen_expr(n->a);
         if(!value_type(n->a->ty))nonnull(n->t);INS(0x48,0x05);u32(&code,(uint32_t)n->field->offset);
     }
     else if(n->kind==N_INDEX){
-        if(optimize&&n->bounds_proven){gen_expr(n->a);load_local(RCX,n->b->var);if(slice_type(n->a->ty)){INS(0x48,0x8b,0x00);}else if(collection_of(n->a->ty)){INS(0x48,0x8b,0x40,0x18);}}
+        if(optimize&&n->bounds_proven){gen_expr(n->a);if(!operand_rcx(n->b)){INS(0x50);gen_expr(n->b);movreg(RCX,RAX);INS(0x58);}if(slice_type(n->a->ty)){INS(0x48,0x8b,0x00);}else if(collection_of(n->a->ty)){INS(0x48,0x8b,0x40,0x18);}}
         else{
         gen_expr(n->a);INS(0x50);gen_expr(n->b);movreg(RCX,RAX);INS(0x58);nonnull(n->t);
         if(slice_type(n->a->ty)){
@@ -306,10 +373,20 @@ static void gen_address(Node *n){
     else fatal("posição gravável inválida no backend");
 }
 #include "numeric_emit.h"
+#include "ffi_emit.h"
+static bool scale_by_shift(int reg,uint64_t scale){
+    if(!scale||(scale&(scale-1)))return false;
+    if(scale==1)return true;
+    unsigned shift=0;
+    while((UINT64_C(1)<<shift)!=scale)shift++;
+    INS(0x48,0xc1);u8(&code,0xe0+(unsigned)reg);u8(&code,shift);
+    return true;
+}
 static void gen_operation(int op,Type left,Type right,Token *t){
     if(floating(left)){gen_float_operation(op,left);return;}
     if(left.depth&&(op=='+'||op=='-')){
-        if(value_size(pointed(left))>1){INS(0x48,0x69,0xc9);u32(&code,(uint32_t)value_size(pointed(left)));}
+        uint64_t scale=(uint64_t)value_size(pointed(left));
+        if(scale>1&&(!optimize||!scale_by_shift(RCX,scale))){INS(0x48,0x69,0xc9);u32(&code,(uint32_t)scale);}
         if(op=='+'){INS(0x48,0x01,0xc8);}else{INS(0x48,0x29,0xc8);}return;
     }
     if((op==T_EQ||op==T_NE)&&equal_type(left,type_str)&&equal_type(right,type_str)){
@@ -324,8 +401,8 @@ static void gen_operation(int op,Type left,Type right,Token *t){
     case '*':INS(0x48,0x0f,0xaf,0xc1);break;
     case '&':INS(0x48,0x21,0xc8);break;case '|':INS(0x48,0x09,0xc8);break;case '^':INS(0x48,0x31,0xc8);break;
     case '/':case '%':{
-        int zero_ok=new_label(),safe=new_label(),done=new_label();
-        INS(0x48,0x85,0xc9);branch_if(0x85,zero_ok);panic_at(op=='/'?2:8,t);mark(zero_ok,&code);
+        int safe=new_label(),done=new_label();
+        INS(0x48,0x85,0xc9);trap_if(0x84,op=='/'?2:8,t);
         if(unsigned_integer(left)&&left.kind!=TY_U8){INS(0x31,0xd2,0x48,0xf7,0xf1);if(op=='%')movreg(RAX,RDX);break;}
         INS(0x48,0x83,0xf9,0xff);branch_if(0x85,safe);immediate(RDX,UINT64_C(0x8000000000000000));
         INS(0x48,0x39,0xd0);branch_if(0x85,safe);if(op=='%'){INS(0x31,0xc0);}branch(done);
@@ -342,16 +419,50 @@ static void gen_operation(int op,Type left,Type right,Token *t){
     }
     }
 }
+/* For a non-power-of-two d, m = ceil(2^(64+shift)/d), with shift =
+ * floor(log2(d)). On |x| <= 2^63 the approximation error is less than
+ * 1/d, so the high product gives the exact quotient after truncation.
+ * m has its high bit set: signed multiply by m-2^64 and add x to the
+ * high half. A negative dividend needs one extra unit for truncation. */
+static void emit_division_reciprocal(int op,uint64_t divisor,bool negative){
+    uint64_t reciprocal=UINT64_MAX/divisor;
+    uint64_t residue=UINT64_MAX%divisor+1;
+    unsigned shift=0;
+    for(uint64_t bits=divisor;bits>1;bits>>=1){
+        residue*=2;
+        reciprocal*=2;
+        if(residue>=divisor){residue-=divisor;reciprocal++;}
+        shift++;
+    }
+    reciprocal++;
+
+    movreg(RCX,RAX);
+    immediate(RDX,reciprocal);
+    INS(0x48,0xf7,0xea);             /* imul rdx */
+    INS(0x48,0x01,0xca);             /* add rdx, rcx */
+    INS(0x48,0xc1,0xfa);u8(&code,shift);
+    movreg(RAX,RCX);
+    INS(0x48,0xc1,0xe8,0x3f);        /* extract dividend sign */
+    INS(0x48,0x01,0xd0);             /* add rax, rdx */
+    if(op=='%'){
+        INS(0x48,0x69,0xc0);u32(&code,(uint32_t)divisor);
+        INS(0x48,0x29,0xc1);
+        movreg(RAX,RCX);
+    }else if(negative){
+        INS(0x48,0xf7,0xd8);
+    }
+}
 /* Signed division truncates toward zero. The bias preserves that contract for
  * negative operands, including INT64_MIN, without a hardware idiv. */
-static bool constant_operation(int op,Node *right){
-    uint64_t value;if(!optimize||!constant(right,&value))return false;
+static bool immediate_operation(int op,uint64_t value){
+    if(!optimize)return false;
     if((op==T_SHL||op==T_SHR)&&value<64){INS(0x48,0xc1);u8(&code,op==T_SHL?0xe0:0xf8);u8(&code,(unsigned)value);return true;}
     if((int64_t)value>=INT32_MIN&&(int64_t)value<=INT32_MAX){
         unsigned opcode=op=='+'?0:op=='-'?5:op=='&'?4:op=='|'?1:op=='^'?6:8;
         if(opcode<8){INS(0x48,0x81);u8(&code,0xc0+opcode*8);u32(&code,(uint32_t)value);return true;}
     }
     if(op=='*'&&(value==3||value==5||value==9)){INS(0x48,0x8d,0x04);u8(&code,value==3?0x40:value==5?0x80:0xc0);return true;}
+    if(op=='*'&&scale_by_shift(RAX,value))return true;
     if((op!='/'&&op!='%')||!value)return false;
     uint64_t magnitude=(int64_t)value<0?0-value:value;
     if(!(magnitude&(magnitude-1))){
@@ -363,9 +474,15 @@ static bool constant_operation(int op,Node *right){
         if(op=='%'){INS(0x48,0xc1,0xe0);u8(&code,shift);INS(0x48,0x29,0xc1);movreg(RAX,RCX);}
         else if((int64_t)value<0){INS(0x48,0xf7,0xd8);}return true;
     }
+    if(magnitude<=INT32_MAX){
+        emit_division_reciprocal(op,magnitude,(int64_t)value<0);
+        return true;
+    }
     /* Nonzero literals other than -1 cannot trigger either division trap. */
     immediate(RCX,value);INS(0x48,0x99,0x48,0xf7,0xf9);if(op=='%')movreg(RAX,RDX);return true;
 }
+static bool constant_operation(int op,Node *right){uint64_t value;return constant(right,&value)&&immediate_operation(op,value);}
+#include "expression_emit.h"
 /* Inline only bounded, nontrapping scalar expression leaves. Arguments are
  * names/literals, so substitution cannot reorder effects, traps or mutation.
  * Semantic/ownership passes already validated the original call. */
@@ -391,6 +508,12 @@ static bool inline_call(Node *n){
 static void gen_expr_inner(Node *n){
     uint64_t folded;if(optimize&&constant(n,&folded)){immediate(RAX,folded);return;}
     switch(n->kind){
+    case N_IS:case N_CAST:{
+        gen_expr(n->a);INS(0x50,0x48,0x85,0xc0);int yes=new_label(),no=new_label(),done=new_label();branch_if(0x84,no);INS(0x48,0x8b,0x08);
+        Class *target=find_class(n->decl.name);
+        for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(c->record)continue;bool matches=false;for(Class *base=c;base;base=base->base)if(base==target)matches=true;if(matches){load_label(c->label);INS(0x48,0x39,0xc1);branch_if(0x84,yes);}}
+        mark(no,&code);clean_stack(1);INS(0x31,0xc0);branch(done);mark(yes,&code);INS(0x58);if(n->kind==N_IS)immediate(RAX,1);mark(done,&code);break;
+    }
     case N_ARRAY:{
         Node create={0};create.kind=N_NEW;create.t=n->t;create.cls=n->cls;gen_expr(&create);INS(0x50);
         for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);call_label(n->fn->label);clean_stack(1);}INS(0x58);break;
@@ -428,6 +551,8 @@ static void gen_expr_inner(Node *n){
             else gen_operation(n->op,n->a->ty,n->b->ty,n->t);
         }break;
     case N_BUILTIN:
+        if(n->op==T_UTF8){Node *literal=n->items.v[0];load_label(string_label(literal->t->str,literal->t->len));local_address(RDX,n->temp);INS(0x48,0x89,0x02);immediate(RAX,literal->t->len);INS(0x48,0x89,0x42,0x08);movreg(RAX,RDX);break;}
+        if(n->op==T_C_CALLBACK){load_label(n->fn->callback_label);break;}
         if(n->op==T_SLICE_MAKE){
             Node *input=n->items.v[0];gen_expr(input);nonnull(n->t);
             if(slice_type(input->ty)){INS(0x48,0x8b,0x48,0x08,0x48,0x8b,0x00);}
@@ -447,7 +572,9 @@ static void gen_expr_inner(Node *n){
         if(n->op==T_FILE_READ||n->op==T_FILE_WRITE||n->op==T_ARG_COPY||n->op==T_WRITE_BYTES){
             for(int i=0;i<3;i++){gen_expr(n->items.v[i]);INS(0x50);}
             INS(0x5a,0x5e,0x5f);
-            if(((Node*)n->items.v[1])->ownership){int valid=new_label();INS(0x48,0x3b,0x56,0xf0);branch_if(0x86,valid);panic_at(4,n->t);mark(valid,&code);}
+            if(slice_type(((Node*)n->items.v[1])->ty)){
+                int valid=new_label();INS(0x48,0x3b,0x56,0x08);branch_if(0x86,valid);panic_at(4,n->t);mark(valid,&code);INS(0x48,0x8b,0x36);
+            }else if(((Node*)n->items.v[1])->ownership){int valid=new_label();INS(0x48,0x3b,0x56,0xf0);branch_if(0x86,valid);panic_at(4,n->t);mark(valid,&code);}
             rt_call(n->op==T_FILE_READ?RT_file_read:n->op==T_FILE_WRITE?RT_file_write:n->op==T_WRITE_BYTES?RT_stdout_write:RT_arg_copy);break;
         }
         if(n->op==T_NOW){rt_call(RT_now);break;}
@@ -460,9 +587,9 @@ static void gen_expr_inner(Node *n){
         }
         if(n->op==T_MOVE){gen_address(n->items.v[0]);movreg(RDX,RAX);load_value(n->ty);INS(0x48,0xc7,0x02);u32(&code,0);break;}
         gen_expr(n->items.v[0]);
-        if(n->op==T_BUFFER){
-            int valid=new_label();immediate(RCX,(uint64_t)INT64_MAX/(unsigned)value_size(n->decl));INS(0x48,0x39,0xc8);branch_if(0x86,valid);panic_at(4,n->t);mark(valid,&code);
-            if(value_size(n->decl)>1){INS(0x48,0x69,0xc0);u32(&code,(uint32_t)value_size(n->decl));}movreg(RDI,RAX);site(RSI,n->t);rt_call(RT_alloc);
+        if(n->op==T_BUFFER||n->op==T_TRY_BUFFER){
+            int sized=new_label();int valid=new_label();immediate(RCX,(uint64_t)INT64_MAX/(unsigned)value_size(n->decl));INS(0x48,0x39,0xc8);branch_if(0x86,valid);if(n->op==T_TRY_BUFFER){immediate(RAX,UINT64_MAX);branch(sized);}else panic_at(4,n->t);mark(valid,&code);
+            if(value_size(n->decl)>1){INS(0x48,0x69,0xc0);u32(&code,(uint32_t)value_size(n->decl));}mark(sized,&code);movreg(RDI,RAX);site(RSI,n->t);rt_call(n->op==T_TRY_BUFFER?RT_try_alloc:RT_alloc);
         }
         else if(n->op==T_ASSERT){
             int valid=new_label();INS(0x48,0x85,0xc0);branch_if(0x85,valid);
@@ -482,6 +609,12 @@ static void gen_expr_inner(Node *n){
     case N_CALL:
         if(inline_call(n))break;
         if(!n->fn){
+            if(closure_type(n->a->ty)){
+                gen_expr(n->a);
+                if(n->temp){INS(0x50);local_address(RAX,n->temp);INS(0x50);load_stack(RAX,8);}
+                INS(0x50);for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
+                load_stack(RAX,n->items.n*8);nonnull(n->t);call_virtual(0);clean_stack(n->items.n+1+(n->temp?2:0));break;
+            }
             /* Evaluate the callee once, before arguments. The saved address is
              * below the argument area and does not change the native ABI. */
             gen_expr(n->a);INS(0x50);
@@ -494,10 +627,30 @@ static void gen_expr_inner(Node *n){
         if(n->fn->owner){gen_expr(n->a->a);INS(0x50);}
         for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
         if(n->fn->owner){
-            load_stack(RAX,n->items.n*8);nonnull(n->t);call_virtual(n->slot);
+            load_stack(RAX,n->items.n*8);nonnull(n->t);if(n->op==T_SUPER)call_label(n->fn->label);else call_virtual(n->slot);
         }else call_label(n->fn->label);
         clean_stack(n->items.n+(n->fn->owner?1:0)+(n->temp?1:0));break;
     case N_NEW:{
+        if(n->op==T_TRY_NEW){
+            immediate(RDI,(uint64_t)n->cls->size);site(RSI,n->t);rt_call(RT_try_alloc);INS(0x50);
+            for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
+            load_stack(RAX,n->items.n*8);INS(0x48,0x85,0xc0);int failed=new_label(),done=new_label();branch_if(0x84,failed);
+            Vec fields=n->variant?n->variant->fields:n->cls->fields;
+            if(n->variant){INS(0x48,0xc7,0x00);u32(&code,(uint32_t)n->variant->tag);}
+            else{
+                load_label(n->cls->label);load_stack(RDX,n->items.n*8);INS(0x48,0x89,0x02);
+                for(int i=0;i<fields.n;i++){Field *f=fields.v[i];if(equal_type(f->ty,type_str)){load_label(string_label("",0));load_stack(RDX,n->items.n*8);INS(0x48,0x89,0x82);u32(&code,(uint32_t)f->offset);}}
+            }
+            if(n->variant||n->cls->record){
+                for(int i=0;i<n->items.n;i++){Field *f=fields.v[i];load_stack(RAX,(n->items.n-1-i)*8);load_stack(RDX,n->items.n*8);INS(0x48,0x81,0xc2);u32(&code,(uint32_t)f->offset);store_value(f->ty);}
+            }else if(n->fn){load_stack(RAX,n->items.n*8);call_label(n->fn->label);}
+            clean_stack(n->items.n);INS(0x58);branch(done);mark(failed,&code);
+            for(int i=n->items.n-1;i>=0;i--){
+                bool owned=(n->variant||n->cls->record)?((Field*)fields.v[i])->owned:n->fn&&((Var*)n->fn->params.v[i])->ownership==1;
+                if(owned){load_stack(RAX,(n->items.n-1-i)*8);gen_release(((Node*)n->items.v[i])->ty);}
+            }
+            clean_stack(n->items.n);INS(0x58);mark(done,&code);break;
+        }
         if(n->cls->value){
             local_address(RDI,n->temp);immediate(RCX,(uint64_t)n->cls->size);INS(0x31,0xc0,0xfc,0xf3,0xaa);
             if(n->variant){local_address(RDX,n->temp);INS(0x48,0xc7,0x02);u32(&code,(uint32_t)n->variant->tag);}
@@ -506,6 +659,11 @@ static void gen_expr_inner(Node *n){
             local_address(RAX,n->temp);break;
         }
         immediate(RDI,(uint64_t)n->cls->size);site(RSI,n->t);rt_call(RT_alloc);INS(0x50);
+        if(n->variant){
+            INS(0x48,0xc7,0x00);u32(&code,(uint32_t)n->variant->tag);
+            for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);load_stack(RDX,0);INS(0x48,0x81,0xc2);u32(&code,(uint32_t)((Field*)n->variant->fields.v[i])->offset);store_value(((Field*)n->variant->fields.v[i])->ty);}
+            INS(0x58);break;
+        }
         load_label(n->cls->label);load_stack(RDX,0);INS(0x48,0x89,0x02);
         for(int i=0;i<n->cls->fields.n;i++){
             Field *f=n->cls->fields.v[i];if(equal_type(f->ty,type_str)){
@@ -513,11 +671,11 @@ static void gen_expr_inner(Node *n){
             }
         }
         for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
-        if(n->cls->record){
+        if(n->cls->record||n->cls->closure){
             for(int i=0;i<n->items.n;i++){Field *f=n->cls->fields.v[i];load_stack(RAX,(n->items.n-1-i)*8);load_stack(RDX,n->items.n*8);INS(0x48,0x81,0xc2);u32(&code,(uint32_t)f->offset);store_value(f->ty);}clean_stack(n->items.n);
         }
         if(n->fn){
-            load_stack(RAX,n->items.n*8);call_virtual(n->slot);clean_stack(n->items.n);
+            load_stack(RAX,n->items.n*8);call_label(n->fn->label);clean_stack(n->items.n);
         }
         INS(0x58);break;
     }
@@ -525,6 +683,7 @@ static void gen_expr_inner(Node *n){
     }
 }
 static void gen_expr(Node *n){
+    if(optimize)fatal("emissor AST indisponível após lowering da IR");
     gen_expr_inner(n);if(!n->ty.depth&&n->ty.kind>=TY_I8)normalize_numeric(n->ty);if(n->temp&&n->kind!=N_NEW&&n->kind!=N_CALL){local_address(RDX,n->temp);store_value(n->ty);}
 }
 static int return_label,loop_count,loop_start[MAX_NEST],loop_end[MAX_NEST],loop_cleanup[MAX_NEST];
@@ -540,6 +699,7 @@ static void store_local(Var *v){
     }else{INS(0x48,0x89,0x85);u32(&code,(uint32_t)(-8*(v->slot+1)));}
 }
 static void gen_release(Type ty){
+    if(closure_type(ty)){int done=new_label();INS(0x48,0x85,0xc0);branch_if(0x84,done);INS(0x50);call_virtual(-1);clean_stack(1);mark(done,&code);return;}
     if(equal_type(ty,type_file)){movreg(RDI,RAX);rt_call(RT_file_drop);return;}
     Class *cls=object(ty)?find_class(ty.name):NULL;
     if(cls&&!cls->record&&!collection_of(ty)){
@@ -556,6 +716,7 @@ static void gen_cleanup(int from){
     for(int i=cleanups.n-1;i>=from;i--){Var *v=cleanups.v[i];load_local(RAX,v);gen_release(v->ty);}
 }
 static void gen_false(Node *n,int label){
+    if(optimize)fatal("emissor AST indisponível após lowering da IR");
     if(optimize&&n->kind==N_BINARY&&(n->op==T_EQ||n->op==T_NE)&&n->a->kind==N_BINARY&&n->a->op=='%'&&equal_type(n->a->a->ty,type_i64)){
         uint64_t divisor,zero;
         if(constant(n->b,&zero)&&!zero&&constant(n->a->b,&divisor)&&divisor){
@@ -576,18 +737,20 @@ static void gen_false(Node *n,int label){
     gen_expr(n);INS(0x48,0x85,0xc0);branch_if(0x84,label);
 }
 static void gen_stmt(Node *n){
-    if(optimize&&n->unreachable)return;
+    if(optimize)fatal("emissor AST indisponível após lowering da IR");
     n->code_start=code.n;
     if(debug_symbols&&n->kind!=N_BLOCK&&n->kind!=N_UNSAFE){DebugSite *site=mem(sizeof(*site));site->offset=code.n;site->token=n->t;push(&debug_sites,site);}
     switch(n->kind){
     case N_MATCH:{
-        gen_expr(n->a);store_local(n->var);int done=new_label();
+        gen_expr(n->a);if(!n->cls->value)nonnull(n->t);store_local(n->var);int done=new_label(),outer=cleanups.n;
+        if(n->ownership==1)push(&cleanups,n->var);int arm_base=cleanups.n;
         for(int i=0;i<n->items.n;i++){
             Node *arm=n->items.v[i];int next=new_label();load_local(RAX,n->var);INS(0x48,0x81,0x38);u32(&code,(uint32_t)arm->variant->tag);branch_if(0x85,next);
-            for(int j=0;j<arm->items.n;j++){Node *binding=arm->items.v[j];Field *field=arm->variant->fields.v[j];load_local(RAX,n->var);INS(0x48,0x05);u32(&code,(uint32_t)field->offset);load_value(field->ty);store_local(binding->var);}
-            gen_stmt(arm->a);branch(done);mark(next,&code);
+            for(int j=0;j<arm->items.n;j++){Node *binding=arm->items.v[j];Field *field=arm->variant->fields.v[j];load_local(RAX,n->var);INS(0x48,0x05);u32(&code,(uint32_t)field->offset);
+                if(binding->var->ownership==1){movreg(RDX,RAX);load_value(field->ty);INS(0x48,0xc7,0x02);u32(&code,0);push(&cleanups,binding->var);}else load_value(field->ty);store_local(binding->var);}
+            gen_stmt(arm->a);gen_cleanup(arm_base);cleanups.n=arm_base;branch(done);mark(next,&code);
         }
-        panic_at(10,n->t);mark(done,&code);break;
+        panic_at(10,n->t);mark(done,&code);gen_cleanup(outer);cleanups.n=outer;break;
     }
     case N_BLOCK:{int old=cleanups.n;for(int i=0;i<n->items.n;i++)gen_stmt(n->items.v[i]);gen_cleanup(old);cleanups.n=old;break;}
     case N_UNSAFE:gen_stmt(n->a);break;
@@ -634,57 +797,51 @@ static void gen_stmt(Node *n){
     case N_PRINT:
         for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
         for(int i=0;i<n->items.n;i++){
-            if(i){immediate(RDI,32);immediate(RSI,1);rt_call(RT_print_char);}
+            if(i&&n->op!=T_WRITE){immediate(RDI,32);immediate(RSI,1);rt_call(RT_print_char);}
             Node *a=n->items.v[i];load_stack(RDI,(n->items.n-1-i)*8);if(a->ty.kind==TY_F32&&!a->ty.depth){movreg(RAX,RDI);gen_numeric_cast(a->ty,(Type){TY_F64,0,NULL,NULL});movreg(RDI,RAX);}immediate(RSI,1);
-            rt_call(floating(a->ty)?RT_print_float:unsigned_integer(a->ty)&&a->ty.kind!=TY_U8?RT_print_uint:numeric(a->ty)?RT_print_int:equal_type(a->ty,type_bool)?RT_print_bool:equal_type(a->ty,type_str)?RT_print_str:RT_print_ptr);
+            if(slice_type(a->ty)){INS(0x48,0x8b,0x57,0x08,0x48,0x8b,0x37);immediate(RDI,1);rt_call(RT_write);}
+            else rt_call(floating(a->ty)?RT_print_float:unsigned_integer(a->ty)&&a->ty.kind!=TY_U8?RT_print_uint:numeric(a->ty)?RT_print_int:equal_type(a->ty,type_bool)?RT_print_bool:equal_type(a->ty,type_str)?RT_print_str:RT_print_ptr);
         }
-        clean_stack(n->items.n);immediate(RDI,10);immediate(RSI,1);rt_call(RT_print_char);break;
+        clean_stack(n->items.n);if(n->op!=T_WRITE){immediate(RDI,10);immediate(RSI,1);rt_call(RT_print_char);}break;
     default:fatal("instrução inválida no backend");
     }
     n->code_end=code.n;
 }
+#include "backend_emit.h"
+#include "page_emit.h"
+#include "page_compile.h"
 static size_t entry_offset;
-static void count_uses(Node *n,int depth){
-    if(!n)return;
-    /* Saturation bounds compile-time work and avoids signed score overflow.
-     * A use in an inner loop should outrank one-time setup references. */
-    int weight=1<<(depth>4?12:depth*3);
-    if(n->kind==N_NAME&&n->var){int *uses=&n->var->uses;*uses=*uses>INT_MAX-weight?INT_MAX:*uses+weight;}
-    int nested=n->kind==N_WHILE?depth+1:depth;
-    count_uses(n->a,nested);count_uses(n->b,nested);count_uses(n->c,depth);count_uses(n->step,nested);
-    for(int i=0;i<n->items.n;i++)count_uses(n->items.v[i],depth);
-}
-static void allocate_registers(Function *f){
-    if(!optimize)return;count_uses(f->body,0);const int registers[]={3,12,13,14};
-    for(int r=0;r<4;r++){
-        Var *best=NULL;
-        for(int i=0;i<f->vars.n;i++){Var *v=f->vars.v[i];if(v->reg<0&&!v->address_taken&&(numeric(v->ty)||equal_type(v->ty,type_bool))&&v->uses&&(!best||v->uses>best->uses))best=v;}
-        if(best)best->reg=registers[r];
-    }
-}
+#include "arm64_emit.h"
 static void generate(void){
-    if(target_windows)bytes(&code,runtime_win_blob,sizeof(runtime_win_blob));else bytes(&code,runtime_blob,sizeof(runtime_blob));
-    for(int i=0;i<all_functions.n;i++)((Function*)all_functions.v[i])->label=new_label();
+    if(target_arm64){generate_arm64();return;}
+    if(target_windows)bytes(&code,runtime_win_blob,sizeof(runtime_win_blob));else if(target_macos)bytes(&code,runtime_macos_blob,sizeof(runtime_macos_blob));else bytes(&code,runtime_blob,sizeof(runtime_blob));
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=native_import(f->foreign_library[target_windows?1:0],f->foreign_symbol);}
     for(int i=0;i<classes.n;i++){Class *c=classes.v[i];c->label=new_label();if(has_owned_fields(c)||!c->record)c->drop_label=new_label();}
-    entry_offset=code.n;INS(0x31,0xed,0x54);rt_call_raw(target_windows?WRT_init:RT_init);INS(0x5f);rt_call(RT_args_init);
+    entry_offset=code.n;
+    if(target_macos){INS(0x31,0xed,0x56,0x57);rt_call_raw(MRT_init);INS(0x5f,0x5e);}
+    else{INS(0x31,0xed,0x54);rt_call_raw(target_windows?WRT_init:RT_init);INS(0x5f);}
+    rt_call(RT_args_init);
+    if(callback_state_label>=0){INS(0x4c,0x89,0x3d);fix(&code,callback_state_label,true);}
     /* R15 is reserved for runtime state and preserved by all runtime routines. */
     INS(0x49,0xc7,0x87);u32(&code,88);u32(&code,debug_memory?1:0);call_label(main_function->label);
     INS(0x50);rt_call(RT_finish);INS(0x58);
     if(isvoid(main_function->result)){INS(0x31,0xff);}else{movreg(RDI,RAX);INS(0x81,0xe7,0xff,0x00,0x00,0x00);}
-    if(target_windows)rt_call_raw(WRT_exit);else{immediate(RAX,60);INS(0x0f,0x05,0x0f,0x0b);}
+    if(target_windows)rt_call_raw(WRT_exit);else if(target_macos)rt_call_raw(MRT_exit);else{immediate(RAX,60);INS(0x0f,0x05,0x0f,0x0b);}
     for(int i=0;i<all_functions.n;i++){
         Function *f=all_functions.v[i];generating=f;mark(f->label,&code);return_label=new_label();loop_count=0;cleanups.n=0;
-        allocate_registers(f);
+        if(f->foreign){emit_c_import(f);f->code_end=code.n;continue;}
         INS(0x55,0x48,0x89,0xe5);
         unsigned saved[4],saved_count=0;
         const unsigned candidates[]={3,12,13,14};
         if(optimize)for(int r=0;r<4;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==(int)candidates[r]){saved[saved_count++]=candidates[r];break;}
         uint32_t slots=(uint32_t)(f->slots+(f->owner?1:0));
-        uint32_t locals=(slots+saved_count)*8;locals=(locals+15)&~15u;
+        int caller_saved[4],caller_count=0;
+        if(optimize&&!target_arm64)for(int r=8;r<12;r++)for(int j=0;j<f->vars.n;j++)if(((Var*)f->vars.v[j])->reg==r){caller_saved[caller_count++]=r;break;}
+        uint32_t locals=(slots+saved_count+(unsigned)caller_count)*8;locals=(locals+15)&~15u;
         /* Check before touching the frame: also covers exceptionally large
          * locals, not just recursive call count. Keep headroom for diagnostics. */
-        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);
-        int stack_ok=new_label();branch_if(0x83,stack_ok);panic_at(11,f->t);mark(stack_ok,&code);
+        cold_active=optimize&&!debug_symbols;
+        movreg(RAX,RSP);INS(0x48,0x2d);u32(&code,locals);INS(0x49,0x3b,0x47,0x68);trap_if(0x82,11,f->t);cold_active=false;
         if(target_windows&&locals>=4096){
             /* Grow through every Windows guard page before the first call.
              * Jumping directly over it can fault in otherwise valid functions. */
@@ -693,22 +850,26 @@ static void generate(void){
             if(locals%4096){INS(0x48,0x81,0xec);u32(&code,locals%4096);}
         }else{INS(0x48,0x81,0xec);u32(&code,locals);}
         for(unsigned r=0;r<saved_count;r++){u8(&code,saved[r]>=8?0x4c:0x48);u8(&code,0x89);u8(&code,0x85+((saved[r]&7)*8));u32(&code,(uint32_t)(-8*(slots+r+1)));}
+        for(int r=0;r<caller_count;r++)spill_regs[r]=caller_saved[r];spill_count=caller_count;spill_base=(int)(slots+saved_count);
         int count=f->params.n+(f->owner?1:0);
         if(f->owner){INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1)));INS(0x48,0x89,0x45,0xf8);}
         for(int j=0;j<f->params.n;j++){
             Var *v=f->params.v[j];int index=j+(f->owner?1:0);
-            INS(0x48,0x8b,0x85);u32(&code,(uint32_t)(16+8*(count-1-index)));
-            store_local(v);
+            uint32_t from=(uint32_t)(16+8*(count-1-index));
+            if(optimize&&v->reg>=0&&!inline_type(v->ty)&&(v->ty.depth||v->ty.kind==TY_I64||v->ty.kind==TY_U64||v->ty.kind==TY_F64||v->ty.kind==TY_OBJ)){
+                u8(&code,v->reg>=8?0x4c:0x48);INS(0x8b);u8(&code,0x85+(unsigned)((v->reg&7)*8));u32(&code,from);
+            }else{INS(0x48,0x8b,0x85);u32(&code,from);store_local(v);}
             if(v->ownership==1)push(&cleanups,v);
         }
         for(int j=0;j<f->params.n;j++){Var *v=f->params.v[j];if(v->length_slot>=0){load_local(RAX,v);cache_text_length(v);}}
-        generating_body=new_label();mark(generating_body,&code);gen_stmt(f->body);
-        gen_cleanup(0);
-        if(isvoid(f->result)){INS(0x31,0xc0);}else panic_at(7,f->t);
-        mark(return_label,&code);
+        generating_body=new_label();mark(generating_body,&code);
+        if(optimize){cold_active=!debug_symbols;backend_emit_function(backend_function(f));cold_active=false;}
+        else{gen_stmt(f->body);gen_cleanup(0);if(isvoid(f->result)){INS(0x31,0xc0);}else panic_at(7,f->t);}
+        mark(return_label,&code);spill_count=0;
         for(unsigned r=0;r<saved_count;r++){u8(&code,saved[r]>=8?0x4c:0x48);u8(&code,0x8b);u8(&code,0x85+((saved[r]&7)*8));u32(&code,(uint32_t)(-8*(slots+r+1)));}
-        INS(0xc9,0xc3);f->code_end=code.n;
+        INS(0xc9,0xc3);emit_cold_traps();f->code_end=code.n;
     }
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(f->callback)emit_c_callback(f);}
     /* One drop function per concrete record. Calls keep recursive types finite
      * in the compiler and share the same runtime stack guard as user code. */
     for(int i=0;i<classes.n;i++){
@@ -717,8 +878,13 @@ static void generate(void){
         movreg(RAX,RSP);INS(0x48,0x83,0xe8,0x10,0x49,0x3b,0x47,0x68);
         int ok=new_label(),done=new_label();branch_if(0x83,ok);panic_at(11,c->t);mark(ok,&code);
         INS(0x48,0x83,0xec,0x10,0x48,0x8b,0x45,0x10,0x48,0x89,0x45,0xf8,0x48,0x85,0xc0);branch_if(0x84,done);
-        for(int j=c->fields.n-1;j>=0;j--){Field *f=c->fields.v[j];if(!f->owned)continue;
-            INS(0x48,0x8b,0x45,0xf8,0x48,0x8b,0x80);u32(&code,(uint32_t)f->offset);gen_release(f->ty);
+        Function *destructor=find_method(c,"drop",NULL);if(destructor){INS(0xff,0x75,0xf8);call_label(destructor->label);clean_stack(1);}
+        for(int k=0;k<(c->tagged?c->variants.n:1);k++){
+            Vec fields=c->tagged?((Variant*)c->variants.v[k])->fields:c->fields;int next=new_label();
+            if(c->tagged){INS(0x48,0x8b,0x45,0xf8,0x48,0x81,0x38);u32(&code,(uint32_t)((Variant*)c->variants.v[k])->tag);branch_if(0x85,next);}
+            for(int j=fields.n-1;j>=0;j--){Field *f=fields.v[j];if(!f->owned)continue;
+                INS(0x48,0x8b,0x45,0xf8,0x48,0x8b,0x80);u32(&code,(uint32_t)f->offset);gen_release(f->ty);
+            }mark(next,&code);
         }
         INS(0x48,0x8b,0x7d,0xf8);rt_call(RT_free);mark(done,&code);INS(0xc9,0xc3);
     }
@@ -730,13 +896,14 @@ static void generate(void){
     }
     if(!data.n)u8(&data,0);
 }
-static size_t align_page(size_t size){return (size+4095)&~(size_t)4095;}
+static size_t align_page(size_t size){size_t page=target_macos&&target_arm64?16384:4096;return (size+page-1)&~(page-1);}
 #define ELF_BASE UINT64_C(0)
 #include "debug_info.h"
 static void apply_fixes(uint64_t base,size_t text_rva,size_t data_rva){
+    if(target_arm64)apply_arm_fixes(base,text_rva,data_rva);
     for(int i=0;i<fixes.n;i++){
         Fix *f=fixes.v[i];Label *l=labels.v[f->label];if(!l->defined)fatal("rótulo não definido");
-        uint64_t address=base+(l->section?data_rva:text_rva)+l->position;
+        uint64_t address=base+(l->section==2?native_import_rva:l->section?data_rva:text_rva)+l->position;
         if(f->relative){
             int64_t diff=(int64_t)address-(int64_t)(base+text_rva+f->position+4);
             if(diff<INT32_MIN||diff>INT32_MAX)fatal("salto fora do alcance");
@@ -747,29 +914,58 @@ static void apply_fixes(uint64_t base,size_t text_rva,size_t data_rva){
         }
     }
 }
+#include "ffi_elf.h"
 static void write_elf(const char *path){
     for(int i=0;i<fixes.n;i++){Fix *f=fixes.v[i];if(f->buffer==&code&&!f->relative)fatal("ELF PIE exige endereços de código relativos a RIP");}
-    size_t data_offset=align_page(4096+code.n);apply_fixes(ELF_BASE,4096,data_offset);
+    size_t data_offset=align_page(4096+code.n);bool dynamic=native_imports.n!=0||callback_state_label>=0;
+    if(dynamic){native_import_rva=align_page(data_offset+data.n);build_elf_imports(native_import_rva);}
+    apply_fixes(ELF_BASE,4096,data_offset);
     Elf64_Ehdr eh={0};memcpy(eh.e_ident,ELFMAG,SELFMAG);eh.e_ident[EI_CLASS]=ELFCLASS64;eh.e_ident[EI_DATA]=ELFDATA2LSB;eh.e_ident[EI_VERSION]=EV_CURRENT;
-    eh.e_type=ET_DYN;eh.e_machine=EM_X86_64;eh.e_version=EV_CURRENT;eh.e_entry=ELF_BASE+4096+entry_offset;
+    eh.e_type=ET_DYN;eh.e_machine=target_arm64?183:EM_X86_64;eh.e_version=EV_CURRENT;eh.e_entry=ELF_BASE+4096+entry_offset;
     eh.e_phoff=sizeof(eh);eh.e_ehsize=sizeof(eh);eh.e_phentsize=sizeof(Elf64_Phdr);eh.e_phnum=4;
-    Elf64_Phdr ph[4]={0};
+    Elf64_Phdr ph[9]={0};
     ph[0]=(Elf64_Phdr){.p_type=PT_LOAD,.p_flags=PF_R,.p_offset=0,.p_vaddr=ELF_BASE,.p_paddr=ELF_BASE,.p_filesz=4096,.p_memsz=4096,.p_align=4096};
     ph[1]=(Elf64_Phdr){.p_type=PT_LOAD,.p_flags=PF_R|PF_X,.p_offset=4096,.p_vaddr=ELF_BASE+4096,.p_paddr=ELF_BASE+4096,.p_filesz=code.n,.p_memsz=code.n,.p_align=4096};
     ph[2]=(Elf64_Phdr){.p_type=PT_LOAD,.p_flags=PF_R,.p_offset=data_offset,.p_vaddr=ELF_BASE+data_offset,.p_paddr=ELF_BASE+data_offset,.p_filesz=data.n,.p_memsz=data.n,.p_align=4096};
     ph[3]=(Elf64_Phdr){.p_type=PT_GNU_STACK,.p_flags=PF_R|PF_W,.p_align=16};
-    if(debug_symbols)append_debug_elf(&eh,data_offset+data.n);
+    const char *interpreter=target_arm64?"/lib/ld-linux-aarch64.so.1":"/lib64/ld-linux-x86-64.so.2";size_t interpreter_size=strlen(interpreter)+1;
+    if(dynamic){
+        eh.e_phnum=9;
+        ph[4]=(Elf64_Phdr){.p_type=6,.p_flags=PF_R,.p_offset=sizeof(eh),.p_vaddr=sizeof(eh),.p_paddr=sizeof(eh),.p_filesz=sizeof(ph),.p_memsz=sizeof(ph),.p_align=8};
+        ph[5]=(Elf64_Phdr){.p_type=3,.p_flags=PF_R,.p_offset=1024,.p_vaddr=1024,.p_paddr=1024,.p_filesz=interpreter_size,.p_memsz=interpreter_size,.p_align=1};
+        ph[6]=(Elf64_Phdr){.p_type=PT_LOAD,.p_flags=PF_R|PF_W,.p_offset=native_import_rva,.p_vaddr=native_import_rva,.p_paddr=native_import_rva,.p_filesz=elf_imports.n,.p_memsz=align_page(elf_imports.n),.p_align=4096};
+        ph[7]=(Elf64_Phdr){.p_type=2,.p_flags=PF_R|PF_W,.p_offset=native_import_rva+elf_dynamic_offset,.p_vaddr=native_import_rva+elf_dynamic_offset,.p_paddr=native_import_rva+elf_dynamic_offset,.p_filesz=elf_dynamic_size,.p_memsz=elf_dynamic_size,.p_align=8};
+        ph[8]=(Elf64_Phdr){.p_type=0x6474e552,.p_flags=PF_R,.p_offset=native_import_rva,.p_vaddr=native_import_rva,.p_paddr=native_import_rva,.p_filesz=elf_imports.n<elf_relro_size?elf_imports.n:elf_relro_size,.p_memsz=elf_relro_size,.p_align=1};
+        /* PT_PHDR must precede LOAD entries for the dynamic loader. */
+        Elf64_Phdr first=ph[4],interp=ph[5],stack=ph[3];ph[4]=ph[2];ph[3]=ph[1];ph[2]=ph[0];ph[0]=first;ph[1]=interp;ph[5]=stack;
+    }
+    if(debug_symbols)append_debug_elf(&eh,dynamic?native_import_rva+elf_imports.n:data_offset+data.n);
     protect_output(path);
     FILE *fp=fopen(path,"wb");if(!fp)fatal("não foi possível criar %s: %s",path,strerror(errno));
-    unsigned char header[4096]={0};memcpy(header,&eh,sizeof(eh));memcpy(header+sizeof(eh),ph,sizeof(ph));
+    unsigned char header[4096]={0};memcpy(header,&eh,sizeof(eh));memcpy(header+sizeof(eh),ph,(size_t)eh.e_phnum*sizeof(Elf64_Phdr));if(dynamic)memcpy(header+1024,interpreter,interpreter_size);
     bool ok=fwrite(header,1,sizeof(header),fp)==sizeof(header)&&fwrite(code.v,1,code.n,fp)==code.n;
     size_t pad=data_offset-4096-code.n;unsigned char zero[4096]={0};if(ok&&pad)ok=fwrite(zero,1,pad,fp)==pad;
-    if(ok)ok=fwrite(data.v,1,data.n,fp)==data.n;if(ok&&debug_symbols)ok=fwrite(debug_tail.v,1,debug_tail.n,fp)==debug_tail.n;if(fclose(fp))ok=false;
+    if(ok)ok=fwrite(data.v,1,data.n,fp)==data.n;
+    if(ok&&dynamic){size_t gap=native_import_rva-data_offset-data.n;if(gap)ok=fwrite(zero,1,gap,fp)==gap;if(ok)ok=fwrite(elf_imports.v,1,elf_imports.n,fp)==elf_imports.n;}
+    if(ok&&debug_symbols)ok=fwrite(debug_tail.v,1,debug_tail.n,fp)==debug_tail.n;if(fclose(fp))ok=false;
     if(!ok){unlink(path);fatal("erro ao gravar %s",path);}if(chmod(path,0755))fatal("não foi possível marcar %s como executável: %s",path,strerror(errno));
 }
 
 #include "pe_writer.h"
-static void write_executable(const char *path){if(target_windows)write_pe(path);else write_elf(path);}
+#include "macho_writer.h"
+#include "icon_icns.h"
+static void bundle_file(const char*path,const void*contents,size_t size){protect_output(path);FILE*f=fopen(path,"wb");if(!f)fatal("não foi possível criar %s",path);bool ok=fwrite(contents,1,size,f)==size;if(fclose(f))ok=false;if(!ok)fatal("erro ao gravar %s",path);}
+static void write_executable(const char *path){
+    if(bundle_app){
+        if(mkdir(path,0755))fatal("--app exige uma pasta de saída nova: %s",path);
+        char*contents=path_join(path,"Contents"),*macos=path_join(contents,"MacOS"),*resources=path_join(contents,"Resources");
+        if(mkdir(contents,0755)||mkdir(macos,0755)||mkdir(resources,0755))fatal("erro ao criar bundle macOS");
+        char*exe=path_join(macos,"program"),*icon=path_join(resources,"compiled.icns"),*info=path_join(contents,"Info.plist");
+        const char*plist="<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>program</string><key>CFBundleIdentifier</key><string>org.assisscript.program</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleName</key><string>AssisScript</string><key>CFBundleIconFile</key><string>compiled.icns</string></dict></plist>\n";
+        write_macho(exe);bundle_file(icon,compiled_icns,sizeof(compiled_icns));bundle_file(info,plist,strlen(plist));if(debug_symbols)write_debug_map(exe);free(contents);free(macos);free(resources);free(exe);free(icon);free(info);return;
+    }
+    if(target_windows)write_pe(path);else if(target_macos)write_macho(path);else write_elf(path);
+}
 static void help(void){
     puts("AssisScript " VERSION " | compilador nativo " HOST_NAME "\n"
          "\nUso: assis <comando> [arquivo.assis] [opções]\n"
@@ -787,15 +983,17 @@ static void help(void){
          "      --diagnostics=json           emite erros estruturados (UTF-16)\n"
          "      --no-opt                     desativa otimizações para comparação\n"
          "      --debug                      acusa vazamentos e preenche memória liberada\n"
-         "      --symbols                    build com mapa JSON e DWARF/símbolos em ELF\n"
-         "      --safe                       exige entrada safe e fronteiras unsafe explícitas\n"
+         "      --symbols                    build com mapa JSON e símbolos ELF/PE/Mach-O\n"
+         "      --app                        bundle macOS com ícone v1 (saída nova)\n"
+         "      --safe                       perfil padrão: entrada safe e fronteiras unsafe\n"
+         "      --legacy                     compatibilidade explícita com entrada legada\n"
          "  -I <pasta>                       pesquisa módulos nessa pasta\n"
          "  assis tokens [fonte]              mostra tokens e posições\n"
          "  assis doctor                      mostra informações da instalação\n"
          "  assis version                     mostra a versão\n"
          "  assis help                        mostra esta ajuda\n"
          "\nSem fonte, procura assis.assis no diretório atual.\n"
-         "build aceita --target windows-x64 ou --target linux-x64.\n"
+         "build: --target windows-x64, linux-x64, macos-x64, linux-arm64, macos-arm64, page-asv2 (experimental).\n"
          "Aliases: criar, compilar, executar, verificar.\n"
          "O compilador não chama Python, GCC, Clang, assembler ou linker.");
 }
@@ -804,13 +1002,13 @@ static void create_project(const char *folder){
     if(mkdir(folder,0755))fatal("não foi possível criar %s: %s",folder,strerror(errno));
     size_t size=strlen(folder)+32;char *path=mem(size);snprintf(path,size,"%s/assis.assis",folder);
     FILE *f=fopen(path,"w");if(!f)fatal("não foi possível criar %s",path);
-    const char *sample="#body src.pillow\n\n"
-        "assis assis_assis(): int {\n    let numeros: Array<int> = [21];\n"
-        "    print(\"Assis, mundo. Fodase.\", dobro(numeros[0]));\n    free(numeros);\n    return 0;\n}\n";
+    const char *sample="import \"src.pillow\";\n\n"
+        "safe fn main(): int {\n    own numeros: Array<int> = [21];\n"
+        "    print(\"Hello, world!\", dobro(numeros[0]));\n    return 0;\n}\n";
     bool ok=fputs(sample,f)>=0;if(fclose(f))ok=false;if(!ok)fatal("erro ao criar projeto");
     snprintf(path,size,"%s/src",folder);if(mkdir(path,0755))fatal("não foi possível criar src");
     const char *names[]={"src.pillow","src/calculos.assis"};
-    const char *contents[]={"#yuri <src/calculos.assis>\n","/// Retorna o dobro de valor em aritmética modular de 64 bits.\nassis dobro(valor: int): int { return valor * 2; }\n"};
+    const char *contents[]={"import \"src/calculos.assis\";\n","/// Retorna o dobro de valor em aritmética modular de 64 bits.\npure fn dobro(valor: int): int { return valor * 2; }\n"};
     for(int i=0;i<2;i++){snprintf(path,size,"%s/%s",folder,names[i]);f=fopen(path,"w");if(!f)fatal("não foi possível criar %s",path);ok=fputs(contents[i],f)>=0;if(fclose(f))ok=false;if(!ok)fatal("erro ao criar %s",path);}
     printf("ASSIS: projeto criado em %s\nEntre na pasta e execute: assis run\n",folder);
 }
@@ -820,7 +1018,7 @@ static int run_program(double timeout){
     char directory[]="/tmp/assisscript-XXXXXX";if(!mkdtemp(directory))fatal("não foi possível criar diretório temporário: %s",strerror(errno));
     char path[128];snprintf(path,sizeof(path),"%s/programa",directory);write_executable(path);fflush(NULL);
     pid_t child=fork();if(child<0){unlink(path);rmdir(directory);fatal("fork falhou: %s",strerror(errno));}
-    if(!child){execl(path,path,(char*)NULL);fprintf(stderr,"FODASE: não foi possível executar %s: %s\n",path,strerror(errno));_exit(126);}
+    if(!child){execl(path,path,(char*)NULL);fprintf(stderr,"assis: não foi possível executar %s: %s\n",path,strerror(errno));_exit(126);}
     int status=0;double start=now_seconds();bool timed_out=false;
     for(;;){
         pid_t result=waitpid(child,&status,timeout>0?WNOHANG:0);
@@ -829,9 +1027,9 @@ static int run_program(double timeout){
         struct timespec nap={0,10000000};nanosleep(&nap,NULL);
     }
     unlink(path);rmdir(directory);
-    if(timed_out){fputs("FODASE: o programa excedeu o tempo de execução definido.\n",stderr);return 124;}
+    if(timed_out){fputs("assis: o programa excedeu o tempo de execução definido.\n",stderr);return 124;}
     if(WIFEXITED(status))return WEXITSTATUS(status);
-    if(WIFSIGNALED(status)){fprintf(stderr,"FODASE: programa encerrado pelo sinal %d.\n",WTERMSIG(status));return 128+WTERMSIG(status);}return 1;
+    if(WIFSIGNALED(status)){fprintf(stderr,"assis: programa encerrado pelo sinal %d.\n",WTERMSIG(status));return 128+WTERMSIG(status);}return 1;
 }
 #else
 static int run_program(double timeout){
@@ -861,7 +1059,7 @@ static int run_program(double timeout){
     else if(result==WAIT_OBJECT_0){if(!GetExitCodeProcess(pi.hProcess,&status))status=2;}
     else {TerminateProcess(pi.hProcess,2);WaitForSingleObject(pi.hProcess,INFINITE);status=2;}
     CloseHandle(pi.hThread);CloseHandle(pi.hProcess);DeleteFileW(path);RemoveDirectoryW(directory);
-    if(timed_out)fputs("FODASE: o programa excedeu o tempo de execução definido.\n",stderr);
+    if(timed_out)fputs("assis: o programa excedeu o tempo de execução definido.\n",stderr);
     return (int)status;
 }
 #endif
@@ -872,10 +1070,12 @@ static const char *token_name(Token *t){
 static int compiler_main(int argc,char **argv){
     for(int i=1;i<argc;i++)if(same(argv[i],"--diagnostics=json"))json_diagnostics=true;
     if(argc<2){help();return 0;}const char *cmd=argv[1];
+    if(same(cmd,"page-compile-worker"))return page_compile_stream(argc,argv);
     if(same(cmd,"--help")||same(cmd,"help")||same(cmd,"--ajuda")){help();return 0;}
     if(same(cmd,"--version")||same(cmd,"version")){puts("AssisScript " VERSION " (nativo, " HOST_NAME ")");return 0;}
     if(same(cmd,"doctor")){
-        puts("AssisScript " VERSION "\nHost: " HOST_NAME "\nBackends: ELF64 Linux / PE32+ Windows x64\nRuntime: incorporado; usa APIs do sistema de destino\nDependências para compilar: nenhuma ferramenta externa\nEntrada do projeto: assis.assis");return 0;
+        puts("AssisScript " VERSION "\nHost: " HOST_NAME "\nBackends: ELF64 Linux x64/ARM64 / PE32+ Windows x64 / Mach-O macOS x64/ARM64 (experimental)\nRuntime: incorporado; usa APIs do sistema de destino\nDependências para compilar: nenhuma ferramenta externa\nEntrada do projeto: assis.assis");
+        if(!HOST_RUN_X64)puts("Host ARM64: check/ir/build/run/test nativos disponíveis.");return 0;
     }
     if(same(cmd,"new")||same(cmd,"init")||same(cmd,"create")){if(argc!=3)fatal("use: assis new <pasta>");create_project(argv[2]);return 0;}
     if(same(cmd,"fmt"))return format_command(argc,argv);
@@ -886,21 +1086,25 @@ static int compiler_main(int argc,char **argv){
     bool validate=same(cmd,"check")||same(cmd,"verificar")||locking||documenting||inspecting_ir,show_tokens=same(cmd,"tokens");
     if(documenting)library_check=true;
     if(!build&&!run&&!validate&&!show_tokens)fatal("comando desconhecido: %s. Use assis help.",cmd);
-    const char *input=NULL,*output=NULL;double timeout=0;
+    const char *input=NULL,*output=NULL;double timeout=0;int safety_option=0;
     for(int i=2;i<argc;i++){
         if(same(argv[i],"-o")||same(argv[i],"--output")){if((!build&&!documenting)||i+1>=argc)fatal("-o exige um destino em build/doc");output=argv[++i];}
         else if(same(argv[i],"--timeout")){
             if(!run||i+1>=argc)fatal("--timeout exige segundos e só pode ser usado em run");char *end=NULL;errno=0;timeout=strtod(argv[++i],&end);
             if(errno||!end||*end||!isfinite(timeout)||timeout<=0)fatal("--timeout deve ser um número positivo");
         }else if(same(argv[i],"--target")){
-            if((!build&&!run)||i+1>=argc)fatal("--target exige linux-x64 ou windows-x64 em build/run");const char *target=argv[++i];
-            if(same(target,"windows-x64"))target_windows=true;else if(same(target,"linux-x64"))target_windows=false;else fatal("destino desconhecido: %s",target);
+            if((!build&&!run)||i+1>=argc)fatal("--target exige um destino em build/run");const char *target=argv[++i];
+            if(!same(target,"windows-x64")&&!same(target,"linux-x64")&&!same(target,"macos-x64")&&!same(target,"linux-arm64")&&!same(target,"macos-arm64")&&!same(target,"page-asv2"))fatal("destino desconhecido: %s",target);
+            target_page=same(target,"page-asv2");
+            target_windows=same(target,"windows-x64");target_macos=same(target,"macos-x64")||same(target,"macos-arm64");target_arm64=same(target,"linux-arm64")||same(target,"macos-arm64");
         }else if(same(argv[i],"-I")){if(i+1>=argc)fatal("-I exige uma pasta");push(&include_dirs,argv[++i]);}
         else if(same(argv[i],"--diagnostics=json")){}
         else if(same(argv[i],"--no-opt")){optimize=false;}
         else if(same(argv[i],"--debug")){debug_memory=true;}
+        else if(same(argv[i],"--app")){if(!build)fatal("--app exige build");bundle_app=true;}
         else if(same(argv[i],"--symbols")){if(!build)fatal("--symbols exige build");debug_symbols=true;}
-        else if(same(argv[i],"--safe")){safe_entry=true;}
+        else if(same(argv[i],"--safe")){if(safety_option<0)fatal("--safe e --legacy são incompatíveis");safety_option=1;safe_entry=true;}
+        else if(same(argv[i],"--legacy")){if(safety_option>0)fatal("--safe e --legacy são incompatíveis");safety_option=-1;safe_entry=false;}
         else if(same(argv[i],"--library")){if(!validate)fatal("--library só pode ser usado em check");library_check=true;}
         else if(same(argv[i],"--stdin")){if(!validate)fatal("--stdin só pode ser usado em check");stdin_source=true;}
         else if(same(argv[i],"--overlay")){
@@ -911,18 +1115,24 @@ static int compiler_main(int argc,char **argv){
         else if(argv[i][0]=='-')fatal("opção desconhecida: %s",argv[i]);
         else if(!input)input=argv[i];else fatal("informe apenas um arquivo fonte");
     }
+    if(target_page&&(run||bundle_app||debug_symbols))fatal("page-asv2 exige build sem --app/--symbols; execute os bytes pelo host pagevm");
     if(run){
+        if(target_arm64==!!HOST_RUN_X64)fatal("run/test exige a arquitetura nativa do host; use build para compilar para outra arquitetura");
 #ifdef _WIN32
-        if(!target_windows)fatal("run no Windows exige destino windows-x64; use build para gerar Linux");
+        if(!target_windows)fatal("run no Windows exige destino windows-x64; use build para outro sistema");
+#elif defined(__APPLE__)
+        if(!target_macos)fatal("run no macOS exige destino macOS nativo; use build para outro sistema");
 #else
-        if(target_windows)fatal("run no Linux exige destino linux-x64; use build para gerar Windows");
+        if(target_windows||target_macos)fatal("run no Linux exige destino Linux nativo; use build para outro sistema");
 #endif
     }
+    if(bundle_app&&!target_macos)fatal("--app exige destino macOS");
     if(!input)input="assis.assis";module_search_paths();initialize_packages(input);Vec expanded={0};load_module(input,NULL,stdin_source,&expanded,0);tokens=expanded;
     if(!locking)package_lock(false);
     if(show_tokens){for(int i=0;i<tokens.n;i++){Token *t=tokens.v[i];printf("%4d:%-3d %-18s %s\n",t->line,t->col,token_name(t),t->text);}return 0;}
-    scan_namespaces();parse();if(testing)prepare_tests();bind_namespaces();check();check_ownership();check_safety();prepare_ir();prepare_ranges();if(inspecting_ir){print_ir();return 0;}if(locking){package_lock(true);return 0;}if(documenting){document_api(output);return 0;}if(validate){if(json_diagnostics)puts("{\"ok\":true}");else printf("ASSIS: %s passou na análise de sintaxe e tipos.\n",input);return 0;}
-    generate();if(run)return run_program(timeout);
+    scan_platforms();scan_namespaces();parse();if(testing)prepare_tests();bind_namespaces();check();check_ownership();check_safety();if(target_page)page_check_profile();prepare_ir();prepare_ranges();prepare_registers();if(inspecting_ir){prepare_backend_ir();print_ir();return 0;}if(locking){package_lock(true);return 0;}if(documenting){document_api(output);return 0;}if(validate){if(json_diagnostics)puts("{\"ok\":true}");else printf("ASSIS: %s passou na análise de sintaxe e tipos.\n",input);return 0;}
+    if(target_page){prepare_backend_ir();discard_frontend_ast();page_write(output?output:"page.asv2");return 0;}
+    if(optimize||target_arm64){prepare_backend_ir();if(optimize)discard_frontend_ast();}generate();if(run)return run_program(timeout);
     if(!output){
         size_t len=strlen(input);char *name=copy(input,len);char *slash=strrchr(name,'/'),*dot=strrchr(name,'.');
 #ifdef _WIN32
@@ -938,7 +1148,7 @@ static int compiler_main(int argc,char **argv){
         if(!exe){char *name=mem(len+5);snprintf(name,len+5,"%s.exe",output);output=name;}
     }
     protect_output(output);
-    write_executable(output);if(debug_symbols)write_debug_map(output);printf("ASSIS: executável nativo gerado em %s\n",output);return 0;
+    write_executable(output);if(debug_symbols&&!bundle_app)write_debug_map(output);printf("ASSIS: executável nativo gerado em %s\n",output);return 0;
 }
 #ifdef _WIN32
 int wmain(int argc,wchar_t **wide_argv){

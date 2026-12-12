@@ -1,0 +1,344 @@
+namespace framereader;
+import "std/pageframe.assis";
+import "std/reader.assis";
+
+/// Owned read-only text selection for a sealed, possibly SSC-composed Frame.
+/// Offsets refer to copied reading text, never source, labels or host pointers.
+public final class Reader{
+    private own content:*byte;private own starts:*int;private own advances:*int;
+    private own boundaries:graphemes::Index;
+    private let used:int;private let lines:int;private let revision:int;
+    private let instance:int;private let semantic:int;private let window_instance:int;
+    private let anchor:int;private let caret:int;private let request:int;private let generation:int;
+    private let control:bool;private let shift:bool;private let dragging:bool;
+    private let focus:doctree::NodeId;private let pressed:doctree::NodeId;private let keyboard:doctree::NodeId;
+    private let enter:bool;private let space:bool;
+    private let editing:pageedit::Edit;
+    private let edit_request:int;
+    private let field_pointer:bool;private let field_x:int;
+    private let preview_request:int;private let preview_x:int;
+    private let edit_anchor:int;
+    private let scroll:int;private let active:bool;private let code:int;
+    fn init(borrow mut self,borrow mut frame:pageframe::Frame,borrow document:documents::Document,
+            window_instance:int,max_bytes:int,metric:safe fn(borrow slice<byte>,int,int):int):void{
+        self.code=204;
+        if(!frame.current(document) || window_instance<1){return;}
+        self.code=401;if(max_bytes<20000000){return;}
+        self.lines=frame.run_count();let capacity:int=0;
+        for(let i:int=0;i<self.lines;i++){capacity+=frame.run(i).size+1;}
+        if(capacity>1081344){return;}
+        self.content=try_alloc<byte>(pageframe::maximum(1,capacity));self.starts=try_alloc<int>(self.lines+1);
+        self.advances=try_alloc<int>(capacity+1);
+        if(self.content==null || self.starts==null || self.advances==null){return;}
+        for(let i:int=0;i<self.lines;i++){
+            val run:pageframe::Run=frame.run(i);
+            if(i>0){
+                val previous:pageframe::Run=frame.run(i-1);
+                if(run.box!=previous.box){self.content[self.used]=byte(10);self.used++;}
+                else if(run.start==previous.start+previous.size+1){
+                    self.content[self.used]=byte(32);self.used++;
+                }
+            }
+            self.starts[i]=self.used;
+            for(let j:int=0;j<run.size;j++){self.content[self.used]=frame.run_text(i)[j];self.used++;}
+        }self.starts[self.lines]=self.used;
+        self.boundaries=try_new graphemes::Index(slice_of(self.content,0,self.used));
+        if(self.boundaries==null || self.boundaries.status()!=0){return;}
+        let work:int=0;
+        for(let i:int=0;i<self.lines;i++){
+            val run:pageframe::Run=frame.run(i);val b:pageframe::Box=frame.box(run.box);
+            let offset:int=0;let prior:int=0;
+            while(true){
+                if(!self.boundaries.boundary(self.starts[i]+offset)){self.code=304;return;}
+                work+=offset;if(work>8000000){return;}
+                val m:int=metric(slice_of(self.content,self.starts[i],offset),b.text_size,b.weight);
+                val width:int=m%4294967296;
+                if(m<0 || (m>>32)!=run.bounds.height || width<prior || width>run.bounds.width ||
+                   (offset==0 && width!=0) || (offset==run.size && width!=run.bounds.width)){
+                    self.code=304;return;
+                }
+                self.advances[self.starts[i]+offset]=width;prior=width;
+                if(offset==run.size){break;}
+                offset=self.boundaries.next(self.starts[i]+offset)-self.starts[i];
+                if(offset>run.size){self.code=304;return;}
+            }
+        }
+        self.revision=frame.version();self.instance=frame.instance();self.semantic=frame.semantic_version();
+        self.window_instance=window_instance;self.scroll=frame.scroll_y();
+        frame.seal();self.code=0;self.active=true;
+    }
+    fn is_open(borrow self):bool{return self.active;}
+    fn status(borrow self):int{return self.code;}
+    fn version(borrow self):int{return self.revision;}
+    fn current(borrow self,borrow frame:pageframe::Frame,borrow document:documents::Document):bool{
+        return self.active && frame.current(document) && frame.version()==self.revision &&
+            frame.instance()==self.instance && frame.semantic_version()==self.semantic;
+    }
+    fn text_bytes(borrow self):borrow(self) slice<byte>{return slice_of(self.content,0,self.used);}
+    fn selection_start(borrow self):int{return pageframe::minimum(self.anchor,self.caret);}
+    fn selection_end(borrow self):int{return pageframe::maximum(self.anchor,self.caret);}
+    fn selected_text(borrow self):borrow(self) slice<byte>{
+        return slice_of(self.content,self.selection_start(),self.selection_end()-self.selection_start());
+    }
+    fn select(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,anchor:int,caret:int):bool{
+        if(!self.current(frame,document) || !self.boundaries.boundary(anchor) || !self.boundaries.boundary(caret)){return false;}
+        self.anchor=anchor;self.caret=caret;return true;
+    }
+    fn focus_node(borrow self):doctree::NodeId{return self.focus;}
+    fn pending_edit(borrow self):pageedit::Edit{return self.editing;}
+    fn pending_anchor(borrow self):int{return self.edit_anchor;}
+    fn edit_ready(borrow self,request:int,node:doctree::NodeId):bool{
+        return request>0 && self.edit_request==request && self.request==request && pageframe::same(self.focus,node);
+    }
+    fn preview_selection(borrow self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,
+            request:int,node:doctree::NodeId,metric:safe fn(borrow slice<byte>,int,int):int):pageedit::Selection{
+        if(!self.field_pointer || request<1 || request!=self.preview_request || request!=self.request ||
+           !pageframe::same(self.pressed,node)){return new pageedit::Selection(-1,-1);}
+        return self.pointer_selection(frame,fields,node,self.preview_x,metric);
+    }
+    private fn pointer_selection(borrow self,borrow frame:pageframe::Frame,borrow fields:pageedit::Fields,
+            node:doctree::NodeId,x:int,metric:safe fn(borrow slice<byte>,int,int):int):pageedit::Selection{
+        val focused:bool=pageframe::same(self.focus,node);
+        let anchor:int=fields.selection(node).anchor;
+        if(!self.shift || !focused){anchor=frame.edit_point(fields,node,self.field_x,focused,metric);}
+        val caret:int=frame.edit_point(fields,node,x,focused,metric);
+        return new pageedit::Selection(anchor,caret);
+    }
+    fn gesture_active(borrow self):bool{return self.dragging || !doctree::absent(self.pressed) || !doctree::absent(self.keyboard);}
+    fn scroll_target(borrow self):int{return self.scroll;}
+    fn cancel_gesture(borrow mut self):void{self.dragging=false;self.field_pointer=false;self.pressed=new doctree::NodeId();self.keyboard=new doctree::NodeId();self.enter=false;self.space=false;self.control=false;self.shift=false;self.edit_request=0;}
+    fn run_start(borrow self,index:int):int{assert(self.active && index>=0 && index<self.lines);return self.starts[index];}
+    /// Selection geometry is cut from the exact run; author offsets are already composed.
+    fn highlight(borrow self,borrow frame:pageframe::Frame,index:int):pageframe::Rect{
+        if(!self.active || frame.version()!=self.revision || frame.instance()!=self.instance || index<0 || index>=self.lines){return new pageframe::Rect();}
+        val run:pageframe::Run=frame.run(index);val start:int=self.starts[index];
+        val a:int=pageframe::maximum(start,self.selection_start());val b:int=pageframe::minimum(start+run.size,self.selection_end());
+        if(a>=b){return new pageframe::Rect();}
+        // A soft-wrap boundary is both the prior line's end and next line's
+        // zero advance. Its terminal width belongs to the run, not the offset.
+        let right:int=self.advances[b];if(b==start+run.size){right=run.bounds.width;}
+        return pageframe::intersect(new pageframe::Rect(run.bounds.x+self.advances[a],run.bounds.y,
+            right-self.advances[a],run.bounds.height),frame.content_clip(run.box));
+    }
+    fn restore(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,borrow previous:Reader):bool{
+        if(!self.current(frame,document) || !previous.active || self.window_instance!=previous.window_instance){return false;}
+        self.request=previous.request;self.generation=previous.generation;
+        if(self.instance!=previous.instance || self.semantic!=previous.semantic || self.used!=previous.used){return false;}
+        for(let i:int=0;i<self.used;i++){if(self.content[i]!=previous.content[i]){return false;}}
+        self.anchor=previous.anchor;self.caret=previous.caret;self.enter=previous.enter;self.space=previous.space;
+        for(let i:int=0;i<frame.size();i++){
+            if(pageframe::same(frame.box(i).node,previous.focus) && frame.eligible(document,i)){self.focus=previous.focus;}
+        }return true;
+    }
+    /// A reflow of the same document/window may retain held modifier keys. Pointer
+    /// and activation gestures never transfer to a replacement projection.
+    fn restore_keys(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,borrow previous:Reader):bool{
+        if(!self.current(frame,document) || !previous.active || self.instance!=previous.instance || self.semantic!=previous.semantic ||
+           self.window_instance!=previous.window_instance || self.request!=previous.request || self.generation!=previous.generation){return false;}
+        self.control=previous.control;self.shift=previous.shift;return true;
+    }
+    private fn point(borrow self,borrow frame:pageframe::Frame,x:int,y:int):int{
+        if(x< -2147483648 || x>2147483647 || y< -2147483648 || y>2147483647){return -1;}
+        for(let box:int=frame.size()-1;box>=0;box--){
+            if(!pageframe::contains(frame.accessible_bounds(box),x,y)){continue;}
+            if(pageframe::interactive(frame.box(box).kind)){return -1;}
+            for(let i:int=0;i<self.lines;i++){
+                val run:pageframe::Run=frame.run(i);if(run.box!=box){continue;}
+                val clip:pageframe::Rect=pageframe::intersect(run.bounds,frame.content_clip(box));
+                if(clip.height==0 || y<clip.y || y>=clip.y+clip.height){continue;}
+                let at:int=self.starts[i];val end:int=at+run.size;
+                while(at<end){val next:int=self.boundaries.next(at);
+                    let right:int=self.advances[next];if(next==end){right=run.bounds.width;}
+                    if(x-run.bounds.x<self.advances[at]+(right-self.advances[at])/2){return at;}at=next;
+                }return end;
+            }return -1;
+        }return -1;
+    }
+    /// One envelope gate shared by keyboard/pointer and native accessible actions.
+    fn accept(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,projection:int,event:window::Event):bool{
+        if(!self.current(frame,document) || projection!=self.revision || event.status!=0 ||
+           event.instance!=self.window_instance || event.generation<1 ||
+           (self.generation!=0 && event.generation!=self.generation) || event.request_id<=self.request){return false;}
+        self.request=event.request_id;self.generation=event.generation;return true;
+    }
+    /// Change kinds 9..11 request a checkbox toggle, a validated local
+    /// submit, or report the first invalid checkbox. The host owns the commit.
+    fn activate(borrow self,borrow frame:pageframe::Frame,borrow document:documents::Document,node:doctree::NodeId):viewer::Change{
+        val target:doctree::NodeId=frame.activation_target(document,node);
+        if(doctree::absent(target)){return new viewer::Change();}
+        val kind:int=htdl::kind(document.nodes(),target);
+        if(kind==17){return new viewer::Change(8,target);}
+        if(kind==21){
+            if(pageedit::kind(document.nodes(),target)==1){return new viewer::Change(9,target);}
+            return new viewer::Change(12,target);
+        }
+        if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),target,9),utf8("submit"))){
+            val form:doctree::NodeId=frame.form_of(document,target);
+            if(doctree::absent(form)){return new viewer::Change();}
+            return new viewer::Change(10,form);
+        }
+        return new viewer::Change(2,target);
+    }
+    /// Host supplies the projection that owned the event. Reflow cancels gestures.
+    /// Change kinds 1..8 retain repaint, button, close, copy, zoom, scroll and link.
+    fn dispatch(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,projection:int,event:window::Event):viewer::Change{
+        val none:viewer::Change=new viewer::Change();
+        if(!self.accept(frame,document,projection,event)){return none;}
+        if(event.kind==1){self.close();return new viewer::Change(3,new doctree::NodeId());}
+        if(event.kind==5 || event.kind==10){self.cancel_gesture();return none;}
+        if(event.kind==3 && (event.arg1==0 || event.arg1==1)){
+            val down:bool=event.arg1==1;
+            if(event.arg0==17){self.control=down;}if(event.arg0==16){self.shift=down;}
+            if(self.control && down){
+                if(event.arg0==65){self.anchor=0;self.caret=self.used;return new viewer::Change(1,new doctree::NodeId());}
+                if(event.arg0==67){return new viewer::Change(4,new doctree::NodeId());}
+                if(event.arg0==187 || event.arg0==107){return new viewer::Change(5,new doctree::NodeId());}
+                if(event.arg0==189 || event.arg0==109 || event.arg0==48){return new viewer::Change(6,new doctree::NodeId());}
+            }
+            if(down && (event.arg0==37 || event.arg0==39)){
+                let at:int=self.boundaries.next(self.caret);if(event.arg0==37){at=self.boundaries.previous(self.caret);}
+                self.caret=at;if(!self.shift){self.anchor=at;}return new viewer::Change(1,new doctree::NodeId());
+            }
+            if(down && event.arg0==9){self.keyboard=new doctree::NodeId();self.pressed=new doctree::NodeId();self.focus=frame.next_focus(document,self.focus,self.shift);return new viewer::Change(1,self.focus);}
+            if(event.arg0==13){
+                if(!down){self.enter=false;return none;}if(self.enter){return none;}self.enter=true;
+                self.keyboard=new doctree::NodeId();self.pressed=new doctree::NodeId();
+                if(htdl::kind(document.nodes(),self.focus)==21){return none;}
+                return self.activate(frame,document,self.focus);
+            }
+            if(event.arg0==32){
+                if(down){if(self.space){return none;}self.space=true;self.pressed=new doctree::NodeId();
+                    val kind:int=htdl::kind(document.nodes(),self.focus);
+                    if(kind==9 || kind==21){self.keyboard=self.focus;return none;}
+                    self.scroll=pageframe::minimum(frame.max_scroll(),self.scroll+pageframe::maximum(1,frame.viewport().height/2));
+                    return new viewer::Change(7,new doctree::NodeId());
+                }
+                self.space=false;val target:doctree::NodeId=self.keyboard;self.keyboard=new doctree::NodeId();
+                if(!doctree::absent(target) && pageframe::same(target,self.focus)){return self.activate(frame,document,target);}return none;
+            }
+        }
+        if(event.kind==9 && event.arg0>= -2147483648 && event.arg0<=2147483647){
+            self.scroll=pageframe::minimum(frame.max_scroll(),pageframe::maximum(0,self.scroll-event.arg0/4));
+            return new viewer::Change(7,new doctree::NodeId());
+        }
+        if(event.kind==7){
+            self.dragging=false;self.keyboard=new doctree::NodeId();self.pressed=frame.hit(document,projection,event.arg0,event.arg1);
+            if(!doctree::absent(self.pressed)){
+                val kind:int=htdl::kind(document.nodes(),self.pressed);
+                if(kind==20 || kind==21){return none;}
+                self.focus=self.pressed;return new viewer::Change(1,self.focus);
+            }
+            val at:int=self.point(frame,event.arg0,event.arg1);
+            if(at>=0){if(!self.shift){self.anchor=at;}self.caret=at;self.dragging=true;return new viewer::Change(1,new doctree::NodeId());}
+        }
+        if(event.kind==4 || event.kind==8){
+            if(self.dragging){val at:int=self.point(frame,event.arg0,event.arg1);if(at>=0){self.caret=at;}
+                if(event.kind==8){self.dragging=false;}return new viewer::Change(1,new doctree::NodeId());}
+            if(event.kind==8){val pressed:doctree::NodeId=self.pressed;self.pressed=new doctree::NodeId();
+                if(!doctree::absent(pressed) && pageframe::same(pressed,frame.hit(document,projection,event.arg0,event.arg1))){
+                    val action:viewer::Change=self.activate(frame,document,pressed);
+                    if(action.kind==9){self.focus=action.node;}
+                    return action;
+                }}
+        }return none;
+    }
+    /// Editable profiles consume text and editing keys before reader shortcuts.
+    fn dispatch_fields(borrow mut self,borrow frame:pageframe::Frame,borrow document:documents::Document,
+            borrow fields:pageedit::Fields,projection:int,event:window::Event,
+            metric:safe fn(borrow slice<byte>,int,int):int):viewer::Change{
+        val none:viewer::Change=new viewer::Change();
+        val focused:bool=fields.has(self.focus);
+        if(event.kind==7){
+            val previous:int=self.request;
+            val change:viewer::Change=self.dispatch(frame,document,projection,event);
+            if(self.request==previous){return change;}
+            self.field_pointer=fields.has(self.pressed);
+            self.field_x=event.arg0;
+            return change;
+        }
+        if(event.kind==4 && self.field_pointer && fields.has(self.pressed)){
+            if(!self.accept(frame,document,projection,event)){return none;}
+            self.preview_x=event.arg0;self.preview_request=event.request_id;
+            return new viewer::Change(14,self.pressed);
+        }
+        if(event.kind==14){
+            if(event.arg1!=0 && event.arg1!=frame.instance()){return none;}
+            if(!self.accept(frame,document,projection,event) || !focused || self.dragging ||
+               !doctree::absent(self.pressed) || !pageedit::printable(event.arg0)){return none;}
+            self.editing=new pageedit::Edit(1,event.arg0,false);
+            self.edit_anchor=-1;
+            self.edit_request=event.request_id;
+            return new viewer::Change(12,self.focus);
+        }
+        if(event.kind==15){
+            if(event.arg1!=frame.instance() || event.arg0<1 || event.arg0>1024){return none;}
+            if(!self.accept(frame,document,projection,event) || !focused || self.dragging ||
+               !doctree::absent(self.pressed)){return none;}
+            self.editing=new pageedit::Edit(10,0,false);
+            self.edit_anchor=-1;
+            self.edit_request=event.request_id;
+            return new viewer::Change(15,self.focus);
+        }
+        if(focused && event.kind==3 && (event.arg1==0 || event.arg1==1)){
+            let command:int=0;
+            if(event.arg0==8){command=2;}
+            if(event.arg0==46){command=3;}
+            if(event.arg0==37){command=4;}
+            if(event.arg0==39){command=5;}
+            if(event.arg0==36){command=6;}
+            if(event.arg0==35){command=7;}
+            if(self.control && event.arg0==65){command=8;}
+            val copy:bool=self.control && event.arg0==67;
+            val paste:bool=self.control && event.arg0==86;
+            if(command>0 || copy || paste || event.arg0==32 || event.arg0==13){
+                if(!self.accept(frame,document,projection,event) || event.arg1==0){return none;}
+                if(copy){return new viewer::Change(4,self.focus);}
+                if(paste && !self.dragging && doctree::absent(self.pressed)){
+                    self.editing=new pageedit::Edit(10,0,false);
+                    self.edit_anchor=-1;
+                    self.edit_request=event.request_id;
+                    return new viewer::Change(13,self.focus);
+                }
+                if(command==0 || self.dragging || !doctree::absent(self.pressed)){return none;}
+                self.editing=new pageedit::Edit(command,0,self.shift && command!=8);
+                self.edit_anchor=-1;
+                self.edit_request=event.request_id;
+                return new viewer::Change(12,self.focus);
+            }
+        }
+        if(event.kind==8){
+            val pressed:doctree::NodeId=self.pressed;
+            val target:doctree::NodeId=frame.activation_target(document,pressed);
+            if(fields.has(target)){
+                if(!self.accept(frame,document,projection,event)){return none;}
+                self.pressed=new doctree::NodeId();
+                val range:bool=self.field_pointer && self.field_x!=event.arg0;
+                self.field_pointer=false;
+                if(!range && !pageframe::same(pressed,frame.hit(document,projection,event.arg0,event.arg1))){return none;}
+                let point:int=len(fields.value(target));
+                let anchor:int=-1;
+                val same_focus:bool=pageframe::same(target,self.focus);
+                if(range){
+                    val selection:pageedit::Selection=self.pointer_selection(frame,fields,target,event.arg0,metric);
+                    if(selection.anchor<0 || selection.caret<0){return none;}
+                    point=selection.caret;anchor=selection.anchor;
+                }else if(frame.edit_hit(document,target,event.arg0,event.arg1)){
+                    point=frame.edit_point(fields,target,event.arg0,same_focus,metric);
+                    if(point<0){return none;}
+                }
+                self.focus=target;
+                self.edit_anchor=anchor;
+                self.editing=new pageedit::Edit(9,point,range || self.shift);
+                self.edit_request=event.request_id;
+                return new viewer::Change(12,target);
+            }
+        }
+        return self.dispatch(frame,document,projection,event);
+    }
+    fn copy(borrow self,borrow frame:pageframe::Frame,borrow document:documents::Document,borrow window:window::Window):int{
+        if(!self.current(frame,document) || !window.opened()){return -2;}
+        if(self.selection_start()==self.selection_end()){return 0;}
+        return reader::copy_text(window,self.selected_text());
+    }
+    fn close(borrow mut self):void{self.active=false;self.cancel_gesture();}
+}

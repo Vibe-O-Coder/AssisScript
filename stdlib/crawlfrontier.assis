@@ -1,0 +1,223 @@
+namespace crawlfrontier;
+import "std/httpurl.assis";
+import "std/robots.assis";
+
+public value struct Job {let id:int;let attempt:int;}
+value struct Entry {let size:int;let host:int;let due:int;let attempts:int;let state:int;}
+value struct Host {let start:int;let size:int;let next:int;let active:bool;}
+
+pure fn url_limit():int{return 2048;}
+pure fn maximum(a:int,b:int):int{if(a>b){return a;}return b;}
+pure fn after(now:int,delay:int):int{
+    if(now>9223372036854775807-delay){return 9223372036854775807;}
+    return now+delay;
+}
+safe fn identical(borrow a:slice<byte>,borrow b:slice<byte>):bool{
+    if(len(a)!=len(b)){return false;}
+    for(let i:int=0;i<len(a);i++){if(a[i]!=b[i]){return false;}}
+    return true;
+}
+
+/// Stable textual key for HTTP(S). DNS answers and IP permissions are the
+/// network broker's responsibility. Origins keep their scheme and port.
+public safe fn canonical(borrow url:slice<byte>):own *byte {
+    if(len(url)>url_limit()){return try_alloc<byte>(0);}
+    val input:httpurl::Parts=httpurl::parse(url);
+    if(input.status!=0){return try_alloc<byte>(0);}
+    own cleaned:*byte=httpurl::resolve(url,utf8(""));
+    if(cleaned==null || len(cleaned)==0){return move(cleaned);}
+    borrow raw:slice<byte>=slice_of(cleaned,0,len(cleaned)-1);
+    val parts:httpurl::Parts=httpurl::parse(raw);
+    if(parts.status!=0){return try_alloc<byte>(0);}
+    let host_end:int=parts.host_end;
+    if(raw[host_end-1]==46){host_end--;}
+    let port:bool=parts.port!=80;if(parts.secure){port=parts.port!=443;}
+    own digits:*byte=try_alloc<byte>(5);
+    if(digits==null){return move(digits);}
+    let begin:int=5;let number:int=parts.port;
+    if(port){
+        while(number>0){begin--;digits[begin]=byte(48+number%10);number/=10;}
+    }
+    let size:int=host_end+parts.query_end-parts.path_start;
+    if(port){size+=6-begin;}
+    if(size>url_limit()){return try_alloc<byte>(0);}
+    own result:*byte=try_alloc<byte>(size);
+    if(result==null){return move(result);}
+    for(let i:int=0;i<host_end;i++){result[i]=byte(httpurl::lower(int(raw[i])));}
+    let at:int=host_end;
+    if(port){
+        result[at]=byte(58);at++;
+        for(let i:int=begin;i<5;i++){result[at]=digits[i];at++;}
+    }
+    for(let i:int=parts.path_start;i<parts.query_end;i++){
+        let c:int=int(raw[i]);
+        if(i>parts.path_start && (raw[i-1]==37 || (i>parts.path_start+1 && raw[i-2]==37))){
+            if(c>=97 && c<=102){c-=32;}
+        }
+        result[at]=byte(c);at++;
+    }
+    return move(result);
+}
+
+/// Single owner. Job attempts are generation numbers and cannot be replayed.
+/// Hosts share one in-flight slot across both schemes and all ports.
+public final class Frontier{
+    private own entries:*Entry;private own hosts:*Host;private own urls:*byte;
+    private let count:int;private let host_count:int;private let interval:int;private let clock:int;
+    private let ready:bool;
+    fn init(borrow mut self,capacity:int,interval:int):void{
+        if(capacity<1 || capacity>4096 || interval<1 || interval>3600000){return;}
+        self.entries=try_alloc<crawlfrontier::Entry>(capacity);
+        self.hosts=try_alloc<crawlfrontier::Host>(capacity);
+        self.urls=try_alloc<byte>(capacity*url_limit());
+        self.interval=interval;
+        self.ready=self.entries!=null && self.hosts!=null && self.urls!=null;
+    }
+    fn is_open(borrow self):bool{return self.ready;}
+    fn size(borrow self):int{return self.count;}
+    fn address(borrow self,id:int):borrow(self) slice<byte>{
+        assert(self.ready);
+        if(id<1 || id>self.count){return slice_of(self.urls,0,0);}
+        return slice_of(self.urls,(id-1)*url_limit(),self.entries[id-1].size);
+    }
+    /// Check a claimed address against the successful robots response for
+    /// its origin. The caller verifies where the policy was fetched.
+    fn allowed(borrow self,job:Job,borrow body:slice<byte>,borrow agent:slice<byte>):int{
+        if(!self.ready || job.id<1 || job.id>self.count){return -1;}
+        val entry:Entry=self.entries[job.id-1];
+        if(entry.state!=1 || entry.attempts!=job.attempt){return -1;}
+        borrow url:slice<byte>=self.address(job.id);
+        val parts:httpurl::Parts=httpurl::parse(url);
+        return robots::allowed(body,agent,slice_of(url,parts.path_start,parts.query_end-parts.path_start));
+    }
+    fn enqueue(borrow mut self,borrow url:slice<byte>,due:int):int{
+        if(!self.ready || due<0){return -1;}
+        own key:*byte=canonical(url);
+        if(key==null){return -4;}
+        if(len(key)==0){return -1;}
+        for(let i:int=0;i<self.count;i++){
+            if(identical(self.address(i+1),slice_of(key,0,len(key)))){return i+1;}
+        }
+        if(self.count==len(self.entries)){return -4;}
+        val parts:httpurl::Parts=httpurl::parse(slice_of(key,0,len(key)));
+        if(parts.status!=0){return -1;}
+        val host_size:int=parts.host_end-parts.host_start;
+        val start:int=self.count*url_limit();
+        let index:int=0;
+        while(index<self.host_count){
+            val host:Host=self.hosts[index];
+            if(identical(slice_of(self.urls,host.start,host.size),slice_of(key,parts.host_start,host_size))){break;}
+            index++;
+        }
+        for(let i:int=0;i<len(key);i++){self.urls[start+i]=key[i];}
+        if(index==self.host_count){
+            self.hosts[index]=new Host(start+parts.host_start,host_size,0,false);
+            self.host_count++;
+        }
+        self.entries[self.count]=new Entry(len(key),index,due,0,0);
+        self.count++;
+        return self.count;
+    }
+    fn claim(borrow mut self,now:int):Job{
+        if(!self.ready || now<self.clock){return new Job();}
+        self.clock=now;
+        let index:int= -1;let first:int=0;
+        for(let i:int=0;i<self.count;i++){
+            val entry:Entry=self.entries[i];val host:Host=self.hosts[entry.host];
+            if(entry.state!=0 || host.active){continue;}
+            val due:int=maximum(entry.due,host.next);
+            if(due<=now && (index<0 || due<first)){index=i;first=due;}
+        }
+        if(index<0){return new Job();}
+        val entry:Entry=self.entries[index];val host:Host=self.hosts[entry.host];
+        self.entries[index]=new Entry(entry.size,entry.host,entry.due,entry.attempts+1,1);
+        self.hosts[entry.host]=new Host(host.start,host.size,after(now,self.interval),true);
+        return new Job(index+1,entry.attempts+1);
+    }
+    /// A transient failure retries with exponential delay. Completed and
+    /// exhausted entries retain their key for deduplication.
+    fn finish(borrow mut self,job:Job,now:int,retry:bool):bool{
+        if(!self.ready || job.id<1 || job.id>self.count || now<self.clock){return false;}
+        val entry:Entry=self.entries[job.id-1];val host:Host=self.hosts[entry.host];
+        if(entry.state!=1 || job.attempt!=entry.attempts || !host.active){return false;}
+        self.clock=now;
+        self.hosts[entry.host]=new Host(host.start,host.size,host.next,false);
+        let state:int=2;let due:int=entry.due;
+        if(retry && entry.attempts<5){state=0;due=after(now,self.interval<<(entry.attempts-1));}
+        self.entries[job.id-1]=new Entry(entry.size,entry.host,due,entry.attempts,state);
+        return true;
+    }
+    fn write(borrow self,borrow mut file:File):int{
+        if(!self.ready){return -1;}
+        own row:*byte=try_alloc<byte>(url_limit()+40);if(row==null){return -4;}
+        put(row,0,0x014249535341);put(row,8,self.interval);put(row,16,self.clock);put(row,24,self.count);
+        let checksum:int=digest(row,32,2166136261);
+        if(file_write(file,row,32)!=32){return -4;}
+        for(let i:int=0;i<self.count;i++){
+            val entry:Entry=self.entries[i];val host:Host=self.hosts[entry.host];
+            put(row,0,entry.size);put(row,8,entry.due);put(row,16,entry.attempts);
+            put(row,24,entry.state);put(row,32,host.next);
+            for(let j:int=0;j<entry.size;j++){row[40+j]=self.urls[i*url_limit()+j];}
+            val size:int=40+entry.size;
+            checksum=digest(row,size,checksum);
+            if(file_write(file,row,size)!=size){return -4;}
+        }
+        put(row,0,checksum);
+        if(file_write(file,row,8)!=8){return -4;}
+        return 0;
+    }
+    /// Restore into a fresh queue. A malformed or partial checkpoint leaves
+    /// it empty. Previously in-flight jobs reenter the queue with new tickets.
+    fn read(borrow mut self,borrow mut file:File):int{
+        if(!self.ready || self.count!=0 || self.clock!=0){return -1;}
+        val code:int=self.read_rows(file);
+        if(code!=0){self.count=0;self.host_count=0;self.clock=0;}
+        return code;
+    }
+    private fn read_rows(borrow mut self,borrow mut file:File):int{
+        own row:*byte=try_alloc<byte>(url_limit()+40);if(row==null){return -4;}
+        if(file_read(file,row,32)!=32 || word(row,0)!=0x014249535341 ||
+           word(row,8)!=self.interval){return -3;}
+        val clock:int=word(row,16);val count:int=word(row,24);
+        if(clock<0 || count<0 || count>len(self.entries)){return -3;}
+        let checksum:int=digest(row,32,2166136261);
+        for(let i:int=0;i<count;i++){
+            if(file_read(file,row,40)!=40){return -3;}
+            val size:int=word(row,0);let due:int=word(row,8);
+            val tries:int=word(row,16);let state:int=word(row,24);val next:int=word(row,32);
+            if(size<1 || size>url_limit() || due<0 || next<0 || tries<0 || tries>5 ||
+               state<0 || state>2 || (state!=0 && tries==0) || (state==0 && tries==5)){return -3;}
+            checksum=digest(row,40,checksum);
+            if(file_read(file,row,size)!=size){return -3;}
+            checksum=digest(row,size,checksum);
+            val id:int=self.enqueue(slice_of(row,0,size),due);
+            if(id== -4){return -4;}
+            if(id!=i+1 || !identical(self.address(id),slice_of(row,0,size))){return -3;}
+            val index:int=self.entries[i].host;val host:Host=self.hosts[index];
+            if(host.start<i*url_limit() && host.next!=next){return -3;}
+            self.hosts[index]=new Host(host.start,host.size,next,false);
+            if(state==1){
+                state=0;due=maximum(clock,due);
+                if(tries==5){state=2;}
+            }
+            self.entries[i]=new Entry(size,index,due,tries,state);
+        }
+        if(file_read(file,row,8)!=8 || word(row,0)!=checksum || file_read(file,row,1)!=0){return -3;}
+        self.clock=clock;
+        return 0;
+    }
+}
+
+safe fn put(borrow mut data:*byte,start:int,value:int):void{
+    for(let i:int=0;i<8;i++){data[start+i]=byte((value>>(i*8))&255);}
+}
+safe fn word(borrow data:*byte,start:int):int{
+    let value:int=0;
+    for(let i:int=0;i<8;i++){value|=int(data[start+i])<<(8*i);}
+    return value;
+}
+safe fn digest(borrow data:*byte,size:int,hash:int):int{
+    let value:int=hash;
+    for(let i:int=0;i<size;i++){value=((value^int(data[i]))*16777619)&0xffffffff;}
+    return value;
+}

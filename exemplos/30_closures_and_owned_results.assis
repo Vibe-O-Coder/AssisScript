@@ -1,0 +1,24 @@
+import "std/errors.assis";
+import "std/iterators.assis";
+fn make_buffer(): own OwnedResult<*int, int> {
+    own data: *int = alloc<int>(1);
+    data[0] = 40;
+    return new OwnedResult<*int, int>.Ok(move(data));
+}
+
+fn main(): int {
+    val offset = 2;
+    let result = owned_result_map(make_buffer(), (own data: *int): own *int => {
+        data[0] += offset;
+        return data;
+    });
+    match (move(result)) {
+        Ok(data) { print(data[0]); }
+        Err(code) { print(code); return 1; }
+    }
+    print(iterators::reduce_with(new iterators::Range(0, 3, 1), 0,
+        x => x + offset,
+        x => x < 4,
+        (sum, x) => sum + x));
+    return 0;
+}

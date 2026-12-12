@@ -6,6 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const { spawn } = require('node:child_process');
 const language = require('./language');
+const htdl = require('./htdl');
+const help = require('./help');
 const selector = [{ language: 'assisscript', scheme: 'file' }, { language: 'assisscript-package', scheme: 'file' }];
 
 function activate(context) {
@@ -14,11 +16,35 @@ function activate(context) {
     const timers = new Map(), running = new Map(), reports = new Map(), generations = new Map();
     const config = uri => vscode.workspace.getConfiguration('assisscript', uri);
     const workspace = uri => vscode.workspace.getWorkspaceFolder(uri)?.uri.fsPath || path.dirname(uri.fsPath);
+    // Docs ship inside the VSIX (extension/docs); in a source checkout they live one level up.
+    function docsRoot() {
+        return [path.join(context.extensionPath, 'docs'), path.resolve(context.extensionPath, '../docs')].find(dir => fs.existsSync(path.join(dir, 'guia', 'README.md')) || fs.existsSync(path.join(dir, 'LINGUAGEM.md')));
+    }
+    function docUri(relative) {
+        const root = docsRoot(); if (!root || !relative) return undefined;
+        const [file, fragment] = relative.split('#'), full = path.join(root, file);
+        if (!fs.existsSync(full)) return undefined;
+        const uri = vscode.Uri.file(full);
+        return fragment && typeof uri.with === 'function' ? uri.with({ fragment }) : uri;
+    }
+    const trusted = markdown => { markdown.isTrusted = { enabledCommands: ['assisscript.openGuide'] }; return markdown; };
     function compiler(uri) {
         const configured = config(uri).get('compilerPath');
         if (configured) return path.isAbsolute(configured) || !/[\\/]/.test(configured) ? configured : path.resolve(workspace(uri), configured);
         const name = process.platform === 'win32' ? 'assis.exe' : 'assis';
-        for (const candidate of [path.join(context.extensionPath, 'bin', name), path.join(context.extensionPath, '..', 'bin', name)]) if (fs.existsSync(candidate)) return candidate;
+        const bundled = [];
+        if (process.platform === 'win32') bundled.push(name);
+        if (['darwin', 'linux'].includes(process.platform) && ['x64', 'arm64'].includes(process.arch)) {
+            const osName = process.platform === 'darwin' ? 'macos' : 'linux';
+            bundled.push(`assis-${osName}-${process.arch}`);
+            if (osName === 'linux' && process.arch === 'x64') bundled.push(name);
+        }
+        for (const base of [context.extensionPath, path.dirname(context.extensionPath)]) {
+            for (const file of bundled) {
+                const candidate = path.join(base, 'bin', file);
+                if (fs.existsSync(candidate)) return candidate;
+            }
+        }
         return name;
     }
     function options(document) {
@@ -61,11 +87,21 @@ function activate(context) {
         running.get(key)?.kill();
         let temporary;
         try {
+            if (document.languageId === 'htdl') {
+                const controller=new AbortController(), handle={kill:()=>controller.abort()};running.set(key,handle);
+                try {
+                    const items=await htdl.check(compiler(document.uri),document.getText(),{signal:controller.signal});
+                    if(generations.get(key)!==generation || document.isClosed)return false;
+                    const converted=items.map(item=>{const r=item.range,d=new vscode.Diagnostic(new vscode.Range(r.start.line,r.start.character,r.end.line,r.end.character),item.message,item.severity===2?vscode.DiagnosticSeverity.Warning:vscode.DiagnosticSeverity.Error);d.code=item.code;d.source=item.source;return d;});
+                    reports.set(key,new Map([[document.uri.fsPath,converted]]));publishReports();return true;
+                } finally {if(running.get(key)===handle)running.delete(key);}
+            }
             const text = document.getText(), opts = options(document), model = language.analyze(text, document.uri.fsPath);
             const entry = path.resolve(workspace(document.uri), config(document.uri).get('entryFile', 'assis.assis'));
             const useEntry=document.uri.fsPath!==entry&&fs.existsSync(path.join(path.dirname(entry),'assis.pkg'))&&language.collectProject(entry,opts).some(m=>m.file===document.uri.fsPath);
             const args = ['check', useEntry?entry:document.uri.fsPath, ...(useEntry?[]:['--stdin']), '--diagnostics=json'];
-            if (!useEntry&&document.uri.fsPath !== entry && !model.symbols.some(s => s.kind === 'function' && s.name === 'assis_assis')) args.push('--library');
+            if (!useEntry&&document.uri.fsPath !== entry && !model.symbols.some(s => s.kind === 'function' && s.name === 'main')) args.push('--library');
+            if (config(document.uri).get('legacyMode', false)) args.push('--legacy');
             for (const dir of opts.includePaths) args.push('-I', dir);
             const dirty = vscode.workspace.textDocuments.filter(d => d.uri.scheme === 'file' && ['assisscript', 'assisscript-package'].includes(d.languageId) && ((d.isDirty&&d.uri.toString()!==key)||(useEntry&&d.uri.toString()===key)));
             if (dirty.length) {
@@ -94,9 +130,13 @@ function activate(context) {
                 if (!error.message) continue; structured = true;
                 const file = error.file || document.uri.fsPath, row = Math.max(0, (error.line || 1) - 1), col = Math.max(0, (error.column || 1) - 1);
                 const end = Math.max(col + 1, (error.endColumn || error.column + 1 || 2) - 1);
-                const message = error.message + (error.hint ? '\nAjuda: ' + error.hint : '');
+                const explained = config(document.uri).get('explainErrors', true) ? help.explain(error.message, error.hint) : { hint: error.hint };
+                const message = error.message + (explained.explanation ? '\nComo resolver: ' + explained.explanation : '') + (explained.hint ? '\nAjuda: ' + explained.hint : '');
                 const diagnostic = new vscode.Diagnostic(new vscode.Range(row, col, row, end), message, vscode.DiagnosticSeverity.Error);
-                diagnostic.source = 'AssisScript'; diagnostic.code = error.code; report.set(file, [...(report.get(file) || []), diagnostic]);
+                diagnostic.source = 'AssisScript'; diagnostic.code = error.code;
+                const target = explained.rule && docUri('guia/ERROS-COMUNS.md#' + explained.rule.id);
+                if (target) diagnostic.code = { value: error.code, target };
+                report.set(file, [...(report.get(file) || []), diagnostic]);
             }
             if (result.code !== 0 && !structured) throw new Error(result.timedOut ? 'A verificação excedeu 10 segundos.' : result.stderr || 'O compilador encerrou a verificação sem diagnóstico JSON. Use AssisScript 2.2 ou posterior.');
             reports.set(key, report); publishReports();
@@ -112,7 +152,7 @@ function activate(context) {
         } finally { if (temporary) await fsp.rm(temporary, { recursive: true, force: true }); }
     }
     function schedule(document) {
-        if (!['assisscript', 'assisscript-package'].includes(document.languageId) || document.uri.scheme !== 'file') return;
+        if (!['assisscript', 'assisscript-package', 'htdl'].includes(document.languageId) || document.uri.scheme !== 'file') return;
         const key = document.uri.toString(); generations.set(key, (generations.get(key) || 0) + 1); running.get(key)?.kill(); clearTimeout(timers.get(key));
         timers.set(key, setTimeout(() => validate(document), config(document.uri).get('validationDelay', 350)));
     }
@@ -129,7 +169,13 @@ function activate(context) {
                     const item = new vscode.CompletionItem(symbol.name, completionKind(symbol)); item.detail = symbol.label || `${symbol.name}${symbol.type ? ': ' + symbol.type : ''}`;
                     item.documentation = symbol.documentation; return item;
                 });
-                if (dot < 0) for (const [word, description] of Object.entries(language.keywords)) { const item = new vscode.CompletionItem(word, vscode.CompletionItemKind.Keyword); item.documentation = description; result.push(item); }
+                if (dot < 0) for (const word of help.helpWords()) {
+                    if (result.some(item => item.label === word)) continue;
+                    const item = new vscode.CompletionItem(word, vscode.CompletionItemKind.Keyword);
+                    if (help.guide[word]) item.detail = help.guide[word].title;
+                    const markdown = trusted(new vscode.MarkdownString()); markdown.appendMarkdown(help.keywordMarkdown(word)); item.documentation = markdown;
+                    result.push(item);
+                }
                 return result;
             }
         }, '.'),
@@ -138,9 +184,13 @@ function activate(context) {
                 const { model, models } = project(document), offset = document.offsetAt(position);
                 if (model.regions.some(r => r.start <= offset && r.end > offset)) return;
                 const symbol = language.resolveSymbol(model, offset, models), word = document.getText(document.getWordRangeAtPosition(position));
-                if (!symbol && !language.keywords[word]) return;
-                const markdown = new vscode.MarkdownString(); markdown.appendCodeblock(symbol?.label || (symbol ? `${symbol.name}${symbol.type ? ': ' + symbol.type : ''}` : word), 'assisscript');
-                markdown.appendMarkdown('\n\n' + (symbol?.documentation || language.keywords[word] || '')); return new vscode.Hover(markdown);
+                const keywordHelp = (!symbol || symbol.builtin) ? help.keywordMarkdown(word) : '';
+                if (!symbol && !keywordHelp) return;
+                const markdown = trusted(new vscode.MarkdownString());
+                if (symbol) markdown.appendCodeblock(symbol.label || `${symbol.name}${symbol.type ? ': ' + symbol.type : ''}`, 'assisscript');
+                if (keywordHelp) markdown.appendMarkdown((symbol ? '\n\n' : '') + keywordHelp);
+                else markdown.appendMarkdown('\n\n' + (symbol.documentation || ''));
+                return new vscode.Hover(markdown);
             }
         }),
         vscode.languages.registerDefinitionProvider(selector, {
@@ -170,6 +220,20 @@ function activate(context) {
                 return result;
             }
         }),
+        ...(vscode.languages.registerCodeActionsProvider ? [vscode.languages.registerCodeActionsProvider(selector, {
+            provideCodeActions(document, _range, codeContext) {
+                const lines = document.getText().split(/\r?\n/), actions = [];
+                for (const diagnostic of codeContext.diagnostics.filter(d => d.source === 'AssisScript')) {
+                    for (const fix of help.quickFixes(diagnostic.message.split('\n')[0], lines, diagnostic.range.start.line)) {
+                        const action = new vscode.CodeAction(fix.title, vscode.CodeActionKind.QuickFix);
+                        action.edit = new vscode.WorkspaceEdit();
+                        action.edit.replace(document.uri, new vscode.Range(fix.line, fix.start, fix.line, fix.end), fix.text);
+                        action.diagnostics = [diagnostic]; action.isPreferred = actions.length === 0; actions.push(action);
+                    }
+                }
+                return actions;
+            }
+        }, { providedCodeActionKinds: [vscode.CodeActionKind?.QuickFix] })] : []),
         vscode.workspace.onDidOpenTextDocument(schedule),
         vscode.workspace.onDidChangeTextDocument(event => { if (event.contentChanges.length) refresh(); }),
         vscode.workspace.onDidSaveTextDocument(() => refresh()),
@@ -180,22 +244,23 @@ function activate(context) {
         vscode.workspace.onDidGrantWorkspaceTrust(refresh),
         { dispose() { for (const timer of timers.values()) clearTimeout(timer); for (const child of running.values()) child.kill(); } }
     );
-    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{assis,pillow,pkg,lock}');
+    const watcher = vscode.workspace.createFileSystemWatcher('**/*.{assis,pillow,pkg,lock,htdl}');
     context.subscriptions.push(watcher, watcher.onDidChange(refresh), watcher.onDidCreate(refresh), watcher.onDidDelete(refresh));
     function task(command, uri, supplied = {}) {
         const folder = vscode.workspace.getWorkspaceFolder(uri), root = workspace(uri);
         const entry = path.resolve(root, supplied.file || (['fmt','test','doc'].includes(command) ? uri.fsPath : config(uri).get('entryFile', 'assis.assis')));
         const file = fs.existsSync(entry) ? entry : uri.fsPath;
         const args = [command, file]; if(command !== 'fmt')for (const dir of config(uri).get('includePaths', [])) args.push('-I', path.resolve(root, dir));
+        if (command !== 'fmt' && config(uri).get('legacyMode', false)) args.push('--legacy');
         if (command === 'run' || command === 'test') args.push('--timeout', String(config(uri).get('runTimeout', 10)));
         const definition = { ...supplied, type: 'assisscript', command };
-        const result = new vscode.Task(definition, folder || vscode.TaskScope.Workspace, { build: 'Compilar', check: 'Verificar', run: 'Compilar e run', fmt: 'Formatar', test: 'Testar', doc: 'Gerar API' }[command], 'AssisScript', new vscode.ProcessExecution(compiler(uri), args, { cwd: root }), '$assisscript');
+        const result = new vscode.Task(definition, folder || vscode.TaskScope.Workspace, { build: 'Compilar', check: 'Verificar', run: 'Compilar e executar', fmt: 'Formatar', test: 'Testar', doc: 'Gerar API' }[command], 'AssisScript', new vscode.ProcessExecution(compiler(uri), args, { cwd: root }), '$assisscript');
         if (command === 'build') result.group = vscode.TaskGroup.Build;
         return result;
     }
     for (const command of ['check', 'build', 'run', 'fmt', 'test', 'doc']) context.subscriptions.push(vscode.commands.registerCommand(`assisscript.${command}`, async () => {
         const document = vscode.window.activeTextEditor?.document;
-        if (!document || document.languageId !== 'assisscript' || document.uri.scheme !== 'file') { vscode.window.showInformationMessage('Abra um arquivo .assis salvo no disco.'); return; }
+        if (!document || !(document.languageId === 'assisscript' || (document.languageId === 'htdl' && command === 'check')) || document.uri.scheme !== 'file') { vscode.window.showInformationMessage('Abra um arquivo compatível com este comando salvo no disco.'); return; }
         if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('Confie nesta pasta para usar o compilador AssisScript.'); return; }
         if (command === 'check') { for (let attempt = 0; attempt < 3; attempt++) if (await validate(document, true) !== false) break; }
         else {
@@ -215,9 +280,25 @@ function activate(context) {
         }
     }));
     context.subscriptions.push(vscode.commands.registerCommand('assisscript.documentation', () => {
-        const candidates = [path.join(context.extensionPath, 'docs', 'LINGUAGEM.md'), path.resolve(context.extensionPath, '../docs/LINGUAGEM.md')];
-        const file = candidates.find(candidate => fs.existsSync(candidate));
-        if (file) return vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(file));
+        const target = docUri('guia/README.md') || docUri('LINGUAGEM.md');
+        if (target) return vscode.commands.executeCommand('markdown.showPreview', target);
+    }));
+    context.subscriptions.push(vscode.commands.registerCommand('assisscript.openGuide', async page => {
+        if (typeof page !== 'string') {
+            const pages = [
+                ['guia/README.md', 'Índice do guia'], ['guia/01-primeiros-passos.md', '1. Primeiros passos'], ['guia/02-valores-e-tipos.md', '2. Valores e tipos'],
+                ['guia/03-controle-de-fluxo.md', '3. Controle de fluxo'], ['guia/04-funcoes-e-efeitos.md', '4. Funções e efeitos (safe, pure, unsafe)'],
+                ['guia/05-memoria.md', '5. Memória: own, borrow e move'], ['guia/06-tipos-compostos.md', '6. Structs, enums e classes'],
+                ['guia/07-colecoes-e-texto.md', '7. Coleções e texto'], ['guia/08-closures.md', '8. Closures'], ['guia/09-erros.md', '9. Erros e resultados'],
+                ['guia/10-modulos-e-pacotes.md', '10. Módulos e pacotes'], ['guia/11-ferramentas.md', '11. Ferramentas e VS Code'],
+                ['guia/REFERENCIA-RAPIDA.md', 'Referência rápida'], ['guia/ERROS-COMUNS.md', 'Erros comuns do compilador']
+            ];
+            const choice = await vscode.window.showQuickPick(pages.map(([file, label]) => ({ label, file })), { placeHolder: 'Guia da linguagem AssisScript' });
+            page = choice?.file;
+        }
+        const target = docUri(page);
+        if (target) return vscode.commands.executeCommand('markdown.showPreview', target);
+        vscode.window.showInformationMessage('O guia não foi encontrado nesta instalação da extensão.');
     }));
     context.subscriptions.push(vscode.commands.registerCommand('assisscript.libraries', async name => {
         const roots = [context.extensionPath, path.resolve(context.extensionPath, '..')];

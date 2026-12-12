@@ -1,34 +1,32 @@
-#yuri <std/algorithms.assis>
-
+import "std/algorithms.assis";
+// Parâmetro sem modo é emprestado; retorno de recurso é próprio, ou
+// emprestado quando vem de um parâmetro (borrow sem origem explícita).
 struct Relatorio {
     own valores: Array<int>;
     let total: int;
 }
 
-pure assis dobro(n: int): int { return n * 2; }
-pure assis par(n: int): bool { return n % 2 == 0; }
-pure assis somar(a: int, b: int): int { return a + b; }
+fn double(n: int): int { return n * 2; }
+fn is_even(n: int): bool { return n % 2 == 0; }
+fn add(a: int, b: int): int { return a + b; }
 
-safe assis resumir(borrow entrada: Array<int>): own Relatorio {
-    own filtrados: Array<int> = filter_own::<int>(entrada, par);
-    own valores: Array<int> = map_own::<int, int>(filtrados, dobro);
-    val total: int = fold_borrow::<int, int>(valores, 0, somar);
+fn summarize(entrada: Array<int>): Relatorio {
+    let filtrados = filter_own(entrada, is_even);
+    let valores = map_own(filtrados, double);
+    let total = fold_borrow(valores, 0, add);
     return new Relatorio(move(valores), total);
 }
 
-safe assis ver_valores(borrow r: Relatorio): borrow(r) Array<int> {
+fn inspect_values(r: Relatorio): borrow Array<int> {
     return r.valores;
 }
 
-safe assis assis_assis(): int {
-    own entrada: Array<int> = [1, 2, 3, 4, 5, 6];
-    own relatorio: Relatorio = resumir(entrada);
-    {
-        borrow valores: Array<int> = ver_valores(relatorio);
-        print(len(entrada), len(valores), relatorio.total);
-    }
-    own extraidos: Array<int> = move(relatorio.valores);
+fn main() {
+    let entrada = [1, 2, 3, 4, 5, 6];
+    let relatorio = summarize(entrada);
+    let valores = inspect_values(relatorio);
+    print(len(entrada), len(valores), relatorio.total);
+    let extraidos = move(relatorio.valores);
     print(extraidos[0], extraidos[1], extraidos[2]);
     // O campo movido fica vazio; ambos os proprietários são limpos na saída.
-    return 0;
 }

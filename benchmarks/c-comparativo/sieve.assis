@@ -1,0 +1,14 @@
+safe fn main(): int {
+    let n: int = 30000000;
+    own s: Array<int> = []; let i: int = 0;
+    while (i <= n) { s.push(1); i += 1; }
+    s[0] = 0; s[1] = 0;
+    i = 2;
+    while (i * i <= n) {
+        if (s[i] == 1) { let j: int = i * i; while (j <= n) { s[j] = 0; j += i; } }
+        i += 1;
+    }
+    let c: int = 0; i = 0;
+    while (i <= n) { c += s[i]; i += 1; }
+    print(c); return 0;
+}

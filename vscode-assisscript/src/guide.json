@@ -1,0 +1,337 @@
+{
+  "$comment": "Explicações didáticas mostradas no hover e no autocompletar de palavras-chave. 'summary' é a explicação simples; o texto técnico continua em reference.json. 'example' é compilado por tools/check-guide-examples.py (use 'check': 'skip' para pseudo-código). 'doc' é relativo a docs/. Ao mudar a sintaxe, atualize aqui e rode o verificador.",
+  "entries": {
+    "fn": {
+      "title": "fn: declara uma função",
+      "summary": "Forma geral: `fn nome(param: Tipo): Retorno { ... }`. Parâmetros têm tipo; funções sem retorno omitem `: Retorno`. O compilador descobre se a função é `pure` (só calcula), `safe` (efeitos verificados) ou insegura. `pure fn`/`safe fn` escritos viram promessa; `unsafe fn` marca código de baixo nível.",
+      "example": "fn dobro(x: int): int {\n    return x * 2;\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md"
+    },
+    "main": {
+      "title": "main: onde o programa começa",
+      "summary": "`fn main() { ... }` é a entrada. Para devolver um código de saída ao sistema, use `fn main(): int` e `return 0;` (0 = sucesso). A entrada precisa ser segura; o compilador confere sozinho.",
+      "example": "fn main() {\n    print(\"olá\");\n}",
+      "doc": "guia/01-primeiros-passos.md"
+    },
+    "safe": {
+      "title": "safe: função com efeitos verificados",
+      "summary": "Nível de efeito: a função imprime, usa arquivos ou aloca memória, tudo verificado pelo compilador. É deduzido sozinho; escrever `safe fn` vira uma promessa: se a função ficar insegura, o erro aparece nela.",
+      "example": "safe fn saudar(nome: slice<byte>) {\n    print(\"Olá,\", nome);\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md#safe-pure-e-unsafe-o-que-a-função-pode-fazer"
+    },
+    "pure": {
+      "title": "pure: função sem efeitos",
+      "summary": "Nível de efeito: a função só calcula a partir dos parâmetros (não imprime, não lê arquivos, não aloca, não usa ponteiros). É deduzido sozinho; escrever `pure fn` vira uma promessa que o compilador cobra se alguém acrescentar um efeito depois.",
+      "example": "pure fn area(largura: int, altura: int): int {\n    return largura * altura;\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md#safe-pure-e-unsafe-o-que-a-função-pode-fazer"
+    },
+    "unsafe": {
+      "title": "unsafe: código que o compilador não verifica",
+      "summary": "`unsafe fn` declara uma função de baixo nível (memória manual, ponteiros, C). Para chamá-la, o código seguro usa um bloco `unsafe { }`, que deixa visível onde as garantias dependem de você. Tipos e privacidade continuam verificados.",
+      "example": "unsafe fn legado(x: int): int { return x + 1; }\n\nfn main() {\n    unsafe {\n        print(legado(41));\n    }\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md#unsafe-a-fronteira-explícita"
+    },
+    "let": {
+      "title": "let: variável que pode mudar",
+      "summary": "Declara uma variável que pode mudar. O tipo vem do valor inicial (`let pontos = 0;` é `int`); escreva-o quando quiser deixá-lo visível: `let pontos: int = 0;`. Para valores que não mudam, prefira `val`; para recursos (struct, classe, coleção), use `own`.",
+      "example": "let pontos: int = 0;\npontos += 5;\nprint(pontos);",
+      "doc": "guia/02-valores-e-tipos.md"
+    },
+    "val": {
+      "title": "val: valor que não muda",
+      "summary": "Como `let`, mas não pode ser reatribuído. O tipo vem do valor inicial. Use sempre que o valor não precisar mudar: deixa o código mais fácil de ler.",
+      "example": "val taxa: int = 10;\nval total: int = 100 + taxa;\nprint(total);",
+      "doc": "guia/02-valores-e-tipos.md"
+    },
+    "const": {
+      "title": "const: constante calculada na compilação",
+      "summary": "Número, `bool` ou texto fixo, conhecido antes de o programa rodar. Pode ficar no topo do arquivo ou dentro de um bloco. `public const` exporta de um módulo.",
+      "example": "const LIMITE: int = 256;",
+      "doc": "guia/02-valores-e-tipos.md"
+    },
+    "own": {
+      "title": "own: dono do recurso",
+      "summary": "O dono libera o recurso sozinho quando sai do bloco (inclusive em `return`, `break` e `continue`). Normalmente não é preciso escrever `own`: `let p = new Ponto(1, 2);` já torna `p` dono, porque o valor é novo. Escreva `own` para deixar explícito, num `let` com tipo escrito ou num parâmetro que fica com o recurso (`fn consumir(own p: Ponto)`).",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn consumir(own p: Ponto): int {\n    return p.x;\n}\n\nfn main() {\n    let p = new Ponto(1, 2);\n    print(consumir(move(p)));\n}",
+      "doc": "guia/05-memoria.md#own-o-dono"
+    },
+    "borrow": {
+      "title": "borrow: empréstimo para leitura",
+      "summary": "Usa um recurso sem ser dono; vários empréstimos podem coexistir, mas ninguém altera o recurso enquanto isso. É o padrão: um parâmetro de recurso sem modo (`fn mostrar(p: Ponto)`) e `let leitura = p;` já são empréstimos. Escreva `borrow` para deixar explícito. Um empréstimo com `let` termina no último uso da variável; `borrow x: T = ...` escrito com tipo dura até o fim do bloco.",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn mostrar(p: Ponto) {\n    print(p.x, p.y);\n}",
+      "doc": "guia/05-memoria.md#borrow-emprestar-para-leitura"
+    },
+    "mut": {
+      "title": "mut: acesso exclusivo para alterar",
+      "summary": "Um empréstimo exclusivo permite alterar o recurso, e enquanto ele existe ninguém mais mexe nele. É deduzido quando o corpo atribui através do parâmetro (`p.x += 1`) ou chama um método que muda (`lista.push`, `lista.clear`, método `mut self`). Escreva `mut lista: Array<int>` (igual a `borrow mut lista`) para deixar isso visível. Em métodos, `mut self` indica que o método altera o objeto.",
+      "example": "fn limpar(mut lista: Array<int>) {\n    lista.clear();\n}",
+      "doc": "guia/05-memoria.md#borrow-mut-emprestar-para-alterar"
+    },
+    "move": {
+      "title": "move: transfere a posse",
+      "summary": "`move(x)` entrega o recurso de `x` para outra variável, parâmetro ou retorno. Depois disso, `x` não pode mais ser usado. `return dono_local` entrega sozinho, sem precisar de `move`. Antes de uma closure (`move (i: int) => xs[i]`), faz a closure virar dona do que captura.",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main() {\n    let a = new Ponto(1, 2);\n    let b = move(a);\n    print(b.x);\n}",
+      "doc": "guia/05-memoria.md#move-transferir-a-posse"
+    },
+    "new": {
+      "title": "new: cria um valor",
+      "summary": "Cria struct, classe, coleção ou variante de enum. Os argumentos preenchem os campos na ordem (ou vão para `init`, em classes). `let x = new ...` torna `x` dono do recurso.",
+      "example": "own lista: Array<int> = new Array<int>();\nlista.push(1);\nprint(len(lista));",
+      "doc": "guia/06-tipos-compostos.md"
+    },
+    "defer": {
+      "title": "defer: libera no fim do bloco",
+      "summary": "Usado em código manual (`unsafe`/`--legacy`): `defer free(x);` agenda a liberação para quando o bloco terminar. Em código seguro, `own` faz isso sozinho.",
+      "example": "unsafe fn exemplo() {\n    let lista: Array<int> = [1, 2];\n    defer free(lista);\n    print(len(lista));\n}",
+      "doc": "MEMORIA-OWNERSHIP.md"
+    },
+    "struct": {
+      "title": "struct: registro com campos",
+      "summary": "Agrupa campos com nome. Vive no heap; a variável que o cria (`let p = new Pessoa(...)`) é a dona. Os campos podem mudar. Para registros pequenos copiados como números, use `value struct`.",
+      "example": "struct Pessoa {\n    let idade: int;\n    let altura: f64;\n}",
+      "doc": "guia/06-tipos-compostos.md#struct-um-registro-com-campos"
+    },
+    "value": {
+      "title": "value struct: registro copiado por valor",
+      "summary": "Não aloca memória: é copiado inteiro a cada atribuição, como um `int`. Não tem dono e pode ser usado em funções `pure`. Ideal para pontos, cores e medidas. Os campos não mudam depois de criados.",
+      "example": "value struct Cor { let r: int; let g: int; let b: int; }",
+      "doc": "guia/06-tipos-compostos.md#value-struct-um-registro-copiado-como-número"
+    },
+    "enum": {
+      "title": "enum: uma entre várias opções",
+      "summary": "Cada variante pode carregar dados. Crie com `new Tipo.Variante(...)` (variantes sem dados usam `()`), e trate com `match`, que exige todas as variantes.",
+      "example": "enum Forma { Circulo(int); Retangulo(int, int); Vazio; }",
+      "doc": "guia/06-tipos-compostos.md#enum-e-match"
+    },
+    "match": {
+      "title": "match: um caminho para cada variante",
+      "summary": "Compara um enum com todas as suas variantes. Os nomes entre parênteses recebem os dados da variante. Esquecer uma variante é erro de compilação.",
+      "example": "enum Forma { Circulo(int); Vazio; }\n\nfn area(f: Forma): int {\n    match (f) {\n        Circulo(raio) { return 3 * raio * raio; }\n        Vazio { return 0; }\n    }\n}",
+      "doc": "guia/06-tipos-compostos.md#enum-e-match"
+    },
+    "class": {
+      "title": "class: dados com comportamento",
+      "summary": "Campos (`let`), construtor (`init`) e métodos. Todo método recebe `self`; se altera campos, o acesso exclusivo é deduzido (escreva `mut self` para deixar visível). Herança com `extends`; métodos são virtuais.",
+      "example": "class Conta {\n    private let saldo: int;\n    fn init(mut self, inicial: int) { self.saldo = inicial; }\n    fn consultar(self): int { return self.saldo; }\n}",
+      "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
+    },
+    "init": {
+      "title": "init: construtor da classe",
+      "summary": "Chamado por `new Classe(args)`. Recebe `mut self` e inicializa os campos. Numa classe derivada, `super.init(...)` deve ser a primeira instrução.",
+      "example": "class Contador {\n    let valor: int;\n    fn init(mut self, inicio: int) { self.valor = inicio; }\n}",
+      "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
+    },
+    "self": {
+      "title": "self: o próprio objeto",
+      "summary": "Dentro de um método, `self` é o objeto em que o método foi chamado. Ele é o primeiro parâmetro: `self` (o compilador deduz se o método só lê ou altera) ou `mut self` (alteração, escrita à mão).",
+      "example": "class Contador {\n    let valor: int;\n    fn init(mut self) { self.valor = 0; }\n    fn somar(mut self) { self.valor += 1; }\n}",
+      "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
+    },
+    "extends": {
+      "title": "extends: herança",
+      "summary": "`class Gato extends Animal` herda campos e métodos de `Animal`. Métodos com a mesma assinatura substituem os da base. `super.metodo()` chama a versão da base.",
+      "example": "class Animal {\n    fn som(self): int { return 0; }\n}\nclass Gato extends Animal {\n    fn som(self): int { return 1; }\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "super": {
+      "title": "super: a classe base",
+      "summary": "`super.init(...)` chama o construtor da base (primeira instrução do `init`). `super.metodo(...)` chama a implementação da base de um método sobrescrito.",
+      "example": "class Animal {\n    let patas: int;\n    fn init(mut self, patas: int) { self.patas = patas; }\n}\nclass Gato extends Animal {\n    fn init(mut self) { super.init(4); }\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "private": {
+      "title": "private: só a própria classe acessa",
+      "summary": "Um campo ou método `private` só pode ser usado dentro da classe que o declara. Nem subclasses nem outras funções do arquivo têm acesso.",
+      "example": "class Conta {\n    private let saldo: int;\n    fn init(mut self) { self.saldo = 0; }\n}",
+      "doc": "guia/06-tipos-compostos.md#class-dados-com-comportamento"
+    },
+    "final": {
+      "title": "final class: não pode ser herdada",
+      "summary": "Impede que outras classes estendam esta. Só uma `final class` pode declarar `drop`, chamado automaticamente quando o objeto é liberado.",
+      "example": "final class Arquivo {\n    let aberto: bool;\n    fn init(mut self) { self.aberto = true; }\n    fn drop(mut self) { print(\"fechando\"); }\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "drop": {
+      "title": "drop: executado ao liberar o objeto",
+      "summary": "`fn drop(mut self)` numa `final class` roda automaticamente quando o dono sai de escopo, antes de liberar os campos que o objeto possui. Não pode ser chamado à mão.",
+      "example": "final class Recurso {\n    let id: int;\n    fn init(mut self, id: int) { self.id = id; }\n    fn drop(mut self) { print(\"liberando\", self.id); }\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "is": {
+      "title": "is: testa o tipo real do objeto",
+      "summary": "`obj is Gato` é `true` se o objeto for um `Gato` (ou derivado). `null` resulta `false`. Combine com `as` para usar os métodos do tipo derivado.",
+      "example": "class Animal { fn som(borrow self): int { return 0; } }\nclass Gato extends Animal { }\n\nfn main() {\n    own bicho: Animal = new Gato();\n    print(bicho is Gato);\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "as": {
+      "title": "as: converte a referência para um tipo derivado",
+      "summary": "`obj as Gato` devolve a mesma referência vista como `Gato`, ou `null` se o objeto não for um `Gato`. Não copia nem transfere posse; guarde o resultado num `let` (empréstimo).",
+      "example": "class Animal { fn som(borrow self): int { return 0; } }\nclass Gato extends Animal { fn som(borrow self): int { return 1; } }\n\nfn main() {\n    own bicho: Animal = new Gato();\n    if (bicho is Gato) {\n        let gato = bicho as Gato;\n        print(gato.som());\n    }\n}",
+      "doc": "guia/06-tipos-compostos.md#herança"
+    },
+    "closure": {
+      "title": "closure: função que leva dados junto",
+      "summary": "Forma curta: `(x: int) => x + bonus` (\"recebe x, devolve x + bonus\"). O corpo captura sozinho o que usa: valores simples são copiados, recursos emprestados, e `move (x) => ...` transfere a posse. Os tipos vêm do destino (`aplicar(x => x * 2, 7)`), das anotações ou do corpo. Corpo em bloco: `(x: int): int => { ...; return ...; }`. O tipo `closure(int): int` (ou `(int) -> int`) aparece em parâmetros; `closure mut` pode alterar o que capturou. A forma longa `closure [val k: int = k](x: int): int { ... }` continua válida.",
+      "example": "val bonus = 10;\nlet somar_bonus = (x: int) => x + bonus;\nprint(somar_bonus(5));",
+      "doc": "guia/08-closures.md"
+    },
+    "if": {
+      "title": "if / else",
+      "summary": "Executa o bloco se a condição (`bool`) for verdadeira. Parênteses e chaves são obrigatórios. Números não viram `bool`: escreva `if (x != 0)`.",
+      "example": "val nota: int = 7;\nif (nota >= 6) {\n    print(\"aprovado\");\n} else {\n    print(\"reprovado\");\n}",
+      "doc": "guia/03-controle-de-fluxo.md"
+    },
+    "else": {
+      "title": "else: caminho alternativo do if",
+      "summary": "Bloco executado quando a condição do `if` é falsa. `else if (...)` encadeia outra condição.",
+      "example": "val n: int = 0;\nif (n > 0) { print(\"positivo\"); } else if (n < 0) { print(\"negativo\"); } else { print(\"zero\"); }",
+      "doc": "guia/03-controle-de-fluxo.md"
+    },
+    "while": {
+      "title": "while: repete enquanto for verdade",
+      "summary": "Avalia a condição antes de cada volta. `break` sai do laço e `continue` vai para a próxima volta.",
+      "example": "let n: int = 3;\nwhile (n > 0) {\n    print(n);\n    n--;\n}",
+      "doc": "guia/03-controle-de-fluxo.md#while"
+    },
+    "for": {
+      "title": "for: laço com contador",
+      "summary": "Três partes separadas por `;`: início, condição e passo. `i++` é uma instrução, não uma expressão.",
+      "example": "for (let i = 0; i < 3; i++) {\n    print(i);\n}",
+      "doc": "guia/03-controle-de-fluxo.md#for"
+    },
+    "break": {
+      "title": "break: sai do laço",
+      "summary": "Encerra o `while` ou `for` mais próximo. Recursos `own` declarados dentro do laço são liberados.",
+      "example": "for (let i = 0; i < 10; i++) {\n    if (i == 3) { break; }\n    print(i);\n}",
+      "doc": "guia/03-controle-de-fluxo.md#for"
+    },
+    "continue": {
+      "title": "continue: pula para a próxima volta",
+      "summary": "Vai direto para a próxima iteração do laço (no `for`, executa o passo antes).",
+      "example": "for (let i = 0; i < 4; i++) {\n    if (i == 1) { continue; }\n    print(i);\n}",
+      "doc": "guia/03-controle-de-fluxo.md#for"
+    },
+    "return": {
+      "title": "return: devolve o resultado",
+      "summary": "Encerra a função. O valor precisa combinar com o tipo de retorno; funções `void` usam `return;`. Recursos `own` locais são liberados antes de sair.",
+      "example": "fn absoluto(x: int): int {\n    if (x < 0) { return -x; }\n    return x;\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md"
+    },
+    "import": {
+      "title": "import: usa outro arquivo",
+      "summary": "`import \"arquivo.assis\";` traz as declarações de outro arquivo. `std/...` vem da biblioteca padrão; `pkg/alias/...` vem de uma dependência do `assis.pkg`.",
+      "example": "import \"std/unicode.assis\";",
+      "doc": "guia/10-modulos-e-pacotes.md"
+    },
+    "namespace": {
+      "title": "namespace: agrupa um módulo",
+      "summary": "Primeira linha de um arquivo de biblioteca: `namespace medidas;`. Tudo fica privado ao arquivo, exceto o que for `public`. Quem importa usa `medidas::nome`.",
+      "example": "namespace medidas;\npublic fn dobro(n: int): int { return n * 2; }",
+      "doc": "guia/10-modulos-e-pacotes.md#namespace-e-public",
+      "check": "skip"
+    },
+    "public": {
+      "title": "public: exporta do namespace",
+      "summary": "Torna uma função, tipo ou constante visível para quem importa o módulo. Sem `public`, a declaração é privada ao arquivo.",
+      "example": "namespace medidas;\npublic const VERSAO: int = 1;",
+      "doc": "guia/10-modulos-e-pacotes.md#namespace-e-public",
+      "check": "skip"
+    },
+    "print": {
+      "title": "print: escreve e pula linha",
+      "summary": "Escreve os argumentos separados por espaço e termina com quebra de linha. Aceita números, `bool`, texto e `slice<byte>`. `f64` sai em hexadecimal exato; para casas decimais use `unicode::String.append_decimal`.",
+      "example": "print(\"total:\", 42, true);",
+      "doc": "guia/07-colecoes-e-texto.md#mostrar-na-tela"
+    },
+    "write": {
+      "title": "write: escreve sem separar",
+      "summary": "Como `print`, mas sem espaço entre os argumentos e sem quebra de linha no fim.",
+      "example": "write(\"a\", \"b\", 1, \"\\n\");",
+      "doc": "guia/07-colecoes-e-texto.md#mostrar-na-tela"
+    },
+    "len": {
+      "title": "len: tamanho",
+      "summary": "Quantidade de elementos de um `Array`, buffer ou fatia. Para texto, conta **bytes**, não letras.",
+      "example": "own lista: Array<int> = [1, 2, 3];\nprint(len(lista));",
+      "doc": "guia/07-colecoes-e-texto.md"
+    },
+    "assert": {
+      "title": "assert: verifica uma condição",
+      "summary": "Encerra o programa se a condição for falsa. Use para o que nunca deveria acontecer e em funções `test_...`.",
+      "example": "assert(1 + 1 == 2);",
+      "doc": "guia/09-erros.md#assert"
+    },
+    "Array": {
+      "title": "Array<T>: lista que cresce",
+      "summary": "Lista de valores simples. `push`, `pop`, `insert`, `remove`, índice `[i]` e `len(...)`. Índice fora do limite encerra o programa; `try_get` é a versão que não falha. Para guardar recursos com dono, use `owned::OwnedArray<T>`.",
+      "example": "own numeros: Array<int> = [10, 20];\nnumeros.push(30);\nprint(numeros[2], len(numeros));",
+      "doc": "guia/07-colecoes-e-texto.md#arrayt-lista-que-cresce"
+    },
+    "HashMap": {
+      "title": "HashMap<K, V>: dicionário",
+      "summary": "Associa chaves a valores. `set` grava, `get` lê (falha se não existir), `get_or` lê com valor padrão, `has` testa, `remove` apaga.",
+      "example": "own idades: HashMap<int, int> = new HashMap<int, int>();\nidades.set(1, 30);\nprint(idades.get_or(2, 0));",
+      "doc": "guia/07-colecoes-e-texto.md#hashmapk-v-dicionário"
+    },
+    "text": {
+      "title": "text: texto fixo",
+      "summary": "Texto UTF-8 imutável, como os literais `\"olá\"`. Para receber texto numa função, use `nome: slice<byte>`; para montar texto em tempo de execução, use `unicode::String`.",
+      "example": "val nome: text = \"Ana\";\nprint(nome);",
+      "doc": "guia/07-colecoes-e-texto.md#texto"
+    },
+    "slice": {
+      "title": "slice<T>: visão emprestada de uma sequência",
+      "summary": "Endereço + tamanho de um pedaço de memória de outra pessoa, com limites verificados. Sempre emprestado. `slice<byte>` é a forma de receber texto em funções (`fn f(nome: slice<byte>)`); literais são aceitos direto.",
+      "example": "fn contar(texto: slice<byte>): int {\n    return len(texto);\n}",
+      "doc": "guia/07-colecoes-e-texto.md#receber-texto-numa-função"
+    },
+    "int": {
+      "title": "int: inteiro de 64 bits",
+      "summary": "Inteiro com sinal (o mesmo que `i64`). O estouro dá a volta (overflow modular) e a divisão corta em direção a zero. Converta outros tipos com `int(x)`.",
+      "example": "val total: int = 7 / 2;\nprint(total);",
+      "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
+    },
+    "byte": {
+      "title": "byte: inteiro de 0 a 255",
+      "summary": "Inteiro sem sinal de 8 bits (o mesmo que `u8`). Literais de caractere como `'A'` são bytes. `byte(x)` guarda os 8 bits de baixo.",
+      "example": "val letra: byte = 'A';\nval b: byte = byte(300);\nprint(letra, b);",
+      "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
+    },
+    "bool": {
+      "title": "bool: verdadeiro ou falso",
+      "summary": "`true` ou `false`. Condições exigem `bool`; números não são convertidos sozinhos.",
+      "example": "val ativo: bool = 3 > 2;\nprint(ativo);",
+      "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
+    },
+    "f64": {
+      "title": "f64: número real de 64 bits",
+      "summary": "Ponto flutuante IEEE (precisão dupla). Conversões são explícitas: `f64(inteiro)`. `print` mostra em hexadecimal exato; para casas decimais use `unicode::String.append_decimal`.",
+      "example": "val media: f64 = f64(7) / 2.0;\nprint(media > 3.0);",
+      "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
+    },
+    "void": {
+      "title": "void: nenhum valor",
+      "summary": "Tipo de retorno de funções que não devolvem nada. Não pode ser tipo de variável, campo ou parâmetro.",
+      "example": "fn avisar() {\n    print(\"aviso\");\n}",
+      "doc": "guia/04-funcoes-e-efeitos.md"
+    },
+    "null": {
+      "title": "null: nenhuma referência",
+      "summary": "Resultado de `try_alloc`, `try_new` e `as` quando falham. Compare com `== null` antes de usar.",
+      "example": "own buffer: *int = try_alloc<int>(4);\nif (buffer == null) { print(\"sem memória\"); }",
+      "doc": "guia/09-erros.md"
+    },
+    "try_alloc": {
+      "title": "try_alloc<T>(n): alocação que pode falhar",
+      "summary": "Reserva `n` elementos zerados ou devolve `null` (tamanho inválido ou sistema sem memória). Teste `null` antes de usar.",
+      "example": "own buffer: *int = try_alloc<int>(4);\nif (buffer != null) { buffer[0] = 1; }",
+      "doc": "guia/09-erros.md#falta-de-memória-recuperável"
+    },
+    "try_new": {
+      "title": "try_new: criação que pode falhar",
+      "summary": "Como `new`, mas devolve `null` se o sistema recusar memória, em vez de encerrar o programa.",
+      "example": "struct Ponto { let x: int; let y: int; }\n\nfn main(): int {\n    let p = try_new Ponto(1, 2);\n    if (p == null) { return 1; }\n    print(p.x);\n    return 0;\n}",
+      "doc": "guia/09-erros.md#falta-de-memória-recuperável"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+namespace pageime;
+import "std/window.assis";
+
+platform("windows-x64"){
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_ime_events")
+fn native_events(window:int,enabled:i32):i32;
+extern("assis_platform_v1.dll","assis_platform_v1.dll","assisp_ime_result")
+fn native_result(window:int,document:int,request:int,borrow mut output:*byte,capacity:int):i32;
+}
+platform("linux"){
+pure fn native_events(window:int,enabled:i32):i32{return i32(-3);}
+safe fn native_result(window:int,document:int,request:int,borrow mut output:*byte,capacity:int):i32{return i32(-3);}
+}
+platform("macos"){
+pure fn native_events(window:int,enabled:i32):i32{return i32(-3);}
+safe fn native_result(window:int,document:int,request:int,borrow mut output:*byte,capacity:int):i32{return i32(-3);}
+}
+
+public safe fn events(borrow window:window::Window,enabled:bool):int{
+    if(!window.opened()){return -2;}
+    unsafe{return int(native_events(window.platform_token(),i32(int(enabled))));}
+}
+
+/// Copies one native result for the accepted request, before the next poll.
+public final class Result{
+    private own content:*byte;
+    private let size:int;
+
+    fn init(borrow mut self,borrow window:window::Window,event:window::Event):void{
+        if(!window.opened()){self.size=-2;return;}
+        if(event.status!=0 || event.kind!=15 || event.arg0<1 || event.arg0>1024 ||
+           event.arg1<1 || event.request_id<1){self.size=-1;return;}
+        own data:*byte=try_alloc<byte>(event.arg0);
+        if(data==null){self.size=-4;return;}
+        let size:int=0;
+        unsafe{size=int(native_result(window.platform_token(),event.arg1,event.request_id,data,event.arg0));}
+        if(size>=0 && size!=event.arg0){size=-6;}
+        self.size=size;
+        self.content=move(data);
+    }
+    fn status(borrow self):int{return self.size;}
+    fn data(borrow self):borrow(self) slice<byte>{
+        assert(self.size>0);
+        return slice_of(self.content,0,self.size);
+    }
+}

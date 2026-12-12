@@ -1,5 +1,5 @@
 {
-  "version": "3.3.0-alpha.10",
+  "version": "3.3.0-alpha.17",
   "libraries": [
     {
       "name": "math",
@@ -19,7 +19,7 @@
       "name": "memory",
       "required": true,
       "doc": "BIBLIOTECA-memoria.md",
-      "description": "Preenchimento e cópia de buffers nativos.",
+      "description": "Buffers com reserva recuperável e limite de payload por instância; cópia e preenchimento legados.",
       "dependencies": []
     },
     {
@@ -61,8 +61,19 @@
       "name": "cli",
       "required": false,
       "doc": "BIBLIOTECA-cli.md",
-      "description": "Argumentos own, inteiros de bytes e IO completo com limites.",
-      "dependencies": []
+      "description": "Argumentos, entrada padrão tipada e IO completo com limites.",
+      "dependencies": [
+        "parse"
+      ]
+    },
+    {
+      "name": "parse",
+      "required": false,
+      "doc": "BIBLIOTECA-parse.md",
+      "description": "Parsers de escalares e UTF-8 sobre fatias gerenciadas.",
+      "dependencies": [
+        "unicode"
+      ]
     },
     {
       "name": "json",
@@ -112,8 +123,429 @@
       "name": "owned",
       "required": false,
       "doc": "BIBLIOTECA-proprios.md",
-      "description": "Lista limitada de proprietários com transferência e empréstimos.",
+      "description": "Coleções Move com empréstimos, transferências e try_push recuperável.",
       "dependencies": []
+    },
+    {
+      "name": "arena",
+      "required": false,
+      "doc": "BIBLIOTECA-arena.md",
+      "description": "Handles geracionais, try_insert recuperável e take/erase sem alocar resultado; sem quota total de memória.",
+      "dependencies": [
+        "owned"
+      ]
+    },
+    {
+      "name": "http",
+      "required": false,
+      "doc": "BIBLIOTECA-http.md",
+      "description": "HTTP(S) com GET/POST binário, cabeçalhos, TLS e redirects GET opt-in.",
+      "dependencies": ["httpurl"],
+      "externalDependencies": {
+        "linux-x64": [
+          "glibc x86_64",
+          "libcurl.so.4 (HTTP/HTTPS with TLS)"
+        ],
+        "windows-x64": [
+          "Windows WinHTTP"
+        ]
+      }
+    },
+    {
+      "name": "process",
+      "required": false,
+      "doc": "BIBLIOTECA-process.md",
+      "description": "Processos isolados, pipes limitados, timeout e locks liberados ao encerrar.",
+      "dependencies": [],
+      "externalDependencies": {
+        "linux-x64": [
+          "glibc x86_64"
+        ],
+        "windows-x64": [
+          "Windows KERNEL32"
+        ]
+      }
+    },
+    {
+      "name": "net",
+      "required": false,
+      "doc": "BIBLIOTECA-net.md",
+      "description": "HTTP(S) cooperativo com polling, cancelamento e confiança TLS explícita.",
+      "dependencies": [],
+      "externalDependencies": {
+        "linux-x64": [
+          "glibc x86_64",
+          "libcurl.so.4 >= 7.66 with asynchronous DNS and TLS"
+        ],
+        "windows-x64": [
+          "libcurl-4.dll >= 7.66 with asynchronous DNS and TLS (and its provider dependencies)"
+        ]
+      }
+    },
+    {
+      "name": "window",
+      "required": false,
+      "doc": "BIBLIOTECA-window.md",
+      "description": "Janela nativa confiável com provider Windows x64 opcional, eventos e descarte próprio.",
+      "dependencies": [],
+      "externalDependencies": {
+        "windows-x64": [
+          "assis_platform_v1.dll built from providers/platform/windows.c",
+          "Windows 10 1703+ User32/GDI/UCRT"
+        ]
+      }
+    },
+    {
+      "name": "buffers",
+      "required": false,
+      "doc": "BIBLIOTECA-buffers.md",
+      "description": "Pool de buffers com orçamento conjunto de payload, IDs geracionais e reservas recuperáveis.",
+      "dependencies": [
+        "owned"
+      ]
+    },
+    {
+      "name": "doctree",
+      "required": false,
+      "doc": "BIBLIOTECA-doctree.md",
+      "description": "Árvore ordenada com identidades geracionais e quota conjunta de registros/texto UTF-8; sem parser HTDL ou quota de RSS.",
+      "dependencies": [
+        "buffers",
+        "unicode"
+      ]
+    },
+    {
+      "name": "random",
+      "required": false,
+      "description": "Deterministic random generator for simulations and games",
+      "dependencies": [],
+      "doc": "BIBLIOTECA-random.md"
+    },
+    {
+      "name": "documents",
+      "required": false,
+      "doc": "BIBLIOTECA-documents.md",
+      "description": "Fonte e árvore com metadados cobrados e substituição transacional de candidato; sem parser HTDL ou quota de RSS.",
+      "dependencies": [
+        "doctree"
+      ]
+    },
+    {
+      "name": "htdl",
+      "required": false,
+      "doc": "BIBLIOTECA-htdl.md",
+      "description": "Parser HTDL bootstrap e catálogo estático 0.1, referências e diagnóstico recuperável de editor, com memória limitada e ativação transacional.",
+      "dependencies": [
+        "documents"
+      ]
+    },
+    {
+      "name": "viewer",
+      "required": false,
+      "doc": "BIBLIOTECA-viewer.md",
+      "description": "Apresentação HTDL local com texto medido, foco, scroll e eventos em AssisScript; provider Windows opcional, sem seleção/IME/acessibilidade.",
+      "dependencies": [
+        "htdl",
+        "window",
+        "graphemes"
+      ]
+    },
+    {
+      "name": "reader",
+      "required": false,
+      "doc": "BIBLIOTECA-reader.md",
+      "description": "Leitura HTDL local com grafemas Unicode 17, cópia concedida, zoom 100/200%, transações, preferências/contraste e MSAA Windows; sem edição/IME/UIA TextPattern.",
+      "dependencies": [
+        "viewer"
+      ]
+    },
+    {
+      "name": "graphemes",
+      "required": false,
+      "doc": "BIBLIOTECA-graphemes.md",
+      "description": "Unicode 17: grafemas estendidos UAX #29, cursor e índice recuperável.",
+      "dependencies": [
+        "unicode"
+      ]
+    },
+    {
+      "name": "pagevm",
+      "required": false,
+      "doc": "BIBLIOTECA-pagevm.md",
+      "description": "ASV1/ASV2: bytes validados, fuel, memória, frames, imports limitados e respostas por identidade; sem sandbox de processo.",
+      "dependencies": []
+    },
+    {
+      "name": "page",
+      "required": false,
+      "doc": "BIBLIOTECA-page.md",
+      "description": "SDK htdl_v1 do perfil page-asv2: eventos, células e consultas sem ponteiros; bibliotecas nativas não são distribuídas para páginas.",
+      "dependencies": []
+    },
+    {
+      "name": "pagehost",
+      "required": false,
+      "doc": "BIBLIOTECA-pagehost.md",
+      "description": "Host local ASV2 com projeção HTDL, concessões, ativação atômica, fila limitada, navegação e escalonador cooperativo.",
+      "dependencies": [
+        "pagevm",
+        "htdl"
+      ]
+    },
+    {
+      "name": "pagewire",
+      "required": false,
+      "doc": "BIBLIOTECA-pagewire.md",
+      "description": "ASIP/1: framing binário little-endian limitado e incremental, sem ponteiros.",
+      "dependencies": []
+    },
+    {
+      "name": "pageworker",
+      "required": false,
+      "doc": "BIBLIOTECA-pageworker.md",
+      "description": "Supervisor e navegação transacional em AssisScript, com worker local, IPC limitado e negociação explícita de isolamento.",
+      "dependencies": [
+        "pagewire"
+      ]
+    },
+    {
+      "name": "pagereader",
+      "required": false,
+      "doc": "BIBLIOTECA-pagereader.md",
+      "description": "Reader e worker ASV2 locais com ativacao conjunta, eventos limitados e recuperacao.",
+      "dependencies": [
+        "reader",
+        "pageworker",
+        "pagecompiler"
+      ]
+    },
+    {
+      "name": "pagecompiler",
+      "required": false,
+      "doc": "BIBLIOTECA-pagecompiler.md",
+      "description": "Compilação escalar em processo descartável com protocolo limitado, quotas do OS, deadline e SDK embutido.",
+      "dependencies": [
+        "pagevm"
+      ]
+    },
+    {
+      "name": "fluxstyle",
+      "required": false,
+      "doc": "BIBLIOTECA-fluxstyle.md",
+      "description": "Perfil local de grafo puro tipado, Q16.16, produtores e transacao de saidas.",
+      "dependencies": [
+        "htdl"
+      ]
+    },
+    {
+      "name": "sanscript",
+      "required": false,
+      "doc": "BIBLIOTECA-sanscript.md",
+      "description": "Perfil experimental SSC de 42 matrizes canonicas, canais e passo limitado.",
+      "dependencies": [
+        "fluxstyle"
+      ]
+    },
+    {
+      "name": "flowpage",
+      "required": false,
+      "doc": "BIBLIOTECA-flowpage.md",
+      "description": "Transacoes FS de pagina inteira, contextos exatos por no e ultimo conjunto valido.",
+      "dependencies": [
+        "fluxstyle"
+      ]
+    },
+    {
+      "name": "pageframe",
+      "required": false,
+      "doc": "BIBLIOTECA-pageframe.md",
+      "description": "Layout local e snapshot imutavel de caixas, texto e acerto.",
+      "dependencies": [
+        "pageedit",
+        "flowpage",
+        "graphemes",
+        "motionpage"
+      ]
+    },
+    {
+      "name": "pagepresent",
+      "required": false,
+      "doc": "BIBLIOTECA-pagepresent.md",
+      "description": "Comandos do mesmo snapshot e publicacao atomica de pixels e MSAA Windows.",
+      "dependencies": [
+        "pageframe",
+        "framereader"
+      ]
+    },
+    {
+      "name": "motionpage",
+      "required": false,
+      "doc": "BIBLIOTECA-motionpage.md",
+      "description": "Canais SSC da pagina inteira, cota de 256 e tempo transacional com protecao de ancestrais.",
+      "dependencies": [
+        "sanscript",
+        "flowpage"
+      ]
+    },
+    {
+      "name": "framereader",
+      "required": false,
+      "doc": "BIBLIOTECA-framereader.md",
+      "description": "Selecao por grafemas sobre Frame composto, eventos versionados e copia explicita.",
+      "dependencies": [
+        "pageframe",
+        "reader"
+      ]
+    },
+    {
+      "name": "framehost",
+      "required": false,
+      "doc": "BIBLIOTECA-framehost.md",
+      "description": "Ativacao conjunta local de HTDL bootstrap/catalogo de leitura, FS, SSC e Frame.",
+      "dependencies": [
+        "pagepresent"
+      ]
+    },
+    {
+      "name": "frameworker",
+      "required": false,
+      "doc": "BIBLIOTECA-frameworker.md",
+      "description": "Frame HTDL/FS/SSC e worker ASV2 com compilacao limitada, ativacao conjunta e eventos versionados.",
+      "dependencies": [
+        "framehost",
+        "pageworker",
+        "pagecompiler",
+        "pageresources"
+      ]
+    },
+    {
+      "name": "pageresources",
+      "required": false,
+      "doc": "BIBLIOTECA-pageresources.md",
+      "description": "Lotes locais imutaveis, chaves relativas, envelopes versionados, cotas e cancelamento sem I/O implicito.",
+      "dependencies": [
+        "owned"
+      ]
+    },
+    {
+      "name": "localresources",
+      "required": false,
+      "doc": "BIBLIOTECA-localresources.md",
+      "description": "Carregamento de recursos declarados a partir de uma raiz local concedida.",
+      "dependencies": [
+        "pageresources",
+        "unicode"
+      ]
+    },
+    {
+      "name": "httpurl",
+      "required": false,
+      "doc": "BIBLIOTECA-httpurl.md",
+      "description": "Parser de endereços HTTP(S), resolução de referências e comparação de origem.",
+      "dependencies": []
+    },
+    {
+      "name": "searchindex",
+      "required": false,
+      "doc": "BIBLIOTECA-searchindex.md",
+      "description": "Índice local posicional com snapshot versionado e consultas ordenadas.",
+      "dependencies": [
+        "unicode"
+      ]
+    },
+    {
+      "name": "htdlsearch",
+      "required": false,
+      "doc": "BIBLIOTECA-htdlsearch.md",
+      "description": "Extração limitada de texto e links de árvores HTDL validadas.",
+      "dependencies": [
+        "htdl"
+      ]
+    },
+    {
+      "name": "loopback",
+      "required": false,
+      "doc": "BIBLIOTECA-loopback.md",
+      "description": "Escuta TCP IPv4 local com sockets não bloqueantes e número fixo de conexões.",
+      "dependencies": []
+    },
+    {
+      "name": "searchsegments",
+      "required": false,
+      "doc": "BIBLIOTECA-searchsegments.md",
+      "description": "Índice local por faixas de IDs, com leitura e compactação de um segmento por vez.",
+      "dependencies": [
+        "searchindex"
+      ]
+    },
+    {
+      "name": "pageedit",
+      "required": false,
+      "doc": "BIBLIOTECA-pageedit.md",
+      "description": "Valores de campos HTDL com edição por grafemas e seleção por nó.",
+      "dependencies": [
+        "htdl",
+        "graphemes",
+        "parse"
+      ]
+    },
+    {
+      "name": "searchservice",
+      "required": false,
+      "doc": "BIBLIOTECA-searchservice.md",
+      "description": "Consulta HTTP local ao índice persistente com autenticação e limites.",
+      "dependencies": [
+        "loopback",
+        "searchsegments"
+      ]
+    },
+    {
+      "name": "pageclipboard",
+      "required": false,
+      "doc": "BIBLIOTECA-pageclipboard.md",
+      "description": "Leitura limitada da área de transferência em formulários locais.",
+      "dependencies": [
+        "window"
+      ]
+    },
+    {
+      "name": "robots",
+      "required": false,
+      "doc": "BIBLIOTECA-robots.md",
+      "description": "Regras limitadas de robots.txt para o rastreador.",
+      "dependencies": [
+        "httpurl",
+        "unicode"
+      ]
+    },
+    {
+      "name": "crawlfrontier",
+      "required": false,
+      "doc": "BIBLIOTECA-crawlfrontier.md",
+      "description": "Fila de rastreamento com cota por host, retries e checkpoints.",
+      "dependencies": [
+        "httpurl",
+        "robots"
+      ]
+    },
+    {
+      "name": "htmlstatic",
+      "required": false,
+      "doc": "BIBLIOTECA-htmlstatic.md",
+      "description": "Importação local e limitada de HTML estático para validação HTDL.",
+      "dependencies": [
+        "htdl",
+        "parse"
+      ]
+    },
+    {
+      "name": "pageime",
+      "required": false,
+      "doc": "BIBLIOTECA-pageime.md",
+      "description": "Confirmação limitada de composição IME em formulários locais.",
+      "dependencies": [
+        "window"
+      ]
     }
   ]
 }

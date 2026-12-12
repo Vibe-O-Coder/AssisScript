@@ -1,0 +1,191 @@
+namespace htmlstatic;
+import "std/htdl.assis";
+import "std/parse.assis";
+
+// The accepted source is a strict HTML subset with explicit opening/closing
+// tags. The ordinary HTDL catalog validates the converted candidate.
+public pure fn input_limit():int{return 65536;}
+pure fn depth_limit():int{return 48;}
+pure fn output_limit():int{return 262144;}
+
+pure fn name_byte(c:byte):bool{
+    return (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==45 || c==95;
+}
+pure fn lower(c:byte):byte{if(c>=65 && c<=90){return byte(int(c)+32);}return c;}
+safe fn starts(borrow source:slice<byte>,start:int,borrow word:slice<byte>):bool{
+    if(start<0 || len(word)>len(source)-start){return false;}
+    for(let i:int=0;i<len(word);i++){if(lower(source[start+i])!=word[i]){return false;}}
+    return true;
+}
+safe fn name_is(borrow source:slice<byte>,start:int,end:int,borrow word:slice<byte>):bool{
+    return end-start==len(word) && starts(source,start,word);
+}
+safe fn tag(borrow source:slice<byte>,start:int,end:int):int{
+    if(name_is(source,start,end,utf8("html"))){return 1;}
+    if(name_is(source,start,end,utf8("head"))){return 2;}
+    if(name_is(source,start,end,utf8("title"))){return 3;}
+    if(name_is(source,start,end,utf8("body"))){return 4;}
+    if(name_is(source,start,end,utf8("div"))){return 5;}
+    if(name_is(source,start,end,utf8("p"))){return 6;}
+    if(name_is(source,start,end,utf8("span"))){return 7;}
+    if(name_is(source,start,end,utf8("main"))){return 12;}
+    if(name_is(source,start,end,utf8("section"))){return 13;}
+    if(name_is(source,start,end,utf8("header"))){return 14;}
+    if(name_is(source,start,end,utf8("footer"))){return 15;}
+    if(name_is(source,start,end,utf8("nav"))){return 16;}
+    if(name_is(source,start,end,utf8("a"))){return 17;}
+    if(name_is(source,start,end,utf8("ul"))){return 18;}
+    if(name_is(source,start,end,utf8("li"))){return 19;}
+    if(name_is(source,start,end,utf8("ol"))){return 24;}
+    if(end-start==2 && lower(source[start])==104 && source[start+1]>=49 && source[start+1]<=54){
+        return 30+int(source[start+1])-48;
+    }
+    return 0;
+}
+
+public final class Candidate{
+    private own result:*byte;
+    private own stack:*int;
+    private let used:int;
+    private let depth:int;
+    private let cursor:int;
+    private let root:bool;
+    private let doctype:bool;
+    private let code:int;
+
+    fn init(borrow mut self,borrow source:slice<byte>,capacity:int):void{
+        self.code=2;
+        if(len(source)>input_limit() || capacity<1 || capacity>output_limit()){return;}
+        val validation:parse::Parsed<int>=parse::parse_text(source);
+        if(!validation.ok){self.code=1;self.cursor=validation.position;return;}
+        self.result=try_alloc<byte>(capacity);
+        self.stack=try_alloc<int>(depth_limit());
+        if(self.result==null || self.stack==null){return;}
+        self.code=0;
+        if(len(source)>=3 && source[0]==239 && source[1]==187 && source[2]==191){self.cursor=3;}
+        while(self.cursor<len(source) && self.code==0){
+            if(source[self.cursor]!=60){self.copy_text(source);}
+            else if(starts(source,self.cursor,utf8("<!--"))){self.skip_comment(source);}
+            else if(!self.root && !self.doctype && starts(source,self.cursor,utf8("<!doctype html>"))){
+                self.doctype=true;self.cursor+=15;
+            }else{self.element(source);}
+        }
+        if(self.code==0 && (!self.root || self.depth!=0)){self.code=1;}
+    }
+
+    fn status(borrow self):int{return self.code;}
+    fn offset(borrow self):int{return self.cursor;}
+    fn content(borrow self):borrow(self) slice<byte>{
+        assert(self.code==0);
+        return slice_of(self.result,0,self.used);
+    }
+
+    private fn append(borrow mut self,borrow value:slice<byte>):void{
+        if(self.code!=0){return;}
+        if(len(value)>len(self.result)-self.used){self.code=2;return;}
+        for(let i:int=0;i<len(value);i++){self.result[self.used+i]=value[i];}
+        self.used+=len(value);
+    }
+    private fn spaces(borrow mut self,borrow source:slice<byte>):void{
+        while(self.cursor<len(source) && htdl::space(int(source[self.cursor]))){self.cursor++;}
+    }
+    private fn skip_comment(borrow mut self,borrow source:slice<byte>):void{
+        self.cursor+=4;
+        while(self.cursor<len(source) && !starts(source,self.cursor,utf8("-->"))){self.cursor++;}
+        if(self.cursor==len(source)){self.code=1;return;}
+        self.cursor+=3;
+    }
+    private fn copy_text(borrow mut self,borrow source:slice<byte>):void{
+        if(self.depth==0){
+            self.spaces(source);
+            if(self.cursor<len(source) && source[self.cursor]!=60){self.code=1;}
+            return;
+        }
+        val begin:int=self.cursor;
+        while(self.cursor<len(source) && source[self.cursor]!=60){self.cursor++;}
+        self.append(slice_of(source,begin,self.cursor-begin));
+    }
+    private fn prefix(borrow mut self,kind:int):void{
+        if(kind==1){self.append(utf8("<div type=document version=0.1"));}
+        else if(kind==2){self.append(utf8("<div type=head"));}
+        else if(kind==3){self.append(utf8("<div type=title"));}
+        else if(kind==4){self.append(utf8("<div type=body"));}
+        else if(kind==5){self.append(utf8("<div type=container"));}
+        else if(kind==6){self.append(utf8("<div type=paragraph"));}
+        else if(kind==7){self.append(utf8("<div type=text"));}
+        else if(kind==12){self.append(utf8("<div type=main"));}
+        else if(kind==13){self.append(utf8("<div type=section"));}
+        else if(kind==14){self.append(utf8("<div type=header"));}
+        else if(kind==15){self.append(utf8("<div type=footer"));}
+        else if(kind==16){self.append(utf8("<div type=nav"));}
+        else if(kind==17){self.append(utf8("<div type=link"));}
+        else if(kind==18){self.append(utf8("<div type=list ordered=false"));}
+        else if(kind==19){self.append(utf8("<div type=item"));}
+        else if(kind==24){self.append(utf8("<div type=list ordered=true"));}
+        else{
+            self.append(utf8("<div type=heading level="));
+            if(self.code==0 && self.used==len(self.result)){self.code=2;}
+            if(self.code==0){self.result[self.used]=byte(kind-30+48);self.used++;}
+        }
+    }
+    private fn attributes(borrow mut self,borrow source:slice<byte>,kind:int):void{
+        let id:bool=false;
+        let href:bool=false;
+        let language:bool=false;
+        while(self.cursor<len(source) && source[self.cursor]!=62 && self.code==0){
+            if(!htdl::space(int(source[self.cursor]))){self.code=1;return;}
+            self.spaces(source);
+            if(self.cursor<len(source) && source[self.cursor]==62){break;}
+            val begin:int=self.cursor;
+            while(self.cursor<len(source) && name_byte(source[self.cursor])){self.cursor++;}
+            if(kind>=4 && !id && name_is(source,begin,self.cursor,utf8("id"))){
+                id=true;self.append(utf8(" id=\""));
+            }else if(kind==17 && !href && name_is(source,begin,self.cursor,utf8("href"))){
+                href=true;self.append(utf8(" href=\""));
+            }else if(kind==1 && !language && name_is(source,begin,self.cursor,utf8("lang"))){
+                language=true;self.append(utf8(" lang=\""));
+            }else{self.code=1;return;}
+            val fragment:bool=name_is(source,begin,self.cursor,utf8("href"));
+            self.spaces(source);
+            if(self.cursor>=len(source) || source[self.cursor]!=61){self.code=1;return;}
+            self.cursor++;self.spaces(source);
+            if(self.cursor>=len(source) || (source[self.cursor]!=34 && source[self.cursor]!=39)){self.code=1;return;}
+            val quote:byte=source[self.cursor];self.cursor++;
+            val value:int=self.cursor;
+            if(fragment){
+                if(self.cursor>=len(source) || source[self.cursor]!=35){self.code=1;return;}
+                self.cursor++;
+            }
+            val data:int=self.cursor;
+            while(self.cursor<len(source) && name_byte(source[self.cursor])){self.cursor++;}
+            if(self.cursor==data || self.cursor>=len(source) || source[self.cursor]!=quote){self.code=1;return;}
+            self.append(slice_of(source,value,self.cursor-value));self.append(utf8("\""));
+            self.cursor++;
+        }
+        if(kind==1 && !language){self.append(utf8(" lang=und"));}
+        if(kind==17 && !href && self.code==0){self.code=1;}
+    }
+    private fn element(borrow mut self,borrow source:slice<byte>):void{
+        self.cursor++;
+        val closing:bool=self.cursor<len(source) && source[self.cursor]==47;
+        if(closing){self.cursor++;}
+        val begin:int=self.cursor;
+        while(self.cursor<len(source) && name_byte(source[self.cursor])){self.cursor++;}
+        val kind:int=tag(source,begin,self.cursor);
+        if(kind==0){self.code=1;return;}
+        if(closing){
+            self.spaces(source);
+            if(self.cursor>=len(source) || source[self.cursor]!=62 || self.depth==0 ||
+               self.stack[self.depth-1]!=kind){self.code=1;return;}
+            self.depth--;self.append(utf8("</div>"));self.cursor++;
+            return;
+        }
+        if((self.depth==0 && (self.root || kind!=1)) || (self.depth!=0 && kind==1)){self.code=1;return;}
+        if(self.depth==depth_limit()){self.code=2;return;}
+        self.prefix(kind);self.attributes(source,kind);
+        if(self.code!=0){return;}
+        if(self.cursor>=len(source) || source[self.cursor]!=62){self.code=1;return;}
+        self.root=true;self.stack[self.depth]=kind;self.depth++;
+        self.append(utf8(">"));self.cursor++;
+    }
+}

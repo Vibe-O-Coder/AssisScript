@@ -1,3 +1,5 @@
+Otimizações do backend x86_64 de dezembro de 2026 e comparação direta com C: [DESEMPENHO-BACKEND-2026-12.md](DESEMPENHO-BACKEND-2026-12.md).
+
 # Medições 3.2
 
 A comparação atual com C -O2 e Python está em [nativo-3.2.md](../benchmarks/resultados/nativo-3.2.md), com dados brutos ao lado. Reproduza com `python tools/benchmark-native.py --samples 5 --cc gcc`. Para incluir o compilador anterior preservado, use `--baseline caminho/do/compilador`. Os números abaixo são históricos da versão 3.1. [Mudanças de backend e limites](MELHORIAS-3.2.md).

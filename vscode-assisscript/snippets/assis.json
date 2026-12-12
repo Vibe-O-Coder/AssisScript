@@ -1,84 +1,254 @@
 {
-  "Classe genérica": {
-    "prefix": "genericaclasse",
+  "Programa": {
+    "prefix": [
+      "main",
+      "principal"
+    ],
+    "description": "Programa completo: a função de entrada main.",
     "body": [
-      "class ${1:Box}<${2:T}> {",
-      "    private let ${3:value}: ${2:T};",
-      "    fn init(${3:value}: ${2:T}): void { self.${3:value} = ${3:value}; }",
-      "    fn get(): ${2:T} { return self.${3:value}; }",
-      "    $0",
+      "fn main() {",
+      "    ${0:print(\"Olá, AssisScript!\");}",
       "}"
     ]
   },
-  "Callback puro": {
-    "prefix": "callback",
-    "body": "val ${1:f}: pure fn(${2:int}): ${3:int} = ${0:double};"
+  "Função safe": {
+    "prefix": [
+      "fn",
+      "funcao"
+    ],
+    "description": "Função. O compilador descobre sozinho se ela é pure, safe ou insegura.",
+    "body": [
+      "/// ${1:O que a função faz.}",
+      "fn ${2:nome}(${3:valor: int}): ${4:int} {",
+      "    ${0:return valor;}",
+      "}"
+    ]
+  },
+  "Função pura": {
+    "prefix": [
+      "pure",
+      "pura"
+    ],
+    "description": "Função com a promessa pure: o compilador recusa qualquer efeito (print, arquivos, memória) dentro dela.",
+    "body": [
+      "pure fn ${1:calcular}(${2:valor}: int): int {",
+      "    return ${0:${2:valor} * 2};",
+      "}"
+    ]
+  },
+  "Função que lê um recurso": {
+    "prefix": [
+      "fnborrow",
+      "safeborrow"
+    ],
+    "description": "Função que recebe um recurso emprestado só para leitura. Sem modo escrito, o parâmetro é emprestado.",
+    "body": [
+      "fn ${1:consultar}(borrow ${2:lista}: ${3:Array<int>}): ${4:int} {",
+      "    ${0:return len(${2:lista});}",
+      "}"
+    ]
+  },
+  "Função que altera um recurso": {
+    "prefix": [
+      "fnmut",
+      "safeborrowmut"
+    ],
+    "description": "Função que altera um recurso recebido. O acesso exclusivo é deduzido (atribuições e métodos como push/clear); mut deixa isso visível.",
+    "body": [
+      "fn ${1:limpar}(mut ${2:lista}: ${3:Array<int>}) {",
+      "    ${0:${2:lista}.clear();}",
+      "}"
+    ]
+  },
+  "Função que recebe texto": {
+    "prefix": [
+      "fntexto",
+      "fntext"
+    ],
+    "description": "Função safe que recebe texto: borrow nome: slice<byte>. Literais como \"abc\" são aceitos direto.",
+    "body": [
+      "fn ${1:mostrar}(borrow ${2:texto}: slice<byte>) {",
+      "    ${0:print(${2:texto});}",
+      "}"
+    ]
   },
   "Função genérica": {
-    "prefix": "genericafuncao",
+    "prefix": [
+      "fngenerica",
+      "genericafuncao"
+    ],
+    "description": "Função genérica: funciona para qualquer tipo T. O tipo é deduzido pelos argumentos na chamada.",
     "body": [
-      "fn ${1:identity}<${2:T}>(${3:value}: ${2:T}): ${2:T} {",
-      "    return ${3:value};",
-      "}"
-    ]
-  },
-  "Struct genérica": {
-    "prefix": "genericstruct",
-    "body": [
-      "struct ${1:Box}<${2:T}> {",
-      "    let ${3:value}: ${2:T};",
+      "fn ${1:identidade}<${2:T}>(${3:valor}: ${2:T}): ${2:T} {",
+      "    return ${3:valor};",
       "}"
     ]
   },
   "Chamada genérica": {
-    "prefix": "genericachamada",
-    "body": "${1:identity}::<${2:int}>(${0:42})"
+    "prefix": [
+      "genericachamada"
+    ],
+    "description": "Chamada de função genérica com o tipo explícito. Normalmente o compilador deduz o tipo e basta nome(argumentos).",
+    "body": "${1:identidade}::<${2:int}>(${0:42})"
   },
-  "Função pura": {
-    "prefix": "pura",
-    "body": [
-      "pure fn ${1:calculate}(${2:value}: int): int {",
-      "    val ${3:result}: int = ${2:value} * 2;",
-      "    return ${3:result};",
-      "}"
-    ]
+  "Variável": {
+    "prefix": [
+      "let",
+      "variavel"
+    ],
+    "description": "Variável que pode mudar (let). O tipo vem do valor inicial.",
+    "body": "let ${1:contador} = ${0:0};"
   },
   "Valor imutável": {
-    "prefix": "val",
-    "body": "val ${1:value}: ${2:int} = ${0:42};"
+    "prefix": [
+      "val"
+    ],
+    "description": "Valor que não muda depois de criado (val). Prefira val sempre que possível.",
+    "body": "val ${1:valor} = ${0:42};"
   },
-  "Programa": {
-    "prefix": "principal",
+  "Constante": {
+    "prefix": [
+      "const"
+    ],
+    "description": "Constante calculada na compilação (número, bool ou texto fixo).",
+    "body": "const ${1:LIMITE}: ${2:int} = ${0:42};"
+  },
+  "Dono de um recurso": {
+    "prefix": [
+      "own"
+    ],
+    "description": "Variável dona de um recurso: let com new, lista ou alocação vira dona automaticamente (own explícito também vale).",
+    "body": "let ${1:valores} = ${0:[1, 2, 3]};"
+  },
+  "Empréstimo": {
+    "prefix": [
+      "borrow"
+    ],
+    "description": "Empréstimo para leitura: let sobre um recurso existente vira borrow.",
+    "body": "let ${1:leitura} = ${0:valores};"
+  },
+  "Empréstimo mutável": {
+    "prefix": [
+      "borrowmut"
+    ],
+    "description": "Empréstimo exclusivo para alterar (borrow mut) numa variável local.",
+    "body": "borrow mut ${1:escrita} = ${0:valores};"
+  },
+  "Array": {
+    "prefix": [
+      "array",
+      "lista"
+    ],
+    "description": "Lista de valores simples que cresce (Array<T>).",
+    "body": "own ${1:numeros} = [${0:1, 2, 3}];"
+  },
+  "HashMap": {
+    "prefix": [
+      "hashmap",
+      "mapa"
+    ],
+    "description": "Dicionário de chaves para valores (HashMap<K, V>).",
+    "body": "own ${1:valores} = new HashMap<${2:int}, ${3:int}>();"
+  },
+  "Condicional": {
+    "prefix": [
+      "if",
+      "se"
+    ],
+    "description": "Executa o bloco se a condição (bool) for verdadeira.",
     "body": [
-      "fn main(): int {",
+      "if (${1:condicao}) {",
       "    $0",
-      "    return 0;",
       "}"
     ]
   },
-  "Função": {
-    "prefix": "funcao",
+  "Condicional com else": {
+    "prefix": [
+      "ifelse",
+      "senao"
+    ],
+    "description": "if com caminho alternativo.",
     "body": [
-      "/// ${1:Descrição técnica da função.}",
-      "fn ${2:calculate}(${3:value: int}): ${4:int} {",
-      "    ${0:return value;}",
-      "}"
-    ]
-  },
-  "Classe": {
-    "prefix": "classe",
-    "body": [
-      "class ${1:Pessoa} {",
-      "    let ${2:nome}: ${3:text};",
-      "    fn init(${2:nome}: ${3:text}): void {",
-      "        self.${2:nome} = ${2:nome};",
-      "    }",
+      "if (${1:condicao}) {",
+      "    $2",
+      "} else {",
       "    $0",
       "}"
     ]
+  },
+  "Laço while": {
+    "prefix": [
+      "while",
+      "enquanto"
+    ],
+    "description": "Repete enquanto a condição for verdadeira.",
+    "body": [
+      "while (${1:condicao}) {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Laço for": {
+    "prefix": [
+      "for",
+      "para"
+    ],
+    "description": "Laço com contador: início; condição; passo.",
+    "body": [
+      "for (let ${1:i} = 0; ${1:i} < ${2:limite}; ${1:i}++) {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Percorrer lista": {
+    "prefix": [
+      "foreach",
+      "percorrer"
+    ],
+    "description": "Percorre todos os elementos de um Array pelo índice.",
+    "body": [
+      "for (let ${1:i} = 0; ${1:i} < len(${2:lista}); ${1:i}++) {",
+      "    ${0:print(${2:lista}[${1:i}]);}",
+      "}"
+    ]
+  },
+  "Saída": {
+    "prefix": [
+      "print",
+      "imprimir"
+    ],
+    "description": "Escreve os argumentos separados por espaço e pula linha.",
+    "body": "print(${0:\"Olá\"});"
+  },
+  "Saída sem separador": {
+    "prefix": [
+      "write"
+    ],
+    "description": "Escreve os argumentos juntos, sem espaço e sem quebra de linha.",
+    "body": "write(${0:\"Olá\"}, \"\\n\");"
+  },
+  "Importar": {
+    "prefix": [
+      "import",
+      "importar"
+    ],
+    "description": "Importa outro arquivo ou módulo da biblioteca padrão.",
+    "body": "import \"${1:std/unicode.assis}\";"
+  },
+  "Pacote": {
+    "prefix": [
+      "pillow",
+      "pacote"
+    ],
+    "description": "Importa um pacote .pillow.",
+    "body": "import \"${1:src}.pillow\";"
   },
   "Struct": {
-    "prefix": "struct",
+    "prefix": [
+      "struct",
+      "registro"
+    ],
+    "description": "Registro com campos no heap. Crie com own p: Nome = new Nome(...).",
     "body": [
       "struct ${1:Ponto} {",
       "    let ${2:x}: ${3:int};",
@@ -86,156 +256,291 @@
       "}"
     ]
   },
-  "Variável": {
-    "prefix": "variavel",
-    "body": "let ${1:contador}: ${2:int} = ${0:0};"
-  },
-  "Array": {
-    "prefix": "array",
-    "body": "let ${1:numeros}: Array<${2:int}> = [${0:1, 2, 3}];"
-  },
-  "HashMap": {
-    "prefix": "hashmap",
-    "body": "let ${1:valores}: HashMap<${2:text}, ${3:int}> = new HashMap<${2:text}, ${3:int}>();"
-  },
-  "Condicional": {
-    "prefix": "se",
-    "body": [
-      "if (${1:true}) {",
-      "    $0",
-      "}"
-    ]
-  },
-  "Laço": {
-    "prefix": "enquanto",
-    "body": [
-      "while (${1:true}) {",
-      "    $0",
-      "}"
-    ]
-  },
-  "Saída": {
-    "prefix": "imprimir",
-    "body": "print(${0:\"Assis, mundo.\"});"
-  },
-  "Importar": {
-    "prefix": "yuri",
-    "body": "#yuri <${1:std/math.assis}>"
-  },
-  "Pacote": {
-    "prefix": "body",
-    "body": "#body ${1:src}.pillow"
-  },
-  "Comentário": {
-    "prefix": "comentario",
-    "body": "miyabi $0"
-  },
-  "Escopo div": {
-    "prefix": "div",
-    "body": [
-      "div {",
-      "    $0",
-      "}"
-    ]
-  },
-  "Proprietário": {
-    "prefix": "own",
-    "body": "own ${1:valores}: Array<int> = [${0:1, 2, 3}];"
-  },
-  "Empréstimo": {
-    "prefix": "borrow",
-    "body": "borrow ${1:visao}: ${2:Array<int>} = ${0:valores};"
-  },
-  "Empréstimo mutável": {
-    "prefix": "borrowmut",
-    "body": "borrow mut ${1:visao}: ${2:Array<int>} = ${0:valores};"
-  },
-  "Laço for": {
-    "prefix": "para",
-    "body": [
-      "for (let ${1:i}: int = 0; ${1:i} < ${2:limite}; ${1:i} += 1) {",
-      "    $0",
-      "}"
-    ]
-  },
-  "Função safe com empréstimo": {
-    "prefix": "safeborrow",
-    "body": [
-      "safe fn ${1:consultar}(borrow ${2:entrada}: ${3:Array<int>}): ${4:int} {",
-      "    ${0:return len(entrada);}",
-      "}"
+  "Value struct": {
+    "prefix": [
+      "valuestruct",
+      "valorregistro"
     ],
-    "description": "Função gerenciada com empréstimo compartilhado"
+    "description": "Registro copiado por valor, sem alocação. Ideal para pontos, cores e medidas.",
+    "body": [
+      "value struct ${1:Ponto} {",
+      "    let ${2:x}: ${3:int};",
+      "    let ${4:y}: ${3:int};",
+      "}"
+    ]
+  },
+  "Struct genérica": {
+    "prefix": [
+      "genericstruct"
+    ],
+    "description": "Struct com parâmetro de tipo.",
+    "body": [
+      "struct ${1:Caixa}<${2:T}> {",
+      "    let ${3:valor}: ${2:T};",
+      "}"
+    ]
+  },
+  "Classe": {
+    "prefix": [
+      "class",
+      "classe"
+    ],
+    "description": "Classe com campo, construtor (init) e um método de leitura.",
+    "body": [
+      "class ${1:Contador} {",
+      "    let ${2:valor}: ${3:int};",
+      "",
+      "    fn init(mut self, ${2:valor}: ${3:int}) {",
+      "        self.${2:valor} = ${2:valor};",
+      "    }",
+      "",
+      "    fn ${4:atual}(self): ${3:int} {",
+      "        return self.${2:valor};",
+      "    }",
+      "    $0",
+      "}"
+    ]
+  },
+  "Classe genérica": {
+    "prefix": [
+      "genericclass",
+      "genericaclasse"
+    ],
+    "description": "Classe com parâmetro de tipo T.",
+    "body": [
+      "class ${1:Caixa}<${2:T}> {",
+      "    private let ${3:valor}: ${2:T};",
+      "    fn init(mut self, ${3:valor}: ${2:T}) { self.${3:valor} = ${3:valor}; }",
+      "    fn get(self): ${2:T} { return self.${3:valor}; }",
+      "    $0",
+      "}"
+    ]
+  },
+  "Subclasse": {
+    "prefix": [
+      "extends",
+      "subclasse"
+    ],
+    "description": "Classe derivada: herda campos e métodos e chama o construtor da base.",
+    "body": [
+      "class ${1:Gato} extends ${2:Animal} {",
+      "    fn init(mut self) {",
+      "        super.init(${3});",
+      "    }",
+      "    $0",
+      "}"
+    ]
+  },
+  "Método que lê": {
+    "prefix": [
+      "metodo",
+      "method"
+    ],
+    "description": "Método que só lê o objeto (self).",
+    "body": [
+      "fn ${1:nome}(self): ${2:int} {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Método que altera": {
+    "prefix": [
+      "metodomut",
+      "methodmut"
+    ],
+    "description": "Método que altera o objeto (mut self).",
+    "body": [
+      "fn ${1:nome}(mut self) {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Enum": {
+    "prefix": [
+      "enum"
+    ],
+    "description": "Tipo com variantes; cada uma pode carregar dados.",
+    "body": [
+      "enum ${1:Forma} {",
+      "    ${2:Circulo}(${3:int});",
+      "    ${4:Vazio};",
+      "}"
+    ]
+  },
+  "Match": {
+    "prefix": [
+      "match"
+    ],
+    "description": "Trata cada variante de um enum. Todas precisam aparecer.",
+    "body": [
+      "match (${1:valor}) {",
+      "    ${2:Some}(${3:x}) { $4 }",
+      "    ${5:None} { $0 }",
+      "}"
+    ]
+  },
+  "Result": {
+    "prefix": [
+      "result"
+    ],
+    "description": "Função que pode falhar: devolve Ok(valor) ou Err(codigo). Precisa de import \"std/errors.assis\".",
+    "body": [
+      "fn ${1:dividir}(${2:a}: int, ${3:b}: int): Result<int, int> {",
+      "    if (${3:b} == 0) { return new Result<int, int>.Err(${4:1}); }",
+      "    return new Result<int, int>.Ok(${2:a} / ${3:b});",
+      "}"
+    ]
+  },
+  "Closure": {
+    "prefix": [
+      "closure",
+      "lambda",
+      "=>"
+    ],
+    "description": "Closure curta: (x: int) => expressão. Captura sozinha o que usa no corpo.",
+    "body": "let ${1:f} = (${2:x}: ${3:int}) => ${0:${2:x} * 2};"
+  },
+  "Closure mutável": {
+    "prefix": [
+      "closuremut"
+    ],
+    "description": "Closure com estado: move leva o recurso para dentro e closure mut permite alterá-lo a cada chamada.",
+    "body": [
+      "let ${2:caixa} = [0];",
+      "own ${1:contador}: closure mut(): int = move (): int => {",
+      "    ${2:caixa}[0] += 1;",
+      "    return ${2:caixa}[0];",
+      "};"
+    ]
+  },
+  "Função como valor": {
+    "prefix": [
+      "callback",
+      "fnvalor"
+    ],
+    "description": "Guarda uma função numa variável.",
+    "body": "val ${1:f} = ${0:dobro};"
   },
   "Fronteira unsafe": {
-    "prefix": "unsafe",
+    "prefix": [
+      "unsafe"
+    ],
+    "description": "Bloco que permite chamar código legado dentro de safe. Mantenha pequeno.",
     "body": [
       "unsafe {",
       "    $0",
       "}"
-    ],
-    "description": "Fronteira explícita com código legado"
+    ]
   },
-  "Registro por value": {
-    "prefix": "valorregistro",
+  "Bloco": {
+    "prefix": [
+      "bloco",
+      "div"
+    ],
+    "description": "Bloco { } para limitar a vida de variáveis e empréstimos.",
     "body": [
-      "value struct ${1:Ponto} {",
-      "    let ${2:x}: ${3:int};",
+      "{",
+      "    $0",
       "}"
-    ],
-    "description": "Registro Copy imutável sem alocação"
-  },
-  "Enum por value": {
-    "prefix": "enum",
-    "body": [
-      "enum ${1:Option}<T> { None; Some(T); }"
-    ],
-    "description": "Variantes Copy genéricas"
-  },
-  "Match exaustivo": {
-    "prefix": "match",
-    "body": [
-      "match (${1:opcao}) {",
-      "    None { ${2} }",
-      "    Some(${3:value}) { ${4} }",
-      "}"
-    ],
-    "description": "Braços com vínculos imutáveis"
+    ]
   },
   "Módulo público": {
-    "prefix": "modulo",
+    "prefix": [
+      "namespace",
+      "modulo"
+    ],
+    "description": "Arquivo de biblioteca: namespace e uma função exportada.",
     "body": [
       "namespace ${1:nome};",
       "",
-      "public pure fn ${2:funcao}(value: int): int {",
-      "    return value;",
+      "public fn ${2:funcao}(valor: int): int {",
+      "    return valor;",
       "}"
-    ],
-    "description": "Namespace e função pública"
+    ]
   },
-  "Teste nativo": {
-    "prefix": "teste",
-    "body": [
-      "safe fn test_${1:nome}(): void {",
-      "    assert(${2:true});",
-      "}"
+  "Teste": {
+    "prefix": [
+      "test",
+      "teste"
     ],
-    "description": "Função executada por assis test"
+    "description": "Função de teste executada por assis test. Passa se o assert for verdadeiro.",
+    "body": [
+      "fn test_${1:nome}() {",
+      "    assert(${0:1 + 1 == 2});",
+      "}"
+    ]
   },
   "Fatia gerenciada": {
-    "prefix": "slice_of",
-    "body": [
-      "borrow ${1:visao}: slice<${2:byte}> = slice_of(${3:buffer}, ${4:0}, ${5:len(buffer)});"
+    "prefix": [
+      "slice_of"
     ],
-    "description": "Fatia com limites e vida do buffer"
+    "description": "Fatia emprestada de um buffer.",
+    "body": "borrow ${1:visao} = slice_of(${3:buffer}, ${4:0}, ${5:len(buffer)});"
   },
-  "Método com receptor": {
-    "prefix": "receptor",
+  "Comentário de documentação": {
+    "prefix": [
+      "doc",
+      "///"
+    ],
+    "description": "Documentação que aparece no hover e no assis doc.",
     "body": [
-      "fn ${1:nome}(borrow ${2:mut }self): ${3:void} {",
-      "    $0",
+      "/// ${1:O que faz.}",
+      "/// @param ${2:nome} ${3:descrição}",
+      "/// @return ${0:descrição}"
+    ]
+  },
+  "Leitura tipada de stdin": {
+    "prefix": [
+      "readint",
+      "lerint"
+    ],
+    "body": [
+      "import \"std/cli.assis\";",
+      "",
+      "fn main(): int {",
+      "    own input: cli::Stdin = try_new cli::Stdin(256);",
+      "    if (input == null) { print(\"Memória insuficiente para o leitor\"); return 1; }",
+      "    val number: parse::Parsed<int> = input.readint();",
+      "    if (!number.ok) { print(number.code, number.position); return 1; }",
+      "    print(number.value);",
+      "    return 0;",
       "}"
     ],
-    "description": "Receptor gerenciado com contrato explícito"
+    "description": "Programa que lê um número inteiro do teclado e trata entrada inválida."
+  },
+  "Função safe explícita": {
+    "prefix": [
+      "safe",
+      "safefn"
+    ],
+    "description": "Função com a promessa safe: efeitos verificados; o erro aparece aqui se ela ficar insegura.",
+    "body": [
+      "safe fn ${1:nome}(${2:valor: int}) {",
+      "    ${0:print(valor);}",
+      "}"
+    ]
+  },
+  "Função unsafe": {
+    "prefix": [
+      "unsafefn"
+    ],
+    "description": "Função de baixo nível (memória manual, ponteiros, C). Chame dentro de unsafe { }.",
+    "body": [
+      "unsafe fn ${1:nome}(${2:valor: int}): ${3:int} {",
+      "    ${0:return valor;}",
+      "}"
+    ]
+  },
+  "Closure com bloco": {
+    "prefix": [
+      "closurebloco",
+      "lambdabloco"
+    ],
+    "description": "Closure curta com corpo de várias linhas e tipo de retorno.",
+    "body": [
+      "let ${1:f} = (${2:x}: ${3:int}): ${4:int} => {",
+      "    ${0:return ${2:x} * 2;}",
+      "};"
+    ]
   }
 }

@@ -1,6 +1,36 @@
 # AssisScript 3.3 alpha no VS Code
 
-Instale dist/assisscript-3.3.0-alpha.6.vsix em Extensões → menu … → Instalar do VSIX. Não é necessário Node, Python ou compilador C para usar o pacote. Ele contém os binários nativos, oito bibliotecas, referência de API, manuais e ícones. val/pure/private têm destaque, documentação e navegação; sugestões externas omitem membros privados. Há tipos de função aninhados e ajuda de parâmetros para callbacks tipados em variáveis/parâmetros. Na alpha.4, campos, métodos, construtores e bases genéricas recebem assinaturas concretas na navegação; o snippet genericaclasse cria uma classe parametrizada. Na alpha.5, a migração AST das coleções preserva a sintaxe e as assinaturas públicas. Na alpha.6, parâmetros own/borrow, retornos com origem de vida, tipos de callback safe e campos own preservam contratos na navegação e ajuda de assinatura. Snippets safeborrow e unsafe incluídos. A [estimativa de conclusão do plano é 45%](PROGRESSO.md). A integração foi validada pelos testes dos provedores, sem uma nova sessão visual do editor.
+> O resumo do que a extensão faz, com tabelas de comandos, modelos e
+> configurações, está no [capítulo 11 do guia](guia/11-ferramentas.md#extensão-do-vs-code)
+> e na página da própria extensão (`vscode-assisscript/README.md`). Esta página
+> registra o histórico e os detalhes de cada entrega.
+
+## Novidades desta continuação
+
+- Hover de palavras-chave com explicação simples, exemplo, detalhes técnicos e
+  link para o [guia](guia/README.md). O texto fica em `vscode-assisscript/src/guide.json`.
+- Erros comuns com "Como resolver" e link para [Erros comuns](guia/ERROS-COMUNS.md);
+  regras em `vscode-assisscript/src/diagnostics.json`.
+- Correções rápidas (`Ctrl+.`): `let` → `own`, `val` → `let`, `safe fn main`,
+  envolver chamada legada em `unsafe { }`.
+- Snippets reescritos, todos com descrição e código que compila.
+- Passo a passo **Primeiros passos com AssisScript** (Ajuda > Introdução).
+- `python tools/check-guide-examples.py` compila os exemplos do guia, do hover,
+  do passo a passo e dos snippets.
+
+O [VSIX atual](../assisscript-3.3.0-alpha.17.vsix) é `3.3.0-alpha.17`. Em Extensões, escolha
+**Instalar do VSIX** ou execute `code --install-extension <caminho-do-vsix> --force`
+para atualizar um build anterior da mesma versão. O compilador usado
+pelo editor vem do pacote quando `assisscript.compilerPath` está vazio.
+[Build e verificação desta rodada](relatorios/2026-11-14-crawler-e-selecao.md).
+O [histórico da atualização anterior](relatorios/2026-11-13-compilador-vsix.md)
+registra o candidato de 13/11.
+
+O pacote inclui binários nativos, bibliotecas, referência de API, manuais
+e ícones. `val`, `pure` e `private` têm destaque, documentação e navegação.
+O editor oferece assinaturas para callbacks, métodos e construtores
+genéricos. `own`, `borrow`, retornos com origem de vida e callbacks `safe`
+aparecem na navegação e na ajuda de assinatura.
 
 Funções `f<T>` e structs `Caixa<T>` são reconhecidas pelo editor. Navegação preserva a declaração original; ajuda de parâmetros em `f::<int>(...)` e `new Caixa<int>(...)` e campos de `Caixa<int>` exibem tipos substituídos. Os snippets `genericafuncao`, `genericstruct` e `genericachamada` inserem a sintaxe. O compilador é a autoridade para aridade, tipos, pureza e ownership; o editor não infere constraints ou vidas.
 
@@ -16,7 +46,23 @@ Funções de biblioteca própria devem ter comentários ///, miyabi ou /** ... *
 
 Sugestões após ponto, F12, assinaturas e símbolos reconhecem nomes livres, structs, tipos genéricos, #yuri e #body. Pacotes .pillow são reconhecidos, percorridos e observados para atualização. Diagnósticos usam o compilador e incluem dependências não salvas.
 
-O comando AssisScript: Abrir documentação da linguagem abre o manual incluído em pré-visualização Markdown, sem internet.
+O comando AssisScript: Abrir guia da linguagem abre o guia incluído em pré-visualização Markdown, sem internet; AssisScript: Escolher capítulo do guia vai direto a um capítulo.
+
+## Entrada tipada e constantes locais
+
+Em um arquivo `.assis` vazio, expanda o snippet `readint` para criar um leitor
+e tratar erros de entrada. O VSIX inclui `exemplos/68_typed_input.assis` e os
+manuais de [stdin](BIBLIOTECA-cli.md) e [parsers](BIBLIOTECA-parse.md). Abra o
+exemplo em uma pasta confiável e use **AssisScript: Compilar e executar**.
+Informe nome, quantidade, preço com ponto decimal e `true` ou `false`, um valor
+por linha. Em um bloco, `const LIMITE: int = 256;` declara um vínculo imutável
+com inicializador constante. O editor limita navegação e sugestões ao escopo.
+
+Para validar um pacote de desenvolvimento, reconstrua os compiladores dos
+hosts a distribuir e execute `python tools/package-vscode.py --bin-dir build/vsix-compilers`.
+O candidato desta unidade usa Windows x64 e Linux x64.
+Em outros hosts, configure `assisscript.compilerPath` para um compilador
+compatível quando o pacote não incluir um para a plataforma.
 
 ## Ícones
 

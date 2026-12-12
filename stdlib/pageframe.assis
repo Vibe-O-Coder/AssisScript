@@ -1,0 +1,526 @@
+namespace pageframe;
+import "std/flowpage.assis";
+import "std/graphemes.assis";
+import "std/motionpage.assis";
+import "std/pageedit.assis";
+
+public value struct Rect{let x:int;let y:int;let width:int;let height:int;}
+public value struct Box{
+    let node:doctree::NodeId;let kind:int;let disabled:bool;
+    let bounds:Rect;let clip:Rect;let background:int;let foreground:int;let opacity:int;
+    let text_size:int;let weight:int;
+}
+public value struct Run{let box:int;let start:int;let size:int;let bounds:Rect;}
+public pure fn minimum(a:int,b:int):int{if(a<b){return a;}return b;}
+public pure fn maximum(a:int,b:int):int{if(a>b){return a;}return b;}
+public pure fn intersect(a:Rect,b:Rect):Rect{
+    val x:int=maximum(a.x,b.x);val y:int=maximum(a.y,b.y);
+    val width:int=maximum(0,minimum(a.x+a.width,b.x+b.width)-x);val height:int=maximum(0,minimum(a.y+a.height,b.y+b.height)-y);
+    if(width==0 || height==0){return new Rect();}return new Rect(x,y,width,height);
+}
+public pure fn contains(a:Rect,x:int,y:int):bool{
+    return x>=a.x && y>=a.y && x-a.x<a.width && y-a.y<a.height;
+}
+public pure fn pixels(q:int):int{return (q+32768)>>16;}
+public pure fn same(a:doctree::NodeId,b:doctree::NodeId):bool{
+    return a.instance==b.instance && a.slot==b.slot && a.generation==b.generation;
+}
+public pure fn editable(kind:int):bool{return kind==24 || kind==25;}
+public pure fn interactive(kind:int):bool{return kind==9 || kind==17 || kind==21 || editable(kind);}
+public pure fn structural(kind:int):bool{return kind==4 || kind==5 || (kind>=12 && kind<=16) || kind==18 || kind==19 || kind==22;}
+/// Delimited reading catalog. Validate even hidden declarations: no resource or
+/// event is silently ignored. The parser remains responsible for HTDL validity.
+public safe fn reading_profile(borrow document:documents::Document):int{return local_profile(document,0);}
+public safe fn forms_profile(borrow document:documents::Document):int{return local_profile(document,1);}
+public safe fn editing_profile(borrow document:documents::Document):int{return local_profile(document,2);}
+safe fn local_profile(borrow document:documents::Document,forms:int):int{
+    if(!document.is_open() || !document.has_root()){return 204;}
+    let reference_work:int=0;borrow tree:doctree::Tree=document.nodes();let n:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
+    while(!doctree::absent(n)){
+        val k:int=htdl::kind(tree,n);
+        if(k==11 || k>=23 || (forms==0 && k>=20)){return 203;}
+        if(k==21 && forms<2 && pageedit::kind(tree,n)!=1){return 203;}
+        if(k==20){
+            reference_work+=document.source_size();
+            if(reference_work>8000000 || htdl::value_size(tree,htdl::attribute(tree,n,17))>256){return 401;}
+        }
+        val live:doctree::NodeId=htdl::attribute(tree,n,24);
+        if(!doctree::absent(live) && !htdl::value_equals(tree,live,utf8("off"))){return 203;}
+        for(let key:int=25;key<=30;key++){if(!doctree::absent(htdl::attribute(tree,n,key))){return 203;}}
+        if(k==17){reference_work+=document.source_size();if(reference_work>8000000){return 401;}val href:doctree::NodeId=htdl::attribute(tree,n,15);
+            val size:int=htdl::value_size(tree,href);if(size<2 || size>257 || htdl::value_byte(tree,href,0)!=byte(35)){return 203;}
+            own id:*byte=try_alloc<byte>(size-1);if(id==null){return 401;}
+            for(let i:int=1;i<size;i++){id[i-1]=htdl::value_byte(tree,href,i);}
+            if(doctree::absent(htdl::find_id(tree,slice_of(id,0,size-1)))){return 207;}
+        }
+        n=htdl::query(tree,0,utf8(""),n);
+    }return 0;
+}
+/// Immutable local geometry, text and accessible names, independent of providers.
+/// Construct a candidate and replace the previous owner only after is_open().
+public final class Frame{
+    // Words 40..43 hold list markers. Words 44..45 hold checked state and label target.
+    private own data:*int;private own content:*byte;private own runs:*Run;
+    private let count:int;private let used:int;private let lines:int;private let work:int;
+    private let instance_id:int;private let semantic:int;private let style:int;private let revision:int;
+    private let width:int;private let height:int;private let scroll:int;private let extent:int;
+    private let title_size:int;
+    private let code:int;private let failed:doctree::NodeId;private let active:bool;
+    private let composed:bool;private let sealed:bool;private let motion_revision:int;
+    private fn fail(borrow mut self,code:int,node:doctree::NodeId):void{
+        if(self.code==0){self.code=code;self.failed=node;}
+    }
+    private fn node(borrow self,i:int):doctree::NodeId{
+        return new doctree::NodeId(self.data[i*46],self.data[i*46+1],self.data[i*46+2]);
+    }
+    private fn find(borrow self,node:doctree::NodeId):int{
+        for(let i:int=0;i<self.count;i++){if(same(self.node(i),node)){return i;}}return -1;
+    }
+    private fn put(borrow mut self,c:byte):bool{
+        if(self.used==len(self.content)){self.fail(401,new doctree::NodeId());return false;}
+        self.content[self.used]=c;self.used++;return true;
+    }
+    private fn property(borrow self,borrow page:flowpage::Page,borrow document:documents::Document,node:doctree::NodeId,key:int,fallback:int):int{
+        if(page.has(document,node,key)){return page.value(document,node,key).value;}return fallback;
+    }
+    private fn hidden(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):bool{
+        let n:doctree::NodeId=node;
+        while(!doctree::absent(n)){
+            if(htdl::value_equals(tree,htdl::attribute(tree,n,7),utf8("true"))){return true;}n=tree.parent(n);
+        }return false;
+    }
+    private fn after(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):doctree::NodeId{
+        let n:doctree::NodeId=node;while(!doctree::absent(n)){
+            val sibling:doctree::NodeId=tree.next_sibling(n);if(!doctree::absent(sibling)){return sibling;}n=tree.parent(n);
+        }return new doctree::NodeId();
+    }
+    private fn collect(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId):bool{
+        let n:doctree::NodeId=tree.first_child(node);val end:doctree::NodeId=self.after(tree,node);
+        val start:int=self.used;let pending:bool=false;
+        while(!doctree::absent(n) && !same(n,end)){
+            if(self.hidden(tree,n)){n=self.after(tree,n);continue;}
+            if(tree.kind(n)==2){for(let i:int=0;i<htdl::value_size(tree,n);i++){
+                val c:byte=htdl::value_byte(tree,n,i);
+                if(htdl::space(int(c))){pending=self.used>start;}
+                else{if(pending){if(!self.put(byte(32))){return false;}pending=false;}if(!self.put(c)){return false;}}
+            }}
+            val child:doctree::NodeId=tree.first_child(n);if(!doctree::absent(child)){n=child;}else{n=self.after(tree,n);}
+        }return true;
+    }
+    fn init(borrow mut self,borrow document:documents::Document,borrow page:flowpage::Page,
+            frame_version:int,width:int,height:int,scroll_y:int,text_scale:int,max_bytes:int,
+            metric:safe fn(borrow slice<byte>,int,int):int):void{
+        if(!document.is_open() || !document.has_root() || !page.is_open() || page.version()<1 ||
+           frame_version<1 || width<1 || width>16384 || height<1 || height>16384 || scroll_y<0 || scroll_y>16777216 ||
+           text_scale<65536 || text_scale>262144){self.fail(204,new doctree::NodeId());return;}
+        // Cap before arithmetic; includes bounded box/line storage and text workspace.
+        if(document.source_size()>1048576 || max_bytes<6000000+2*document.source_size()){self.fail(401,new doctree::NodeId());return;}
+        val profile:int=editing_profile(document);if(profile!=0){self.fail(profile,new doctree::NodeId());return;}
+        self.data=try_alloc<int>(256*46);self.content=try_alloc<byte>(2*document.source_size()+2048);self.runs=try_alloc<pageframe::Run>(32768);
+        if(self.data==null || self.content==null || self.runs==null){self.fail(401,new doctree::NodeId());return;}
+        self.width=width;self.height=height;self.scroll=scroll_y;
+        self.instance_id=document.instance();self.semantic=document.semantic_version();self.revision=frame_version;
+        if(page.document_instance()==document.instance()){self.style=page.version();}
+        borrow tree:doctree::Tree=document.nodes();
+        val title:doctree::NodeId=htdl::query(tree,3,utf8(""),new doctree::NodeId());
+        if(!self.collect(tree,title)){return;}self.title_size=self.used;
+        let node:doctree::NodeId=htdl::query(tree,0,utf8(""),new doctree::NodeId());
+        while(!doctree::absent(node)){
+            let kind:int=htdl::kind(tree,node);
+            if(kind==21){
+                val field:int=pageedit::kind(tree,node);
+                if(field>1){kind=22+field;}
+            }
+            if(kind>=4 && kind!=10 && kind!=11 && !self.hidden(tree,node)){
+                if(kind==7){
+                    // Mixed inline author styles need shaped runs, outside this profile.
+                    for(let k:int=1;k<=15;k++){if(page.has(document,node,k)){self.fail(203,node);return;}}
+                }else{
+                    if(!structural(kind) && kind!=6 && kind!=8 && kind!=20 && !interactive(kind)){self.fail(203,node);return;}
+                    if(self.count==256){self.fail(401,node);return;}
+                    val p:int=self.count*46;val parent:int=self.find(tree.parent(node));
+                    if(kind!=4 && parent<0){self.fail(204,node);return;}
+                    self.data[p]=node.instance;self.data[p+1]=node.slot;self.data[p+2]=node.generation;
+                    self.data[p+3]=parent;self.data[p+4]=kind;self.data[p+5]=int(htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true")));
+                    self.data[p+10]=pixels(self.property(page,document,node,3,0));
+                    self.data[p+11]=self.property(page,document,node,4,0)%4;
+                    self.data[p+12]=pixels(self.property(page,document,node,4,0)/4);
+                    self.data[p+13]=self.property(page,document,node,5,0);self.data[p+14]=self.property(page,document,node,6,0);
+                    let background:int=0;if(kind==9){background=0xd9e6e4ff;}
+                    let foreground:int=0x223143ff;if(kind==17){foreground=0x006d77ff;}
+                    self.data[p+15]=self.property(page,document,node,7,background);self.data[p+16]=self.property(page,document,node,8,foreground);
+                    // Rounded corners require a matching clipping/raster provider.
+                    if(self.property(page,document,node,9,0)!=0){self.fail(203,node);return;}
+                    self.data[p+17]=self.property(page,document,node,10,65536);
+                    val size:int=self.property(page,document,node,11,16*65536);
+                    self.data[p+18]=(size*text_scale+32768)>>16;self.data[p+19]=self.property(page,document,node,12,400*65536);
+                    self.data[p+20]=self.property(page,document,node,13,0);
+                    self.data[p+21]=pixels(self.property(page,document,node,14,0));self.data[p+22]=pixels(self.property(page,document,node,15,0));
+                    self.data[p+23]=int(page.has(document,node,1));self.data[p+24]=int(page.has(document,node,2));
+                    self.data[p+8]=pixels(self.property(page,document,node,1,width*65536));self.data[p+9]=pixels(self.property(page,document,node,2,0));
+                    if(self.data[p+18]<65536 || self.data[p+18]>256*65536){self.fail(303,node);return;}
+                    if(kind==19){
+                        let ordinal:int=1;let sibling:doctree::NodeId=htdl::first_element(tree,tree.parent(node));
+                        while(!doctree::absent(sibling) && !same(sibling,node)){
+                            if(!self.hidden(tree,sibling)){ordinal++;}sibling=htdl::next_element(tree,sibling);
+                        }
+                        self.data[p+41]= -1;
+                        if(htdl::value_equals(tree,htdl::attribute(tree,tree.parent(node),16),utf8("true"))){self.data[p+41]=ordinal;}
+                        self.data[p+42]=self.used;
+                        if(self.data[p+41]<0){if(!self.put(byte(226)) || !self.put(byte(128)) || !self.put(byte(162))){return;}}
+                        else{if(ordinal>=100){if(!self.put(byte(48+ordinal/100))){return;}}
+                            if(ordinal>=10){if(!self.put(byte(48+(ordinal/10)%10))){return;}}
+                            if(!self.put(byte(48+ordinal%10)) || !self.put(byte(46))){return;}}
+                        self.data[p+43]=self.used-self.data[p+42];
+                        val mark:int=metric(slice_of(self.content,self.data[p+42],self.data[p+43]),self.data[p+18],self.data[p+19]);
+                        if(mark<0 || (mark>>32)<1 || (mark>>32)>1024 || mark%4294967296>16384){self.fail(304,node);return;}
+                        self.data[p+40]=mark%4294967296+maximum(1,pixels(self.data[p+18])/2);self.data[p+37]=mark>>32;
+                    }
+                    if(parent>=0){val q:int=parent*46;val available:int=maximum(0,self.data[q+8]-2*self.data[q+10]-self.data[q+36]-self.data[q+40]);
+                        if(self.data[q+11]==1 && self.data[p+23]==0){self.fail(303,node);return;}
+                        if(self.data[p+23]==0){self.data[p+8]=available;}
+                    }
+                    if(self.data[p+14]==2){self.data[p+36]=12;}
+                    self.data[p+25]=self.used;
+                    if(kind==6 || kind==8 || kind==9 || kind==17 || kind==20){
+                        if(!self.collect(tree,node)){return;}self.data[p+26]=self.used-self.data[p+25];
+                        self.data[p+27]=self.lines;
+                        if(!self.wrap(self.count,metric)){return;}self.data[p+28]=self.lines-self.data[p+27];
+                    }
+                    if(kind==21){
+                        self.data[p+37]=maximum(12,pixels(self.data[p+18]));
+                        if(self.data[p+8]-2*self.data[p+10]-self.data[p+36]<self.data[p+37]+6){
+                            self.fail(303,node);return;
+                        }
+                        self.data[p+44]=int(htdl::value_equals(tree,htdl::attribute(tree,node,22),utf8("true")));
+                    }
+                    if(editable(kind)){
+                        val sample:int=metric(utf8("M"),self.data[p+18],self.data[p+19]);
+                        if(sample<0 || (sample>>32)<1 || (sample>>32)>1024){self.fail(304,node);return;}
+                        self.data[p+37]=(sample>>32)+8;
+                        val hint:doctree::NodeId=htdl::attribute(tree,node,20);
+                        self.data[p+42]=self.used;
+                        if(!doctree::absent(hint)){
+                            val size:int=htdl::value_size(tree,hint);
+                            if(size>pageedit::byte_limit()){self.fail(401,node);return;}
+                            for(let i:int=0;i<size;i++){if(!self.put(htdl::value_byte(tree,hint,i))){return;}}
+                        }
+                        self.data[p+43]=self.used-self.data[p+42];
+                        if(!pageedit::single_line(slice_of(self.content,self.data[p+42],self.data[p+43]))){
+                            self.fail(206,node);return;
+                        }
+                    }
+                    self.data[p+29]=self.data[p+25];self.data[p+30]=self.data[p+26];
+                    if(kind==19){self.data[p+29]=self.data[p+42];self.data[p+30]=self.data[p+43];}
+                    val label:doctree::NodeId=htdl::attribute(tree,node,10);
+                    if(!doctree::absent(label)){self.data[p+29]=self.used;
+                        for(let i:int=0;i<htdl::value_size(tree,label);i++){if(!self.put(htdl::value_byte(tree,label,i))){return;}}
+                        self.data[p+30]=self.used-self.data[p+29];}
+                    self.count++;
+                }
+            }
+            node=htdl::query(tree,0,utf8(""),node);
+        }
+        if(self.count==0 || self.data[4]!=4){self.fail(204,new doctree::NodeId());return;}
+        if(!self.bind_labels(tree)){return;}
+        // Automatic heights resolve only upwards, never back into FS inputs.
+        for(let i:int=self.count-1;i>=0;i--){val p:int=i*46;let content:int=self.data[p+37];if(self.data[p+4]==19){content=0;}if(self.data[p+4]==21){content+=6;}let children:int=0;
+            for(let j:int=i+1;j<self.count;j++){val q:int=j*46;if(self.data[q+3]!=i){continue;}
+                if(self.data[p+11]==1){content=maximum(content,self.data[q+9]);}
+                else{if(children>0){content+=self.data[p+12];}content+=self.data[q+9];}children++;}
+            if(self.data[p+4]==19){content=maximum(content,self.data[p+37]);}
+            if(self.data[p+24]==0){self.data[p+9]=content+2*self.data[p+10];}
+            if(self.data[p+9]>16777216){self.fail(401,self.node(i));return;}
+        }
+        self.extent=self.data[9];self.scroll=minimum(self.scroll,maximum(0,self.extent-height));
+        // Parent positions and clips are final before descendants are positioned.
+        for(let i:int=0;i<self.count;i++){val p:int=i*46;val parent:int=self.data[p+3];let x:int=0;let y:int= -self.scroll;
+            if(parent>=0){val q:int=parent*46;x=self.data[q+6]+self.data[q+10]+self.data[q+40];y=self.data[q+7]+self.data[q+10];
+                let previous:int=0;for(let j:int=parent+1;j<i;j++){val r:int=j*46;if(self.data[r+3]!=parent){continue;}
+                    if(self.data[q+11]==1){x+=self.data[r+8];}else{y+=self.data[r+9];}previous++;}
+                if(self.data[q+11]==1){x+=previous*self.data[q+12];
+                    val spare:int=maximum(0,self.data[q+9]-2*self.data[q+10]-self.data[p+9]);
+                    if(self.data[q+13]==1){y+=spare/2;}if(self.data[q+13]==2){y+=spare;}
+                    if(self.data[q+13]==3 && self.data[p+24]==0){self.data[p+9]+=spare;}
+                }else{y+=previous*self.data[q+12];val spare:int=maximum(0,self.data[q+8]-2*self.data[q+10]-self.data[q+36]-self.data[q+40]-self.data[p+8]);
+                    if(self.data[q+13]==1){x+=spare/2;}if(self.data[q+13]==2){x+=spare;}}
+            }
+            self.data[p+6]=x+self.data[p+21];self.data[p+7]=y+self.data[p+22];
+            let clip:Rect=new Rect(0,0,width,height);
+            if(parent>=0){val q:int=parent*46;clip=new Rect(self.data[q+31],self.data[q+32],self.data[q+33],self.data[q+34]);
+                if(self.data[q+14]!=0){clip=intersect(clip,new Rect(self.data[q+6]+self.data[q+10],self.data[q+7]+self.data[q+10],maximum(0,self.data[q+8]-2*self.data[q+10]-self.data[q+36]),maximum(0,self.data[q+9]-2*self.data[q+10])));}}
+            self.data[p+31]=clip.x;self.data[p+32]=clip.y;self.data[p+33]=clip.width;self.data[p+34]=clip.height;
+            for(let j:int=self.data[p+27];j<self.data[p+27]+self.data[p+28];j++){val r:Run=self.runs[j];
+                self.runs[j]=new Run(i,r.start,r.size,new Rect(r.bounds.x+self.data[p+6]+self.data[p+10],r.bounds.y+self.data[p+7]+self.data[p+10],r.bounds.width,r.bounds.height));}
+        }
+        self.active=true;
+    }
+    private fn bind_labels(borrow mut self,borrow tree:doctree::Tree):bool{
+        for(let i:int=0;i<self.count;i++){
+            val p:int=i*46;if(self.data[p+4]!=20){continue;}
+            val label:doctree::NodeId=self.node(i);
+            val reference:doctree::NodeId=htdl::attribute(tree,label,17);
+            val size:int=htdl::value_size(tree,reference);
+            if(size<1 || size>256){self.fail(207,label);return false;}
+            own id:*byte=try_alloc<byte>(size);if(id==null){self.fail(401,label);return false;}
+            for(let j:int=0;j<size;j++){id[j]=htdl::value_byte(tree,reference,j);}
+            val target:int=self.find(htdl::find_id(tree,slice_of(id,0,size)));
+            if(target<0){continue;}
+            val q:int=target*46;
+            if(self.data[q+4]!=21 && !editable(self.data[q+4])){self.fail(207,label);return false;}
+            self.data[p+45]=target+1;
+            if(self.data[q+30]==0){
+                self.data[q+29]=self.data[p+29];self.data[q+30]=self.data[p+30];
+            }
+        }
+        for(let i:int=0;i<self.count;i++){
+            val p:int=i*46;
+            if((self.data[p+4]==21 || editable(self.data[p+4])) && self.data[p+30]==0){self.fail(207,self.node(i));return false;}
+        }
+        return true;
+    }
+    private fn wrap(borrow mut self,index:int,metric:safe fn(borrow slice<byte>,int,int):int):bool{
+        val p:int=index*46;val start:int=self.data[p+25];val size:int=self.data[p+26];
+        val available:int=maximum(0,self.data[p+8]-2*self.data[p+10]-self.data[p+36]);
+        val sample:int=metric(utf8("M"),self.data[p+18],self.data[p+19]);
+        if(sample<0 || (sample>>32)<1 || (sample>>32)>1024){self.fail(304,self.node(index));return false;}
+        val row:int=sample>>32;let y:int=0;
+        own boundaries:graphemes::Index=try_new graphemes::Index(slice_of(self.content,start,size));
+        if(boundaries==null || boundaries.status()!=0){self.fail(401,self.node(index));return false;}
+        let at:int=0;
+        while(at<size){
+            let end:int=at;let measured:int=0;
+            let separator:int= -1;let before_space:int=0;
+            while(end<size){
+                val stop:int=boundaries.next(end);
+                // Break at a complete space grapheme, even if its advance
+                // would not fit. The reader preserves it in copied text.
+                if(end>at && stop==end+1 && self.content[start+end]==32){
+                    separator=end;before_space=measured;
+                }
+                if(stop-at>4096){break;}
+                self.work+=stop-at;if(self.work>8000000){self.fail(401,self.node(index));return false;}
+                val m:int=metric(slice_of(self.content,start+at,stop-at),self.data[p+18],self.data[p+19]);
+                if(m<0 || (m>>32)!=row){self.fail(304,self.node(index));return false;}
+                val w:int=m%4294967296;if(w>available){break;}end=stop;measured=w;
+            }
+            let resume:int=end;
+            if(end<size && separator>at){end=separator;resume=separator+1;measured=before_space;}
+            if(end==at || self.lines==32768){self.fail(303,self.node(index));return false;}
+            let x:int=0;if(self.data[p+20]==1){x=(available-measured)/2;}if(self.data[p+20]==2){x=available-measured;}
+            self.runs[self.lines]=new Run(index,start+at,end-at,new Rect(x,y,measured,row));self.lines++;y+=row;at=resume;
+        }
+        if(size==0 && self.data[p+4]==9){y=row;}
+        self.data[p+37]=y;return true;
+    }
+    fn is_open(borrow self):bool{return self.active;}
+    /// Compose exactly once on an unpublished candidate. Packet seals the Frame.
+    /// Deltas propagate down the tree; flow sizes/scroll extent never change.
+    fn compose(borrow mut self,borrow document:documents::Document,borrow motion:motionpage::Page):int{
+        if(!self.current(document) || self.composed || self.sealed || !motion.ready(document) ||
+           motion.candidate_style()!=self.style){return 204;}
+        // Preflight every displacement before touching bounds, clips or runs.
+        for(let i:int=0;i<self.count;i++){val p:int=i*46;val parent:int=self.data[p+3];
+            val x:fluxstyle::Number=motion.value(document,self.node(i),1);val y:fluxstyle::Number=motion.value(document,self.node(i),2);
+            if((x.code!=0 && x.code!=302) || (y.code!=0 && y.code!=302)){return 204;}
+            let dx:int=0;let dy:int=0;if(x.code==0){dx=pixels(x.value)-self.data[p+21];}if(y.code==0){dy=pixels(y.value)-self.data[p+22];}
+            if(parent>=0){dx+=self.data[parent*46+38];dy+=self.data[parent*46+39];}
+            if(self.data[p+6]+dx< -16777216 || self.data[p+6]+dx>16777216 ||
+               self.data[p+7]+dy< -16777216 || self.data[p+7]+dy>16777216){return 401;}
+            self.data[p+38]=dx;self.data[p+39]=dy;
+        }
+        for(let i:int=0;i<self.count;i++){val p:int=i*46;val parent:int=self.data[p+3];
+            val dx:int=self.data[p+38];val dy:int=self.data[p+39];self.data[p+6]+=dx;self.data[p+7]+=dy;
+            let clip:Rect=self.viewport();if(parent>=0){clip=self.content_clip(parent);}
+            self.data[p+31]=clip.x;self.data[p+32]=clip.y;self.data[p+33]=clip.width;self.data[p+34]=clip.height;
+            for(let j:int=self.data[p+27];j<self.data[p+27]+self.data[p+28];j++){val run:Run=self.runs[j];
+                self.runs[j]=new Run(i,run.start,run.size,new Rect(run.bounds.x+dx,run.bounds.y+dy,run.bounds.width,run.bounds.height));}
+        }self.motion_revision=motion.candidate_version();self.composed=true;return 0;
+    }
+    fn seal(borrow mut self):void{self.sealed=true;}
+    fn motion_version(borrow self):int{return self.motion_revision;}
+    fn status(borrow self):int{return self.code;}
+    fn diagnostic_node(borrow self):doctree::NodeId{return self.failed;}
+    fn instance(borrow self):int{return self.instance_id;}
+    fn semantic_version(borrow self):int{return self.semantic;}
+    fn style_version(borrow self):int{return self.style;}
+    fn version(borrow self):int{return self.revision;}
+    fn size(borrow self):int{return self.count;}
+    fn run_count(borrow self):int{return self.lines;}
+    fn viewport(borrow self):Rect{return new Rect(0,0,self.width,self.height);}
+    fn scroll_y(borrow self):int{return self.scroll;}
+    fn max_scroll(borrow self):int{return maximum(0,self.extent-self.height);}
+    fn box(borrow self,index:int):Box{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*46;
+        return new Box(self.node(index),self.data[p+4],self.data[p+5]!=0,
+            new Rect(self.data[p+6],self.data[p+7],self.data[p+8],self.data[p+9]),
+            new Rect(self.data[p+31],self.data[p+32],self.data[p+33],self.data[p+34]),
+            self.data[p+15],self.data[p+16],self.data[p+17],self.data[p+18],self.data[p+19]);
+    }
+    fn accessible_bounds(borrow self,index:int):Rect{val b:Box=self.box(index);return intersect(b.bounds,b.clip);}
+    fn content_clip(borrow self,index:int):Rect{
+        val b:Box=self.box(index);val p:int=index*46;if(self.data[p+14]==0){return b.clip;}
+        return intersect(b.clip,new Rect(b.bounds.x+self.data[p+10],b.bounds.y+self.data[p+10],
+            maximum(0,b.bounds.width-2*self.data[p+10]-self.data[p+36]),maximum(0,b.bounds.height-2*self.data[p+10])));
+    }
+    fn name(borrow self,index:int):borrow(self) slice<byte>{
+        assert(self.active && index>=0 && index<self.count);return slice_of(self.content,self.data[index*46+29],self.data[index*46+30]);
+    }
+    fn run(borrow self,index:int):Run{assert(self.active && index>=0 && index<self.lines);return self.runs[index];}
+    fn run_text(borrow self,index:int):borrow(self) slice<byte>{val r:Run=self.run(index);return slice_of(self.content,r.start,r.size);}
+    fn title(borrow self):borrow(self) slice<byte>{assert(self.active);return slice_of(self.content,0,self.title_size);}
+    /// A stale snapshot is never an authority for interaction with changed semantics.
+    fn current(borrow self,borrow document:documents::Document):bool{
+        return self.active && document.is_open() && document.instance()==self.instance_id && document.semantic_version()==self.semantic;
+    }
+    fn eligible(borrow self,borrow document:documents::Document,index:int):bool{
+        if(!self.current(document) || index<0 || index>=self.count){return false;}
+        val b:Box=self.box(index);return interactive(b.kind) && !b.disabled && document.nodes().contains(b.node);
+    }
+    fn checked(borrow self,node:doctree::NodeId):int{
+        if(!self.active){return -1;}
+        val index:int=self.find(node);
+        if(index<0 || self.data[index*46+4]!=21){return -1;}
+        return self.data[index*46+44];
+    }
+    fn checkbox_mark(borrow self,index:int):Rect{
+        val b:Box=self.box(index);val p:int=index*46;val side:int=self.data[p+37];
+        return new Rect(b.bounds.x+self.data[p+10]+3,b.bounds.y+self.data[p+10]+3,side,side);
+    }
+    fn edit_bounds(borrow self,index:int):Rect{
+        val b:Box=self.box(index);
+        val padding:int=self.data[index*46+10];
+        return new Rect(b.bounds.x+padding+4,b.bounds.y+padding+4,
+            maximum(0,b.bounds.width-2*padding-8),maximum(0,b.bounds.height-2*padding-8));
+    }
+    fn placeholder(borrow self,index:int):borrow(self) slice<byte>{
+        val p:int=index*46;
+        return slice_of(self.content,self.data[p+42],self.data[p+43]);
+    }
+    /// Copy state only within one document identity. Toggle before sealing.
+    fn prepare_checks(borrow mut self,borrow document:documents::Document,borrow previous:Frame,toggle:doctree::NodeId):bool{
+        if(!self.current(document) || !previous.current(document) || self.sealed || self.composed){return false;}
+        if(!doctree::absent(toggle)){
+            val index:int=self.find(toggle);
+            if(!self.eligible(document,index) || self.data[index*46+4]!=21 || previous.checked(toggle)<0){return false;}
+        }
+        for(let i:int=0;i<self.count;i++){
+            val p:int=i*46;if(self.data[p+4]!=21){continue;}
+            val node:doctree::NodeId=self.node(i);val checked:int=previous.checked(node);
+            if(checked>=0){self.data[p+44]=checked;}
+            if(same(node,toggle)){self.data[p+44]=1-self.data[p+44];}
+        }
+        return true;
+    }
+    fn activation_target(borrow self,borrow document:documents::Document,node:doctree::NodeId):doctree::NodeId{
+        let index:int=self.find(node);
+        if(index>=0 && self.data[index*46+4]==20){index=self.data[index*46+45]-1;}
+        if(!self.eligible(document,index)){return new doctree::NodeId();}
+        return self.node(index);
+    }
+    fn form_of(borrow self,borrow document:documents::Document,node:doctree::NodeId):doctree::NodeId{
+        if(!self.current(document) || !document.nodes().contains(node)){return new doctree::NodeId();}
+        borrow tree:doctree::Tree=document.nodes();
+        let ancestor:doctree::NodeId=tree.parent(node);
+        while(!doctree::absent(ancestor) && htdl::kind(tree,ancestor)!=22){ancestor=tree.parent(ancestor);}
+        return ancestor;
+    }
+    fn invalid_input(borrow self,borrow document:documents::Document,form:doctree::NodeId,
+            borrow fields:pageedit::Fields):doctree::NodeId{
+        if(!self.current(document) || htdl::kind(document.nodes(),form)!=22){return new doctree::NodeId();}
+        borrow tree:doctree::Tree=document.nodes();
+        let node:doctree::NodeId=htdl::first_element(tree,form);
+        val end:doctree::NodeId=self.after(tree,form);
+        while(!doctree::absent(node) && !same(node,end)){
+            val kind:int=pageedit::kind(tree,node);
+            if(kind>0 && !htdl::value_equals(tree,htdl::attribute(tree,node,8),utf8("true"))){
+                val required:bool=htdl::value_equals(tree,htdl::attribute(tree,node,21),utf8("true"));
+                if(kind==1 && required){
+                    val checked:int=self.checked(node);
+                    if(checked==0 || (checked<0 && !htdl::value_equals(tree,htdl::attribute(tree,node,22),utf8("true")))){return node;}
+                }
+                if(kind>1 && fields!=null && fields.has(node)){
+                    borrow value:slice<byte>=fields.value(node);
+                    if((required && len(value)==0) || (len(value)>0 && kind==3 && !pageedit::valid_number(value))){return node;}
+                }
+            }
+            val child:doctree::NodeId=htdl::first_element(tree,node);
+            if(doctree::absent(child)){node=self.after(tree,node);}
+            else{node=child;}
+        }
+        return new doctree::NodeId();
+    }
+    fn hit(borrow self,borrow document:documents::Document,frame_version:int,x:int,y:int):doctree::NodeId{
+        if(!self.current(document) || frame_version!=self.revision){return new doctree::NodeId();}
+        for(let i:int=self.count-1;i>=0;i--){if(contains(self.accessible_bounds(i),x,y)){
+            if(!doctree::absent(self.activation_target(document,self.node(i)))){return self.node(i);}return new doctree::NodeId();}}
+        return new doctree::NodeId();
+    }
+    fn edit_hit(borrow self,borrow document:documents::Document,node:doctree::NodeId,x:int,y:int):bool{
+        val index:int=self.find(node);
+        return self.eligible(document,index) && editable(self.data[index*46+4]) && contains(self.accessible_bounds(index),x,y);
+    }
+    fn edit_clip(borrow self,borrow document:documents::Document,node:doctree::NodeId):Rect{
+        val index:int=self.find(node);
+        if(!self.eligible(document,index) || !editable(self.data[index*46+4])){return new Rect();}
+        return intersect(self.accessible_bounds(index),self.viewport());
+    }
+    fn edit_point(borrow self,borrow fields:pageedit::Fields,node:doctree::NodeId,x:int,focused:bool,
+            metric:safe fn(borrow slice<byte>,int,int):int):int{
+        val index:int=self.find(node);if(index<0 || !fields.has(node)){return -1;}
+        val box:Box=self.box(index);val area:Rect=self.edit_bounds(index);
+        if(area.width<1){return -1;}
+        borrow value:slice<byte>=fields.value(node);
+        own boundaries:graphemes::Index=try_new graphemes::Index(value);
+        if(boundaries==null || boundaries.status()!=0){return -1;}
+        let point:int=minimum(2147483647,maximum(-2147483648,x))-area.x;
+        if(focused){
+            val measured:int=metric(slice_of(value,0,fields.selection(node).caret),box.text_size,box.weight);
+            if(measured<0){return -1;}
+            point+=maximum(0,measured%4294967296-area.width+1);
+        }
+        let at:int=0;let prior:int=0;
+        while(at<len(value)){
+            val next:int=boundaries.next(at);
+            val measured:int=metric(slice_of(value,0,next),box.text_size,box.weight);
+            if(measured<0){return -1;}
+            val advance:int=measured%4294967296;
+            if(advance<prior){return -1;}
+            if(point<prior+(advance-prior)/2){return at;}
+            prior=advance;at=next;
+        }
+        return at;
+    }
+    fn next_focus(borrow self,borrow document:documents::Document,previous:doctree::NodeId,backward:bool):doctree::NodeId{
+        if(!self.current(document)){return new doctree::NodeId();}
+        let at:int=self.find(previous);if(at<0 && backward){at=0;}
+        for(let i:int=0;i<self.count;i++){
+            if(backward){at--;}else{at++;}if(at<0){at=self.count-1;}if(at>=self.count){at=0;}
+            if(self.eligible(document,at)){return self.node(at);}
+        }return new doctree::NodeId();
+    }
+    fn marker(borrow self,index:int):borrow(self) slice<byte>{
+        assert(self.active && index>=0 && index<self.count);val p:int=index*46;
+        if(self.data[p+4]!=19){return slice_of(self.content,0,0);}
+        return slice_of(self.content,self.data[p+42],self.data[p+43]);
+    }
+    fn marker_bounds(borrow self,index:int):Rect{
+        val b:Box=self.box(index);val p:int=index*46;
+        return new Rect(b.bounds.x+self.data[p+10],b.bounds.y+self.data[p+10],self.data[p+40],self.data[p+37]);
+    }
+    /// A fragment resolves only within this exact semantic snapshot. Inline IDs
+    /// scroll to their containing block. Missing/hidden/stale targets fail closed.
+    fn fragment_scroll(borrow self,borrow document:documents::Document,link:doctree::NodeId):int{
+        if(!self.current(document) || !document.nodes().contains(link) || htdl::kind(document.nodes(),link)!=17 || self.find(link)<0){return -1;}
+        borrow tree:doctree::Tree=document.nodes();val href:doctree::NodeId=htdl::attribute(tree,link,15);
+        val size:int=htdl::value_size(tree,href);if(size<2 || size>257 || htdl::value_byte(tree,href,0)!=byte(35)){return -1;}
+        own id:*byte=try_alloc<byte>(size-1);if(id==null){return -1;}
+        for(let i:int=1;i<size;i++){id[i-1]=htdl::value_byte(tree,href,i);}
+        let target:doctree::NodeId=htdl::find_id(tree,slice_of(id,0,size-1));
+        if(doctree::absent(target) || self.hidden(tree,target)){return -1;}
+        if(htdl::kind(tree,target)==7){target=tree.parent(target);}
+        val index:int=self.find(target);if(index<0){return -1;}
+        return minimum(self.max_scroll(),maximum(0,self.box(index).bounds.y+self.scroll));
+    }
+    fn close(borrow mut self):void{self.active=false;own data:*int=move(self.data);own content:*byte=move(self.content);own runs:*Run=move(self.runs);}
+}
