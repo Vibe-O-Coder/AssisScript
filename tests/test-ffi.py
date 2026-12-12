@@ -1,6 +1,8 @@
 """Independent C compiler oracle for the two scalar native ABIs."""
 import importlib.util
 import os
+import platform
+import sys
 from pathlib import Path
 import shutil
 import subprocess
@@ -77,7 +79,7 @@ class FFI(base.Evolution):
         self.rejected('platform("other"){fn x():int{return 0;}}fn main():int{return 0;}','desconhecida')
 
     def test_dynamic_elf_format_and_ambiguous_symbols(self):
-        source=self.source(self.external('ffi_twice','f:u64,n:int','int')+'fn main():int{return 0;}')
+        source=self.source(self.external('ffi_twice','f:u64,n:int','int')+'fn main():int{if(arg_count()>99){unsafe{return ffi_twice(u64(0),1);}}return 0;}')
         binary=self.temp/'elf';result=self.invoke('build',source,'--target','linux-x64','-o',binary)
         self.assertEqual(result.returncode,0,result.stderr);data=binary.read_bytes()
         offset=struct.unpack_from('<Q',data,32)[0];count=struct.unpack_from('<H',data,56)[0];kinds=[]
@@ -88,6 +90,26 @@ class FFI(base.Evolution):
         source=self.source('extern("a.so","a.dll","same") fn a():int;extern("b.so","b.dll","same") fn b():int;fn main():int{return 0;}')
         result=self.invoke('build',source,'--target','linux-x64','-o',binary);self.assertEqual(result.returncode,1);self.assertIn('ambíguo',result.stderr)
         result=self.invoke('build',source,'--target','windows-x64','-o',binary);self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_unused_externs_are_not_imported(self):
+        # Um extern que nenhum código alcançável a partir de main chama não entra
+        # na tabela de imports: o programa continua sem depender da libc.
+        unused=self.source('extern("libc.so.6","msvcrt.dll","getpid") fn getpid():i32;'
+                           'safe fn nunca():i32{unsafe{return getpid();}}fn main():int{print(1);return 0;}','unused.assis')
+        used=self.source('extern("libc.so.6","msvcrt.dll","getpid") fn getpid():i32;'
+                         'safe fn agora():i32{unsafe{return getpid();}}fn main():int{print(agora()>i32(0));return 0;}','used.assis')
+        kinds=lambda data:[struct.unpack_from('<I',data,struct.unpack_from('<Q',data,32)[0]+i*56)[0] for i in range(struct.unpack_from('<H',data,56)[0])]
+        for name,source,dynamic in (('unused',unused,False),('used',used,True)):
+            with self.subTest(name=name):
+                binary=self.temp/f'reach-{name}';result=self.invoke('build',source,'--target','linux-x64','-o',binary)
+                self.assertEqual(result.returncode,0,result.stderr);self.assertEqual(3 in kinds(binary.read_bytes()),dynamic)
+                if sys.platform.startswith('linux') and platform.machine() in ('x86_64','AMD64'):
+                    run=subprocess.run([str(binary)],capture_output=True,text=True,timeout=30)
+                    self.assertEqual((run.returncode,run.stdout),(0,'1\n' if name=='unused' else 'true\n'))
+        for target in ('windows-x64','linux-arm64','macos-arm64','macos-x64'):
+            with self.subTest(target=target):
+                result=self.invoke('build',unused,'--target',target,'-o',self.temp/f'reach-{target}')
+                self.assertEqual(result.returncode,0,result.stderr)
 
     def test_callback_address_without_a_c_dependency(self):
         self.accepted('pure fn f(n:int):int{return n+1;}safe fn main():int{unsafe{assert(c_callback(f)!=u64(0));}print(42);return 0;}','42\n')
