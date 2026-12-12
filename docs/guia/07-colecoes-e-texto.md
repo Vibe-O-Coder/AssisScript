@@ -59,8 +59,11 @@ Existem três formas de texto, cada uma para um uso:
 | Forma | O que é | Quando usar |
 |---|---|---|
 | `"literal"` / `text` | Texto fixo do programa | Mensagens e constantes. |
+| `String` | Texto que cresce e é dono da memória | Montar, guardar e devolver texto. |
 | `slice<byte>` | Uma visão emprestada de bytes | Receber texto em funções. |
-| `unicode::String` | Texto que cresce e é dono da memória | Montar texto em tempo de execução. |
+
+`String` está sempre disponível, sem `import` (é o mesmo tipo que
+`unicode::String`). Ele libera a própria memória quando o dono sai de escopo.
 
 ### Mostrar na tela
 
@@ -74,22 +77,102 @@ fn main() {
 }
 ```
 
-### Montar texto com unicode::String
+### Montar texto: `+` e `"${...}"`
 
 ```assis
-import "std/unicode.assis";
-
 fn main() {
-    let frase = new unicode::String();
-    assert(frase.append("Preço: R$ "));
-    assert(frase.append_decimal(19.9, 2));
+    val nome = "Ana";
+    val idade = 30;
+    val frase = "Olá, ${nome}! Você tem ${idade} anos.";
     print(frase);
+    val outra = nome + " tem " + idade + " anos";
+    print(outra);
+    print("dobro: ${idade * 2}, maior de idade: ${idade >= 18}");
 }
 ```
 
-`append` e `append_decimal` devolvem `bool` (`false` significa que faltou
-memória ou o valor era inválido); `append_int` não devolve nada. `append_decimal(valor, casas)` é a forma de mostrar `f64`
-com casas decimais. Interpolação (`"Olá {nome}"`) ainda não existe.
+- `"... ${expressão} ..."` monta um `String`. Dentro de `${ }` vale qualquer
+  expressão de texto, `String`, número ou `bool`. Para escrever `${` literal,
+  use `\${`.
+- `a + b` monta um `String` quando um dos lados é `String` ou os dois são
+  texto. Números e `bool` à direita viram texto: `"n = " + 5`. `1 + 2 + "x"`
+  soma primeiro (`"3x"`), como em JavaScript.
+- `a + b + c` monta um único texto (não cria cópias intermediárias).
+- Números `f64` aparecem em decimal.
+
+### Acrescentar, comparar e buscar
+
+```assis
+fn main() {
+    let log = new String();
+    for (i in 0..3) {
+        log += "passo ${i}; ";
+    }
+    log += 42;
+    print(log, len(log));
+
+    val a = "abc" + "";
+    print(a == "abc", a != "x", a < "abd");
+    print(a.contains("bc"), a.starts_with("ab"), a.ends_with("c"), a.find("c"));
+    val copia = a.copy();
+    print(copia, copia.is_empty());
+}
+```
+
+| Operação | Efeito |
+|---|---|
+| `s += x` | Acrescenta no fim, sem copiar `s`. `x` pode ser texto, `String`, número ou `bool`. |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | Comparam os bytes (ordem de código Unicode). |
+| `len(s)` | Tamanho em **bytes**. |
+| `s.contains(x)`, `s.starts_with(x)`, `s.ends_with(x)`, `s.find(x)` | Buscas; `find` devolve o índice ou `-1`. |
+| `s.copy()` | Cópia independente. |
+| `s.is_empty()`, `s.clear()` | Testa e esvazia. |
+| `s.push(x)`, `s.push_int(n)`, `s.push_bool(b)` | O mesmo que `+=`, com nome. |
+
+Um `String` entra direto onde se espera `slice<byte>`, então todas as funções
+de `std/str.assis` aceitam `String`.
+
+### Texto em funções, campos e listas
+
+```assis
+struct Pessoa { own nome: String; let idade: int; }
+
+fn rotulo(p: Pessoa): String {
+    return p.nome + " (" + p.idade + ")";
+}
+
+fn juntar(nomes: Array<String>): String {
+    let out = new String();
+    for (i in 0..len(nomes)) {
+        if (i > 0) { out += ", "; }
+        out += nomes[i];
+    }
+    return out;
+}
+
+fn main() {
+    let p = new Pessoa("Ana", 30);
+    p.nome += " Silva";
+    print(rotulo(p));
+
+    let nomes: Array<String> = ["Bia", "Caio"];
+    nomes.push("Duda");
+    for (nome in nomes) { print("- ${nome}"); }
+    print(juntar(nomes));
+}
+```
+
+- Campo de texto: `own nome: String`. O objeto é dono do texto.
+- Parâmetro `nome: String` empresta o texto; `own nome: String` recebe a posse.
+- Retorno `: String` entrega um texto novo a quem chamou.
+- `Array<String>` guarda textos com dono: `push` recebe a posse, `lista[i]`
+  empresta, e a lista libera todos no fim.
+- Um texto literal vira `String` sozinho onde um `String` é esperado:
+  `new Pessoa("Ana", 30)`, `let s: String = "x";`.
+
+Uma restrição: texto montado com `+` ou `"${...}"` não pode ficar na condição
+de um `while` nem do lado direito de `&&`/`||`, porque o compilador monta o
+texto antes da instrução. Guarde-o numa variável antes.
 
 ### Receber texto numa função
 
@@ -135,6 +218,8 @@ como o próprio literal. Lista completa: [BIBLIOTECA-str.md](../BIBLIOTECA-str.m
 Mais detalhes: [RECURSOS-E-FATIAS.md](../RECURSOS-E-FATIAS.md),
 [BIBLIOTECA-unicode.md](../BIBLIOTECA-unicode.md),
 [BIBLIOTECA-texto.md](../BIBLIOTECA-texto.md).
+
+Para definir comportamentos comuns a vários tipos (como "tudo que tem área"), veja [Traits](12-traits.md).
 
 ## Outras coleções: std/collections
 

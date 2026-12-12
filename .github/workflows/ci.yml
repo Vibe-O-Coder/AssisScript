@@ -52,7 +52,7 @@ jobs:
       - run: |
           mkdir -p build/review-tests
           set -o pipefail
-          make test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 test-alpha9 test-alpha10 test-alpha11 test-alpha12 test-alpha13 test-usability test-alpha15 test-readability test-stdlib-core test-stdlib-extra 2>&1 | tee build/review-tests/native-linux.log
+          make test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 test-alpha9 test-alpha10 test-alpha11 test-alpha12 test-alpha13 test-usability test-alpha15 test-readability test-stdlib-core test-stdlib-extra test-strings-traits test-control-flow 2>&1 | tee build/review-tests/native-linux.log
       - name: Record current native and example validation
         run: python3 tools/test-native.py --output build/review-tests/linux-release.json && python3 tools/validate-examples.py --output build/review-tests/examples-linux.json
       - name: Guide, editor help and snippets compile with the current syntax
@@ -242,6 +242,7 @@ jobs:
       - run: python3 tests/test-slices.py
       - run: python3 tests/test-closures.py
       - run: python3 tests/test-stdlib-core.py
+      - run: python3 tests/test-strings-traits.py
       - run: python3 tests/test-stdlib-extra.py
       - run: python3 tests/test-backend-evolution.py
       - run: python3 tests/test-complete-ir.py

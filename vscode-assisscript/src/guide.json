@@ -239,7 +239,7 @@
     },
     "print": {
       "title": "print: escreve e pula linha",
-      "summary": "Escreve os argumentos separados por espaço e termina com quebra de linha. Aceita números, `bool`, texto e `slice<byte>`. `f64` sai em hexadecimal exato; para casas decimais use `unicode::String.append_decimal`.",
+      "summary": "Escreve os argumentos separados por espaço e termina com quebra de linha. Aceita números, `bool`, texto e `slice<byte>`. `f64` sai em hexadecimal exato; para mostrar em decimal use `\"${x}\"`.",
       "example": "print(\"total:\", 42, true);",
       "doc": "guia/07-colecoes-e-texto.md#mostrar-na-tela"
     },
@@ -275,9 +275,15 @@
     },
     "text": {
       "title": "text: texto fixo",
-      "summary": "Texto UTF-8 imutável, como os literais `\"olá\"`. Para receber texto numa função, use `nome: slice<byte>`; para montar texto em tempo de execução, use `unicode::String`.",
+      "summary": "Texto UTF-8 imutável, como os literais `\"olá\"`. Para receber texto numa função, use `nome: slice<byte>`; para montar, guardar ou devolver texto, use `String`.",
       "example": "val nome: text = \"Ana\";\nprint(nome);",
       "doc": "guia/07-colecoes-e-texto.md#texto"
+    },
+    "String": {
+      "title": "String: texto com dono",
+      "summary": "Texto que cresce e libera a própria memória, sem `import`. Monte com `+` ou `\"Olá, ${nome}!\"`, acrescente com `+=`, compare com `==` e `<`. Serve em campos (`own nome: String`), retornos e listas (`Array<String>`), e entra onde se espera `slice<byte>`.",
+      "example": "val nome = \"Ana\";\nlet s = \"Olá, ${nome}!\";\ns += \" Tudo bem?\";\nprint(s, len(s), s == \"x\");",
+      "doc": "guia/07-colecoes-e-texto.md#montar-texto--e-"
     },
     "slice": {
       "title": "slice<T>: visão emprestada de uma sequência",
@@ -305,7 +311,7 @@
     },
     "f64": {
       "title": "f64: número real de 64 bits",
-      "summary": "Ponto flutuante IEEE (precisão dupla). Conversões são explícitas: `f64(inteiro)`. `print` mostra em hexadecimal exato; para casas decimais use `unicode::String.append_decimal`.",
+      "summary": "Ponto flutuante IEEE (precisão dupla). Conversões são explícitas: `f64(inteiro)`. `print` mostra em hexadecimal exato; para mostrar em decimal use `\"${x}\"`.",
       "example": "val media: f64 = f64(7) / 2.0;\nprint(media > 3.0);",
       "doc": "guia/02-valores-e-tipos.md#tipos-básicos"
     },
@@ -332,6 +338,18 @@
       "summary": "Como `new`, mas devolve `null` se o sistema recusar memória, em vez de encerrar o programa.",
       "example": "struct Ponto { let x: int; let y: int; }\n\nfn main(): int {\n    let p = try_new Ponto(1, 2);\n    if (p == null) { return 1; }\n    print(p.x);\n    return 0;\n}",
       "doc": "guia/09-erros.md#falta-de-memória-recuperável"
+    },
+    "trait": {
+      "title": "trait: métodos que vários tipos prometem ter",
+      "summary": "Lista de assinaturas `fn m(self): T;` (obrigatórias) e métodos com corpo (padrão). Uma `class X implements Trait` escreve os obrigatórios. Um valor do tipo trait (`f: Forma`, `Array<Forma>`) aceita objetos de qualquer classe que implementa; `<T: Forma>` restringe um generic.",
+      "example": "trait Forma {\n    fn area(self): int;\n    fn nome(self): String { return \"forma\"; }\n}",
+      "doc": "guia/12-traits.md"
+    },
+    "implements": {
+      "title": "implements: a classe cumpre um trait",
+      "summary": "`class Quadrado implements Forma { ... }` promete os métodos de `Forma` com os mesmos parâmetros e retorno; o compilador confere. Vários traits: `implements A, B`. Com herança: `extends Base implements A`.",
+      "example": "trait Forma {\n    fn area(self): int;\n}\n\nclass Quadrado implements Forma {\n    let lado: int;\n    fn init(mut self, lado: int) { self.lado = lado; }\n    fn area(self): int { return self.lado * self.lado; }\n}",
+      "doc": "guia/12-traits.md#declarar-e-implementar"
     }
   }
 }

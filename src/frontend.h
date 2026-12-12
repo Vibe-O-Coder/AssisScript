@@ -6,17 +6,17 @@ typedef struct TypeRef TypeRef;
 typedef struct { TypeKind kind; int depth; char *name; TypeRef *ref; } Type;
 struct TypeRef { DefId definition; Vec arguments,modes; Token *origin; Type *result; bool pure,safe,closure; int result_mode,result_from,receiver_mode; };
 typedef struct { Type ty; TypeId id; } TypeIdentity;
-typedef struct { Token *t; DefId id; } TypeParameter;
+typedef struct { Token *t; DefId id; Type bound; Token *bound_at; } TypeParameter;
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use;Vec capture_roots;Token *literal; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use,string_temp;Vec capture_roots;Token *literal; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
 struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir; };
-struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure; };
+struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure,trait;Vec implements,implements_at,trait_methods,trait_defaults; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
 typedef struct {Token *t;Type ty;Node *value;int state;} GlobalConstant;
 static Vec global_constants;
@@ -92,7 +92,7 @@ static Token *expect(int kind){Token *t=peek();if(t->kind!=kind)error(t,"esperad
 static Node *node(int kind,Token *t){Node *n=mem(sizeof(*n));n->kind=kind;n->t=t;return n;}
 typedef struct {Type key,value;bool map;char *name,*display;TypeRef *ref;Token *site;Class *instance;} Collection;
 static Vec collections;
-static const char *collection_display(const char *name){for(int i=0;i<collections.n;i++){Collection *c=collections.v[i];if(same(c->name,name))return c->display;}for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(same(c->t->text,name)&&c->display)return c->display;}return name;}
+static const char *collection_display(const char *name){if(name&&same(name,"unicode::String"))return "String";for(int i=0;i<collections.n;i++){Collection *c=collections.v[i];if(same(c->name,name))return c->display;}for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(same(c->t->text,name)&&c->display)return c->display;}return name;}
 static Type collection_type(Type key,Type value,bool map,Token *where){
     if((key.kind==TY_VOID)||(map&&value.kind==TY_VOID))error(where,"coleções não aceitam void");
     if(map&&(key.depth||(key.kind!=TY_STR&&!integer(key)&&key.kind!=TY_BOOL)))error(where,"chave de HashMap deve ser text, int, byte ou bool (incluindo larguras inteiras explícitas)");
@@ -109,6 +109,7 @@ static void generic_end(void){
 }
 static Type parse_type(void);
 static Type *type_copy(Type t){Type *out=mem(sizeof(*out));*out=t;return out;}
+static Class *find_class(const char *name);static Class *trait_class(Type t);static bool class_implements(Class *c,Class *trait);
 #include "namespaces.h"
 static int parse_ownership(void){if(accept(T_OWN))return 1;if(accept(T_BORROW))return accept(T_MUT)?3:2;return 0;}
 static int parse_result_mode(Token **source,bool indexed,int *index){
@@ -237,6 +238,7 @@ static Node *prefix(void){
     case T_NUMTYPE:n=node(N_BUILTIN,t);n->op=T_NUMTYPE;n->decl=numeric_type(t->text);args(&n->items);break;
     case T_UTF8:case T_C_CALLBACK:case T_SLICE_MAKE:case T_ALLOC:case T_LEN:case T_I64:case T_U8:case T_BOOL:case T_TEXT:case T_BYTES:case T_MOVE:case T_READ:case T_NOW:n=node(N_BUILTIN,t);n->op=t->kind;args(&n->items);break;
     case T_WRITE_BYTES:case T_SLEEP:case T_CIVIL:case T_FILE_SYNC:case T_FILE_REPLACE:case T_FILE_REMOVE:case T_FILE_OPEN:case T_FILE_READ:case T_FILE_WRITE:case T_FILE_CLOSE:case T_IO_ERROR:case T_ARGC:case T_ARG_LEN:case T_ARG_COPY:n=node(N_BUILTIN,t);n->op=t->kind;args(&n->items);break;
+    case T_INTERP:n=node(N_BUILTIN,t);n->op=T_INTERP;args(&n->items);break;
     case '(':n=expression(1);expect(')');break;
     default:error(t,"esperada uma expressão; encontrado '%s'",t->text);
     }
@@ -534,10 +536,12 @@ static void parse_type_params(Vec *out){
     do{TypeParameter *p=mem(sizeof(*p));p->t=expect(T_ID);p->id=++next_definition;
         if(same(p->t->text,"Array")||same(p->t->text,"HashMap"))error(p->t,"nome de coleção reservado");
         for(int i=0;i<out->n;i++)if(same(((TypeParameter*)out->v[i])->t->text,p->t->text))error(p->t,"parâmetro de tipo declarado duas vezes");
+        if(accept(':')){p->bound_at=peek();p->bound=parse_type();if(p->bound.kind!=TY_OBJ||p->bound.depth)error(p->bound_at,"restrição de tipo exige o nome de um trait: <T: Nome>");}
         if(out->n>=16)error(p->t,"limite de 16 parâmetros de tipo excedido");push(out,p);
     }while(accept(','));generic_end();
 }
 static bool parsing_foreign;
+static bool parsing_trait;
 static Function *parse_function_named(Class *owner,Token *name){
     Function *f=mem(sizeof(*f));f->t=name?name:expect(T_ID);f->id=++next_definition;f->owner=owner;Vec previous=type_parameters;
     parse_type_params(&f->type_params);if(owner&&f->type_params.n)error(f->t,"métodos genéricos ainda não são suportados");type_parameters=owner?owner->type_params:f->type_params;expect('(');
@@ -547,10 +551,10 @@ static Function *parse_function_named(Class *owner,Token *name){
         bool short_mut=!v->ownership&&owner&&peek()->kind==T_MUT&&peek_at(1)->kind==T_SELF;if(short_mut){take();v->ownership=3;}
         if(owner&&peek()->kind==T_SELF){Token *self=take();if(f->params.n||f->receiver_mode||v->ownership==1)error(self,"receptor exige self, mut self, borrow self ou borrow mut self na primeira posição");if(!v->ownership){v->ownership=2;f->implicit_receiver=true;}f->receiver_mode=v->ownership;f->safe=true;}
         else{if(!v->ownership&&peek()->kind==T_MUT&&peek_at(1)->kind==T_ID){take();v->ownership=3;}v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
-    expect(')');bool typed=parsing_foreign||peek()->kind!='{';if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
+    expect(')');bool typed=parsing_foreign||(peek()->kind!='{'&&!(parsing_trait&&peek()->kind==';'));if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
     if(f->result_mode>=2&&!f->result_source)f->result_from=-2;
     if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
-    f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else f->body=block();type_parameters=previous;if(!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
+    f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else if(parsing_trait&&accept(';'))f->body=NULL;else f->body=block();type_parameters=previous;if(!parsing_trait&&!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
 }
 static Function *parse_function(Class *owner){return parse_function_named(owner,NULL);}
 static Node *parse_closure(Token *t){
@@ -574,13 +578,35 @@ static void parse(void){
         if(accept(T_CONST)){
             GlobalConstant *g=mem(sizeof(*g));g->t=expect(T_ID);expect(':');g->ty=parse_type();expect('=');g->value=expression(1);expect(';');push(&global_constants,g);continue;
         }
+        if(peek()->kind==T_ID&&same(peek()->text,"trait")&&peek_at(1)->kind==T_ID){
+            /* trait Nome { fn m(self): T; fn padrao(self): T { ... } }: methods
+             * without body are required; methods with body are copied into
+             * classes that do not write their own. */
+            take();Class *c=mem(sizeof(*c));c->trait=true;c->t=expect(T_ID);c->id=++next_definition;
+            if(peek()->kind=='<')error(peek(),"trait genérico ainda não é suportado");
+            if(same(c->t->text,"Array")||same(c->t->text,"HashMap")||same(c->t->text,"String"))error(c->t,"nome reservado");
+            expect('{');
+            while(peek()->kind!='}'&&peek()->kind!=T_EOF){
+                if(!accept(T_FN))error(peek(),"trait aceita somente assinaturas fn (com ou sem corpo padrão)");
+                int start=cursor;parsing_trait=true;Function *f=parse_function(c);parsing_trait=false;
+                if(!f->receiver_mode)error(f->t,"método de trait exige self ou mut self como primeiro parâmetro");
+                for(int i=0;i<c->trait_methods.n;i++)if(same(((Function*)c->trait_methods.v[i])->t->text,f->t->text))error(f->t,"método declarado duas vezes no trait");
+                push(&c->trait_methods,f);push(&c->trait_defaults,(void*)(intptr_t)start);
+            }
+            expect('}');push(&classes,c);continue;
+        }
         if(peek()->kind==T_CLASS||peek()->kind==T_STRUCT||same(peek()->text,"value")||same(peek()->text,"final")||peek()->kind==T_ENUM){
             bool sealed=same(peek()->text,"final");if(sealed){take();if(peek()->kind!=T_CLASS)error(peek(),"final exige class");}
             bool value=same(peek()->text,"value");if(value){take();if(peek()->kind!=T_STRUCT)error(peek(),"value exige struct");}bool tagged=peek()->kind==T_ENUM;
             bool record=take()->kind!=T_CLASS;if(value&&!record)error(peek(),"value exige struct");Class *c=mem(sizeof(*c));c->record=record;c->value=value||tagged;c->tagged=tagged;c->sealed=sealed;c->t=expect(T_ID);c->id=++next_definition;
             if(same(c->t->text,"Array")||same(c->t->text,"HashMap"))error(c->t,"nome de coleção reservado");
             Vec previous=type_parameters;parse_type_params(&c->type_params);type_parameters=c->type_params;
-            if(accept(T_EXTENDS)){if(record)error(c->t,"struct não admite herança");c->base_name=peek();c->base_type=parse_type();if((c->base_type.kind!=TY_OBJ&&c->base_type.kind!=TY_APPLY)||c->base_type.depth)error(c->base_name,"herança exige classe nominal");}expect('{');
+            if(accept(T_EXTENDS)){if(record)error(c->t,"struct não admite herança");c->base_name=peek();c->base_type=parse_type();if((c->base_type.kind!=TY_OBJ&&c->base_type.kind!=TY_APPLY)||c->base_type.depth)error(c->base_name,"herança exige classe nominal");}
+            if(peek()->kind==T_ID&&same(peek()->text,"implements")){
+                Token *word=take();if(tagged)error(word,"enum ainda não implementa trait");if(record)error(word,"struct não tem métodos e não implementa trait; use class");if(c->type_params.n)error(word,"classe genérica ainda não implementa trait");
+                do{Token *at=peek();Type t=parse_type();if(t.kind!=TY_OBJ||t.depth)error(at,"implements exige nomes de traits");push(&c->implements,type_copy(t));push(&c->implements_at,at);}while(accept(','));
+            }
+            expect('{');
             while(peek()->kind!='}'&&peek()->kind!=T_EOF){
                 if(tagged){Variant *v=mem(sizeof(*v));v->t=expect(T_ID);v->tag=c->variants.n;
                     for(int i=0;i<c->variants.n;i++)if(same(((Variant*)c->variants.v[i])->t->text,v->t->text))error(v->t,"variante duplicada");
@@ -666,6 +692,10 @@ static bool assignable(Type target,Type value){
     }
     if(equal_type(target,type_i64)&&equal_type(value,type_u8))return true;
     if(equal_type(value,type_null))return pointer_like(target);
+    if(object(target)&&object(value)&&!target.depth&&!value.depth&&trait_class(target)){
+        /* Any object of a class that implements the trait (structs only satisfy bounds). */
+        Class *c=find_class(value.name);return c&&!c->record&&!c->trait&&class_implements(c,trait_class(target));
+    }
     if(object(target)&&object(value)){
         Class *c=find_class(value.name);for(c=c?c->base:NULL;c;c=c->base)if(same(c->t->text,target.name))return true;
     }
@@ -738,7 +768,9 @@ static void layout(Class *c){
     }
     c->state=2;layout_depth--;
 }
+static bool string_type(Type t);static bool owned_array_type(Type t);
 #include "readability.h"
+static void check_bounds(Vec parameters,Vec arguments,Token *where,const char *name);static bool trait_call(Node *n,Type receiver);
 #include "generics.h"
 static Vec bindings;static Function *checking;static int scope_start,loop_depth,check_depth;
 static Var *lookup(const char *name){for(int i=bindings.n-1;i>=0;i--){Var *v=bindings.v[i];if(same(v->t->text,name))return v;}return NULL;}
@@ -797,13 +829,17 @@ static Node *constant_source(GlobalConstant *g){
     if(++constant_dependency_depth>MAX_NEST)error(g->t,"limite de dependências de constantes excedido");
     g->state=1;expand_constant_names(g->value,false);g->state=2;constant_dependency_depth--;return g->value;
 }
+static bool string_type(Type t);static void string_view(Node *n);static void string_take(Node *n);static bool string_from_literal(Type expected,Node *n);static bool owned_array_literal(Node *n);static bool owned_array_type(Type t);
 static Type expected_expr(Type expected,Node *n){
+    if(string_from_literal(expected,n))return n->ty;
+    if(n->kind==N_ARRAY&&owned_array_type(expected)){n->decl=expected;if(owned_array_literal(n))return n->ty;}
     if(n->kind==N_ARRAY)n->decl=expected;
     if(n->kind==N_NEW&&n->op==T_LAMBDA&&function_value(expected))n->decl=expected;
     Type actual=check_expr(n);
     /* `val nome = "literal"` keeps its literal, so the name converts to
      * slice<byte> exactly like the literal itself (static lifetime, no copy). */
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_NAME&&n->var&&n->var->literal){n->kind=N_STR;n->t=n->var->literal;n->var=NULL;n->ty=type_str;}
+    if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&string_type(actual)){string_view(n);return n->ty;}
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_STR){Node *literal=node(N_STR,n->t);n->kind=N_BUILTIN;n->op=T_UTF8;push(&n->items,literal);}
     else return actual;
     return check_expr(n);
@@ -821,9 +857,129 @@ static void hoist_closure_argument(Vec *args,int i,int mode){
     if(mode==1){Node *m=node(N_BUILTIN,t);m->op=T_MOVE;push(&m->items,name);m->ty=a->ty;name=m;}
     args->v[i]=name;push(&lambda_hoists,let);
 }
+/* Text building. `String` is unicode::String. `a + b` with a String side,
+ * "${...}" and `s += x` are lowered here to hidden own locals filled by push
+ * calls, inserted before the current statement like closure arguments. Where
+ * a statement cannot run first (while conditions, the right side of && and
+ * ||) the lowering is refused with a clear message instead of changing the
+ * evaluation order. */
+#define STRING_CLASS "unicode::String"
+static int string_temps,string_hoist_blocked;static const char *string_blocked_reason;
+static int check_statement(Node *n,bool scoped);
+static bool string_type(Type t){return t.kind==TY_OBJ&&!t.depth&&t.name&&same(t.name,STRING_CLASS);}
+static Token *synthetic_token(Token *at,int kind,const char *text){Token *t=mem(sizeof(*t));*t=*at;t->kind=kind;t->text=copy(text,strlen(text));t->str=NULL;t->len=0;t->number=0;return t;}
+static Node *string_name(Var *v,Token *at){Node *n=node(N_NAME,synthetic_token(at,T_ID,v->t->text));(void)check_expr(n);return n;}
+static void string_allow(Token *at){
+    if(string_hoist_blocked)error(at,"texto montado com + ou \"${...}\" não pode ficar %s; guarde o texto numa variável antes",string_blocked_reason);
+}
+static void string_hoist(Node *stmt){(void)check_statement(stmt,true);push(&lambda_hoists,stmt);}
+/* Binds value to a hidden local (own or borrow, inferred like `let`). */
+static Node *string_bind(Node *value,Token *at){
+    string_allow(at);char text[48];snprintf(text,sizeof(text),"__assis_text_%d",string_temps++);
+    Node *let=node(N_LET,synthetic_token(at,T_ID,text));let->op=T_LET;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->a=value;
+    string_hoist(let);let->var->last_use=true;return string_name(let->var,at);
+}
+static bool textual(Type t){return equal_type(t,type_str)||(slice_type(t)&&equal_type(slice_element(t),type_u8));}
+static bool text_part(Type t){return integer(t)||floating(t)||equal_type(t,type_bool);}
+static bool owned_temporary(Node *n){return n->kind==N_CALL||n->kind==N_NEW||(n->kind==N_BUILTIN&&n->op==T_MOVE);}
+static Node *string_method(Node *target,const char *method,Node *argument,Token *at){
+    Node *member=node(N_MEMBER,synthetic_token(at,T_ID,method));member->a=target;
+    Node *call=node(N_CALL,at);call->a=member;if(argument)push(&call->items,argument);return call;
+}
+/* Rewrites a checked String expression in place into `expr.as_slice()`. */
+static void string_view(Node *n){
+    Node *original=mem(sizeof(*original));*original=*n;
+    if(owned_temporary(original))original=string_bind(original,n->t);
+    Node *call=string_method(original,"as_slice",NULL,n->t);*n=*call;(void)check_expr(n);
+}
+/* Appends one part to the String named by target (cloned per use). */
+static void string_push(Node *target,Node *part){
+    Token *at=part->t;Type ty=part->ty;Node *call;
+    if(string_type(ty)&&owned_temporary(part)){part=string_bind(part,at);}
+    if(string_type(ty)||equal_type(ty,type_str)||(slice_type(ty)&&equal_type(slice_element(ty),type_u8)))call=string_method(clone_node(target),"push",part,at);
+    else if(equal_type(ty,type_bool))call=string_method(clone_node(target),"push_bool",part,at);
+    else if(integer(ty)){
+        if(!equal_type(ty,type_i64)){Node *cast=node(N_BUILTIN,synthetic_token(at,T_I64,"int"));cast->op=T_I64;push(&cast->items,part);part=cast;}
+        call=string_method(clone_node(target),"push_int",part,at);
+    }else if(floating(ty)){
+        if(ty.kind!=TY_F64){Node *cast=node(N_BUILTIN,synthetic_token(at,T_NUMTYPE,"f64"));cast->op=T_NUMTYPE;cast->decl=(Type){TY_F64,0,NULL,NULL};push(&cast->items,part);part=cast;}
+        if(find_fn("fmt::append_f64")){call=node(N_CALL,at);call->a=node(N_NAME,synthetic_token(at,T_ID,"fmt::append_f64"));push(&call->items,clone_node(target));push(&call->items,part);}
+        else{call=string_method(clone_node(target),"append_decimal",part,at);Node *places=node(N_INT,synthetic_token(at,T_INT,"6"));places->t->number=6;push(&call->items,places);}
+    }else error(at,"texto com + ou \"${...}\" aceita String, texto, números e bool; recebido %s",type_name(ty));
+    Node *stmt=node(N_EXPR,at);stmt->a=call;string_hoist(stmt);
+}
+/* Starts a builder: reuses a fresh builder on the left (a + b + c is linear). */
+static Node *string_builder(Node *first,Token *at){
+    if(first&&first->kind==N_NAME&&first->var&&first->var->string_temp)return first;
+    string_allow(at);char text[48];snprintf(text,sizeof(text),"__assis_text_%d",string_temps++);
+    Class *c=find_class(STRING_CLASS);if(!c)error(at,"String não disponível: falta std/unicode.assis na instalação");
+    Node *init=node(N_NEW,at);init->op=T_NEW;init->decl=class_type(c);
+    Node *let=node(N_LET,synthetic_token(at,T_ID,text));let->op=T_LET;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->a=init;
+    string_hoist(let);let->var->string_temp=true;let->var->last_use=true;
+    Node *name=string_name(let->var,at);if(first)string_push(name,first);return name;
+}
+static Type string_concat(Node *n){
+    Node *builder=string_builder(n->a,n->t);string_push(builder,n->b);
+    *n=*builder;return n->ty;
+}
+static Type string_interpolate(Node *n){
+    Node *builder=string_builder(NULL,n->t);
+    for(int i=0;i<n->items.n;i++){Node *part=n->items.v[i];(void)check_expr(part);string_push(builder,part);}
+    *n=*builder;return n->ty;
+}
+/* Built text passed to an own parameter or stored in an own place moves. */
+static void string_take(Node *n){
+    if(n->kind!=N_NAME||!n->var||!n->var->string_temp)return;
+    Node *name=mem(sizeof(*name));*name=*n;Node *m=node(N_BUILTIN,n->t);m->op=T_MOVE;push(&m->items,name);*n=*m;(void)check_expr(n);
+}
+/* len(x) and x[i] on a class with size()/get(int) (String, OwnedArray...)
+ * become method calls. Rewrites n in place; false leaves n untouched. */
+static bool object_method_call(Node *n,Type ty,const char *name,Node *argument){
+    if(!object(ty)||ty.depth||collection_of(ty))return false;Class *c=find_class(ty.name);if(!c)return false;
+    Function *f=find_method(c,name,NULL);if(!f||f->params.n!=(argument?1:0)||!f->receiver_mode)return false;
+    Node *target=n->kind==N_INDEX?n->a:n->items.v[0];
+    if(owned_temporary(target))target=string_bind(target,target->t);
+    Node *call=string_method(target,name,argument,n->t);*n=*call;(void)check_expr(n);return true;
+}
+/* A text literal where a String is expected becomes a new String. */
+static bool string_from_literal(Type expected,Node *n){
+    if(!string_type(expected)||n->kind!=N_STR)return false;
+    Node *literal=mem(sizeof(*literal));*literal=*n;(void)check_expr(literal);
+    Node *builder=string_builder(literal,n->t);*n=*builder;return true;
+}
+static bool owned_array_type(Type t){
+    if(t.depth||!t.name)return false;if(t.kind==TY_APPLY)return same(t.name,"owned::OwnedArray");
+    if(t.kind!=TY_OBJ)return false;Class *c=find_class(t.name);return c&&c->generic&&same(c->generic->t->text,"owned::OwnedArray");
+}
+/* [a, b] for Array<String> (an owned::OwnedArray) is built by pushes. */
+static bool owned_array_literal(Node *n){
+    if(n->kind!=N_ARRAY||!owned_array_type(n->decl))return false;
+    Token *at=n->t;string_allow(at);char text[48];snprintf(text,sizeof(text),"__assis_text_%d",string_temps++);
+    Node *init=node(N_NEW,at);init->op=T_NEW;init->decl=n->decl;
+    Node *let=node(N_LET,synthetic_token(at,T_ID,text));let->op=T_LET;let->decl=(Type){TY_INFER,0,NULL,NULL};let->inferred_type=true;let->a=init;
+    string_hoist(let);let->var->string_temp=true;let->var->last_use=true;
+    Vec items=n->items;
+    for(int i=0;i<items.n;i++){Node *item=items.v[i];Node *call=string_method(string_name(let->var,at),"push",item,item->t);Node *stmt=node(N_EXPR,item->t);stmt->a=call;string_hoist(stmt);}
+    Node *name=string_name(let->var,at);*n=*name;return true;
+}
+/* s == x, s != x, s < x ... with a String side become equals/compare calls. */
+static Type string_compare(Node *n,Type a,Type b){
+    (void)b;bool left=string_type(a);Node *self=left?n->a:n->b,*other=left?n->b:n->a;int op=n->op;
+    if(owned_temporary(self))self=string_bind(self,self->t);
+    if(string_type(other->ty))string_view(other);
+    Token *at=n->t;
+    if(op==T_EQ||op==T_NE){
+        Node *call=string_method(self,"equals",other,at);
+        if(op==T_NE){Node *not=node(N_UNARY,synthetic_token(at,'!',"!"));not->op='!';not->a=call;call=not;}
+        *n=*call;return check_expr(n);
+    }
+    Node *call=string_method(self,"compare",other,at);Node *zero=node(N_INT,synthetic_token(at,T_INT,"0"));
+    Node *cmp=node(N_BINARY,at);cmp->op=op;if(left){cmp->a=call;cmp->b=zero;}else{cmp->a=zero;cmp->b=call;}
+    *n=*cmp;return check_expr(n);
+}
 static void check_args(Vec *args,Function *f,Token *t){
     if(args->n!=f->params.n)error(t,"esperados %d argumentos; recebidos %d",f->params.n,args->n);
-    for(int i=0;i<args->n;i++){Node *a=args->v[i];Var *p=f->params.v[i];bool lambda=a->kind==N_NEW&&a->op==T_LAMBDA;require_assign(p->ty,expected_expr(p->ty,a),a->t);if(lambda)hoist_closure_argument(args,i,p->ownership);}
+    for(int i=0;i<args->n;i++){Node *a=args->v[i];Var *p=f->params.v[i];bool lambda=a->kind==N_NEW&&a->op==T_LAMBDA;require_assign(p->ty,expected_expr(p->ty,a),a->t);if(lambda)hoist_closure_argument(args,i,p->ownership);if(p->ownership==1)string_take(a);}
 }
 static int compound_op(int k){switch(k){case T_ADDSET:return '+';case T_SUBSET:return '-';case T_MULSET:return '*';case T_DIVSET:return '/';case T_MODSET:return '%';case T_ANDSET:return '&';case T_ORSET:return '|';case T_XORSET:return '^';case T_SHLSET:return T_SHL;case T_SHRSET:return T_SHR;default:return k;}}
 static Type binary_type(Type a,Type b,int op,Token *t){
@@ -1075,6 +1231,7 @@ static Type check_expr(Node *n){
         if(n->a->kind==N_NAME&&!lookup(n->a->t->text)&&!n->a->fn&&!find_fn(n->a->t->text)&&!find_generic_function(n->a->t->text)&&!(checking->owner&&checking->owner->closure&&find_field(checking->owner,n->a->t->text)))error(n->t,"função desconhecida: %s",n->a->t->text);
         if(n->a->kind==N_MEMBER){
             a=check_expr(n->a->a);if(!object(a))error(n->t,"chamada de método exige um objeto");
+            if(trait_call(n,a)){ty=check_expr(n);check_depth--;return ty;}
             Class *c=find_class(a.name);
             if(!find_field(c,n->a->t->text)){
                 f=find_method(c,n->a->t->text,&n->slot);if(f&&same(f->t->text,"drop"))error(n->t,"drop é reservado à destruição automática");if(!f)error(n->t,"método inexistente: %s",n->a->t->text);
@@ -1091,7 +1248,7 @@ static Type check_expr(Node *n){
         if(checking->pure&&!a.ref->pure)error(n->t,"pure não pode chamar função com efeitos");
         if(n->items.n!=a.ref->arguments.n)error(n->t,"esperados %d argumentos; recebidos %d",a.ref->arguments.n,n->items.n);
         for(int i=0;i<n->items.n;i++){
-            Node *arg=n->items.v[i];Type param=*(Type*)a.ref->arguments.v[i];bool lambda=arg->kind==N_NEW&&arg->op==T_LAMBDA;require_assign(param,expected_expr(param,arg),arg->t);if(lambda)hoist_closure_argument(&n->items,i,parameter_mode(a.ref,i));
+            Node *arg=n->items.v[i];Type param=*(Type*)a.ref->arguments.v[i];bool lambda=arg->kind==N_NEW&&arg->op==T_LAMBDA;require_assign(param,expected_expr(param,arg),arg->t);if(lambda)hoist_closure_argument(&n->items,i,parameter_mode(a.ref,i));if(parameter_mode(a.ref,i)==1)string_take(arg);
         }
         if(n->a->kind==N_NAME&&!n->a->var)n->fn=n->a->fn;
         ty=*a.ref->result;break;
@@ -1115,13 +1272,13 @@ static Type check_expr(Node *n){
             for(int i=0;i<n->cls->variants.n;i++){Variant *v=n->cls->variants.v[i];if(same(v->t->text,n->variant_name->text))n->variant=v;}
             if(!n->variant)error(n->variant_name,"variante inexistente");
             if(n->items.n!=n->variant->fields.n)error(n->t,"variante exige %d argumentos",n->variant->fields.n);
-            for(int i=0;i<n->items.n;i++){Field *f=n->variant->fields.v[i];require_assign(f->ty,expected_expr(f->ty,n->items.v[i]),n->t);}
+            for(int i=0;i<n->items.n;i++){Field *f=n->variant->fields.v[i];require_assign(f->ty,expected_expr(f->ty,n->items.v[i]),n->t);if(f->owned)string_take(n->items.v[i]);}
             ty=n->decl;break;
         }
         if(n->variant_name)error(n->variant_name,".Variante exige enum");
         if(n->cls->record){
             if(n->items.n&&n->items.n!=n->cls->fields.n)error(n->t,"struct exige zero ou %d valores de campos",n->cls->fields.n);
-            for(int i=0;i<n->items.n;i++){Field *f=n->cls->fields.v[i];if(f->private&&checking->owner!=f->owner)error(n->t,"construtor posicional não pode inicializar campo privado: %s",f->t->text);require_assign(f->ty,expected_expr(f->ty,n->items.v[i]),((Node*)n->items.v[i])->t);}
+            for(int i=0;i<n->items.n;i++){Field *f=n->cls->fields.v[i];if(f->private&&checking->owner!=f->owner)error(n->t,"construtor posicional não pode inicializar campo privado: %s",f->t->text);require_assign(f->ty,expected_expr(f->ty,n->items.v[i]),((Node*)n->items.v[i])->t);if(f->owned)string_take(n->items.v[i]);}
             ty=n->decl;break;
         }
         Function *f=find_method(n->cls,CTOR,&n->slot);n->fn=f;
@@ -1133,9 +1290,11 @@ static Type check_expr(Node *n){
         a=check_expr(n->a);b=check_expr(n->b);if(!numeric(b))error(n->t,"índice deve ser inteiro");
         if(slice_type(a)){ty=slice_element(a);n->lvalue=!value_type(ty);}else if(a.depth){ty=pointed(a);n->lvalue=true;}else if(equal_type(a,type_str))ty=type_u8;
         else if(collection_of(a)&&!collection_of(a)->map){ty=collection_of(a)->key;n->lvalue=true;}
+        else if(object_method_call(n,a,"get",n->b)){ty=n->ty;check_depth--;return ty;}
         else if(n->a->kind==N_NAME&&!strncmp(n->a->t->text,"$items",6))error(n->t,"for (x in ...) aceita intervalo a..b, Array, slice<byte> ou text; este tipo ainda não pode ser percorrido");
         else error(n->t,"índice exige texto, Array ou ponteiro");break;
     case N_BUILTIN:
+        if(n->op==T_INTERP){ty=string_interpolate(n);check_depth--;return ty;}
         if(n->op==T_UTF8){
             if(n->items.n!=1||((Node*)n->items.v[0])->kind!=N_STR)error(n->t,"utf8 exige um literal de texto estático");
             check_expr(n->items.v[0]);TypeRef *ref=mem(sizeof(*ref));ref->origin=n->t;push(&ref->arguments,type_copy(type_u8));ty=(Type){TY_SLICE,0,NULL,ref};
@@ -1174,6 +1333,7 @@ static Type check_expr(Node *n){
         if(n->op==T_BUFFER||n->op==T_TRY_BUFFER){valid_type(n->decl,n->t,false);if(!numeric(a))error(n->t,"%s<T> exige uma quantidade inteira de elementos",n->t->text);ty=pointer(n->decl);}
         else if(n->op==T_ASSERT){if(!equal_type(a,type_bool))error(n->t,"assert exige bool");ty=type_void;}
         else if(n->op==T_ALLOC){if(!numeric(a))error(n->t,"alloc<byte> recebe uma quantidade inteira de bytes");ty=pointer(type_u8);}
+        else if(n->op==T_LEN&&object_method_call(n,a,"size",NULL)){ty=n->ty;check_depth--;return ty;}
         else if(n->op==T_LEN){if(!equal_type(a,type_str)&&!collection_of(a)&&!a.depth&&!slice_type(a))error(n->t,"len recebe text, Array, HashMap ou buffer gerenciado; slice também é aceito");ty=type_i64;}
         else if(n->op==T_BYTES){if(!equal_type(a,type_str))error(n->t,"bytes recebe text e retorna uma visão emprestada *byte");ty=pointer(type_u8);}
         else if(n->op==T_MOVE){if(!pointer_like(a))error(n->t,"move exige um proprietário de objeto ou buffer");ty=a;}
@@ -1185,10 +1345,20 @@ static Type check_expr(Node *n){
         else if(n->op=='!'){if(!equal_type(a,type_bool))error(n->t,"! exige bool");ty=type_bool;}
         else if(n->op=='&'){if(value_type(a))error(n->t,"valor Copy imutável não permite extração de endereço");if(!n->a->lvalue)error(n->t,"& exige uma posição gravável");if(n->a->kind==N_NAME){if(n->a->var->immutable)error(n->t,"não é permitido extrair endereço de vínculo imutável");n->a->var->address_taken=true;if(equal_type(a,type_str))n->a->var->length_slot=-1;}ty=pointer(a);}
         else{if(!a.depth)error(n->t,"* exige um ponteiro");ty=pointed(a);n->lvalue=true;}break;
-    case N_BINARY:a=check_expr(n->a);b=check_expr(n->b);ty=binary_type(a,b,n->op,n->t);break;
+    case N_BINARY:{
+        a=check_expr(n->a);
+        bool guard=n->op==T_AND||n->op==T_OR;const char *previous_reason=string_blocked_reason;
+        if(guard){string_hoist_blocked++;string_blocked_reason="no lado direito de && ou ||";}
+        b=check_expr(n->b);
+        if(guard){string_hoist_blocked--;string_blocked_reason=previous_reason;}
+        if(n->op=='+'&&(string_type(a)||string_type(b)||(textual(a)&&(textual(b)||text_part(b)))||(textual(b)&&text_part(a)))){ty=string_concat(n);check_depth--;return ty;}
+        if((n->op==T_EQ||n->op==T_NE||n->op=='<'||n->op=='>'||n->op==T_LE||n->op==T_GE)&&(string_type(a)||string_type(b))){ty=string_compare(n,a,b);check_depth--;return ty;}
+        ty=binary_type(a,b,n->op,n->t);break;
+    }
     case N_COND:{
         if(!equal_type(check_expr(n->a),type_bool))error(n->a->t,"condição do if deve ser bool");
-        a=check_expr(n->b);b=check_expr(n->c);
+        {const char *previous_reason=string_blocked_reason;string_hoist_blocked++;string_blocked_reason="dentro de if como valor";
+        a=check_expr(n->b);b=check_expr(n->c);string_hoist_blocked--;string_blocked_reason=previous_reason;}
         if(equal_type(a,b))ty=a;
         else if(integer(a)&&integer(b)&&(n->b->kind==N_INT||n->c->kind==N_INT))ty=n->b->kind==N_INT?b:a;
         else error(n->t,"os dois lados do if precisam ter o mesmo tipo; recebidos %s e %s",type_name(a),type_name(b));
@@ -1300,10 +1470,15 @@ static int check_statement(Node *n,bool scoped){
         }
         Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
         bool inferred_ownership=false;
-        if(n->inferred_type&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
+        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||trait_class(n->decl))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
             /* `let xs = [1, 2]` owns a new allocation, an own result or a move;
              * `let r = dono` borrows it (shared). */
-            Node *init=n->a;bool fresh=init->kind==N_ARRAY||(init->kind==N_NEW&&!value_type(init->ty))||
+            Node *init=n->a;
+            if(init->kind==N_NAME&&init->var&&init->var->string_temp){
+                /* `val s = "..."` takes the built text: s becomes its owner. */
+                Node *name=mem(sizeof(*name));*name=*init;Node *m=node(N_BUILTIN,init->t);m->op=T_MOVE;push(&m->items,name);n->a=init=m;(void)check_expr(m);
+            }
+            bool fresh=init->kind==N_ARRAY||(init->kind==N_NEW&&!value_type(init->ty))||
                 (init->kind==N_BUILTIN&&(init->op==T_MOVE||init->op==T_ALLOC||init->op==T_BUFFER||init->op==T_TRY_BUFFER||init->op==T_FILE_OPEN))||
                 (init->kind==N_CALL&&((init->fn&&init->fn->result_mode==1)||(!init->fn&&function_value(init->a->ty)&&init->a->ty.ref->result_mode==1)));
             n->ownership=fresh?1:2;inferred_ownership=true;
@@ -1317,12 +1492,19 @@ static int check_statement(Node *n,bool scoped){
     }
     case N_ASSIGN:{
         Type left=check_expr(n->a);if(!n->a->lvalue)error(n->t,"lado esquerdo não é uma posição gravável");
+        if(n->op==T_ADDSET&&string_type(left)){
+            /* s += x appends in place: no copy of s, no temporary. */
+            (void)check_expr(n->b);string_push(n->a,n->b);
+            Node *push_stmt=lambda_hoists.v[--lambda_hoists.n];
+            *n=*push_stmt;break;
+        }
         if(n->a->kind==N_NAME&&n->a->var->immutable)error(n->t,"vínculo imutável não pode ser reatribuído: %s",n->a->t->text);
         if(n->t->kind==T_INC||n->t->kind==T_DEC){
             if(!integer(left)&&!floating(left))error(n->t,"++ e -- exigem posição numérica mutável; ponteiros e bool não são aceitos");
             n->b->decl=left;
         }
         Type right=expected_expr(left,n->b);
+        if(n->op=='=')string_take(n->b);
         if(n->op=='=')require_assign(left,right,n->t);
         else{Type result=binary_type(left,right,compound_op(n->op),n->t);if(!equal_type(left,type_u8)||!equal_type(result,type_i64))require_assign(left,result,n->t);}break;
     }
@@ -1330,7 +1512,9 @@ static int check_statement(Node *n,bool scoped){
         if(!equal_type(check_expr(n->a),type_bool))error(n->t,"condição deve ser bool");
         flow=check_statement(n->b,true)|(n->c?check_statement(n->c,true):FLOW_NORMAL);break;
     case N_WHILE:{
-        if(!equal_type(check_expr(n->a),type_bool))error(n->t,"condição deve ser bool");
+        string_hoist_blocked++;const char *previous_reason=string_blocked_reason;string_blocked_reason="na condição de um laço";
+        Type condition=check_expr(n->a);string_hoist_blocked--;string_blocked_reason=previous_reason;
+        if(!equal_type(condition,type_bool))error(n->t,"condição deve ser bool");
         loop_depth++;int body=check_statement(n->b,true);loop_depth--;
         if(n->step)check_statement(n->step,true);
         flow=body&FLOW_RETURN;
@@ -1346,6 +1530,7 @@ static int check_statement(Node *n,bool scoped){
             if(object(ty)&&!value_type(ty)){
                 Function *view=find_method(find_class(ty.name),"as_slice",NULL);
                 if(view&&view->receiver_mode==2&&!view->params.n&&view->result_mode==2&&view->result_from==-1&&slice_type(view->result)&&equal_type(slice_element(view->result),type_u8)){
+                    if(owned_temporary(a)){a=string_bind(a,a->t);ty=a->ty;}
                     Node *member=node(N_MEMBER,a->t);member->t=mem(sizeof(*member->t));*member->t=*a->t;member->t->text="as_slice";member->a=a;Node *call=node(N_CALL,a->t);call->a=member;n->items.v[i]=a=call;ty=check_expr(call);
                 }else if(checking->safe)error(a->t,"print/write exige texto, slice<byte> ou valor escalar; forneça as_slice para um objeto de texto");
             }
@@ -1359,6 +1544,7 @@ static int check_statement(Node *n,bool scoped){
     check_depth--;return flow;
 }
 #include "devtools.h"
+#include "traits.h"
 static Function *main_function;
 static int super_initializers(Node *n){
     if(!n)return 0;int count=n->kind==N_CALL&&n->a->kind==N_MEMBER&&same(n->a->t->text,CTOR)&&n->a->a->kind==N_SELF&&n->a->a->op==T_SUPER;
@@ -1387,7 +1573,7 @@ static void check(void){
         if(f->foreign&&!target_windows)for(int j=0;j<i;j++){Function *other=functions.v[j];if(other->foreign&&same(f->foreign_symbol,other->foreign_symbol)&&!same(f->foreign_library[0],other->foreign_library[0]))error(f->t,"símbolo C ambíguo em bibliotecas diferentes");}
         for(int j=0;j<i;j++)if(same(f->t->text,((Function*)functions.v[j])->t->text))error(f->t,"função declarada duas vezes");signature(f);
     }
-    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}instantiation_site=NULL;
+    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];instantiation_site=c->site;instantiation_name=c->generic?c->generic->t->text:NULL;layout(c);}instantiation_site=NULL;check_traits();
     static Function constants_context;checking=&constants_context;
     for(int i=0;i<global_constants.n;i++){
         GlobalConstant *g=global_constants.v[i];

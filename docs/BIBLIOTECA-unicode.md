@@ -33,3 +33,29 @@ append_int covers the full signed 64-bit range. append_decimal accepts 0..9
 fractional places, rounds halves away from zero and rejects non-finite values
 or scaled magnitude above 9e18; it is binary-float display formatting. The
 owned string frees its buffer automatically; no dispose or free is required.
+
+## String no prelúdio, `+` e `"${...}"` (alpha.19)
+
+`String` é este mesmo `unicode::String`, disponível sem `import` (o compilador
+carrega `std/unicode.assis` quando o programa usa `String`, `"${...}"`, texto
+com `+` ou `trait`). Um módulo sem namespace que declare a própria `class
+String` (como o legado `std/strings.assis`) continua tendo prioridade.
+
+| Operação | Contrato |
+| --- | --- |
+| `a + b` | Novo `String` quando um lado é `String`, ou um lado é texto e o outro é texto, número ou `bool`. Cadeias `a + b + c` usam um único `String`. |
+| `"x = ${expr}"` | Novo `String`; `expr` pode ser texto, `String`, `slice<byte>`, inteiro, `f64`/`f32` ou `bool`. `\$` escreve `$`. |
+| `s += x` | `push` no próprio `s`, sem cópia. |
+| `==`, `!=`, `<`, `<=`, `>`, `>=` | `equals`/`compare` byte a byte. |
+| `len(s)` | Chama `size()` (bytes). |
+| `push(borrow slice<byte>)` | Acrescenta; UTF-8 inválido encerra com erro (`append` devolve `false`). |
+| `push_int(int)`, `push_bool(bool)` | Acrescenta em decimal / `true`/`false`. |
+| `copy(self): String` | Cópia independente. |
+| `equals(borrow slice<byte>)`, `compare(borrow slice<byte>)` | Igualdade e ordem (-1, 0, 1). |
+| `find`, `contains`, `starts_with`, `ends_with`, `is_empty` | Buscas por bytes; `find` devolve -1 se não achar. |
+
+Onde se espera `slice<byte>`, um `String` vira `as_slice()` sozinho. Onde se
+espera `String`, um literal vira um `String` novo. `Array<String>` é
+`owned::OwnedArray<String>` (elementos com dono, liberados pela lista).
+O texto montado é guardado num dono oculto antes da instrução; por isso não
+é aceito na condição de `while` nem à direita de `&&`/`||`.
