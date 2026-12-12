@@ -13,12 +13,11 @@ sai do bloco.
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn mostrar(borrow p: Ponto): void { print(p.x, p.y); }
+fn mostrar(borrow p: Ponto) { print(p.x, p.y); }
 
-safe fn main(): int {
-    own p: Ponto = new Ponto(1, 2);
+fn main() {
+    own p = new Ponto(1, 2);
     mostrar(p);
-    return 0;
 }
 ```
 

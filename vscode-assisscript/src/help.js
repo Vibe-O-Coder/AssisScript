@@ -53,8 +53,12 @@ function quickFixes(message, lines, line) {
     for (const fix of rule.fixes) {
         if (fix === 'add-safe-main') {
             for (let i = 0; i < lines.length; i++) {
-                const m = /^(\s*)(?:pure\s+)?fn\s+main\s*\(/.exec(lines[i]);
-                if (m && !/\bsafe\s+fn\s+main/.test(lines[i])) { fixes.push({ title: 'Declarar como safe fn main', line: i, start: m[1].length, end: m[1].length, text: 'safe ' }); break; }
+                const m = /^(\s*)(unsafe\s+)?fn\s+main\s*\(/.exec(lines[i]);
+                if (!m) continue;
+                // With inferred effects a plain `fn main` is checked as safe; only an explicit unsafe marker needs removing.
+                if (m[2]) fixes.push({ title: 'Remover unsafe de main (a entrada precisa ser segura)', line: i, start: m[1].length, end: m[1].length + m[2].length, text: '' });
+                else fixes.push({ title: 'Declarar como safe fn main', line: i, start: m[1].length, end: m[1].length, text: 'safe ' });
+                break;
             }
         } else if (fix === 'let-to-own') {
             const m = /^(\s*)let(\s+[A-Za-z_]\w*\s*:)/.exec(text);

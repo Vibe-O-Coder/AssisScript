@@ -8,18 +8,17 @@ diz se deu certo, e quem chama trata os dois casos.
 ```assis
 import "std/errors.assis";
 
-pure fn buscar(id: int): Option<int> {
+fn buscar(id: int): Option<int> {
     if (id == 7) { return new Option<int>.Some(700); }
     return new Option<int>.None();
 }
 
-safe fn main(): int {
+fn main() {
     match (buscar(7)) {
         Some(valor) { print("achou", valor); }
         None { print("não achou"); }
     }
-    print(option_or::<int>(buscar(3), -1));
-    return 0;
+    print(option_or(buscar(3), -1));
 }
 ```
 
@@ -31,17 +30,16 @@ existir.
 ```assis
 import "std/errors.assis";
 
-pure fn dividir(a: int, b: int): Result<int, int> {
+fn dividir(a: int, b: int): Result<int, int> {
     if (b == 0) { return new Result<int, int>.Err(1); }
     return new Result<int, int>.Ok(a / b);
 }
 
-safe fn main(): int {
+fn main() {
     match (dividir(10, 0)) {
         Ok(valor) { print("resultado", valor); }
         Err(codigo) { print("erro", codigo); }
     }
-    return 0;
 }
 ```
 
@@ -55,8 +53,8 @@ safe fn main(): int {
 quer tratar essa falha, use as versões `try_`, que devolvem `null`:
 
 ```assis
-safe fn main(): int {
-    own buffer: *int = try_alloc<int>(4);
+fn main(): int {
+    own buffer = try_alloc<int>(4);
     if (buffer == null) {
         print("sem memória");
         return 1;

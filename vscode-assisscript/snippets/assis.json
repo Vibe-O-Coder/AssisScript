@@ -4,24 +4,22 @@
       "main",
       "principal"
     ],
-    "description": "Programa completo: a entrada safe fn main, que devolve 0 em caso de sucesso.",
+    "description": "Programa completo: a função de entrada main.",
     "body": [
-      "safe fn main(): int {",
+      "fn main() {",
       "    ${0:print(\"Olá, AssisScript!\");}",
-      "    return 0;",
       "}"
     ]
   },
   "Função safe": {
     "prefix": [
       "fn",
-      "funcao",
-      "safe"
+      "funcao"
     ],
-    "description": "Função safe: pode ter efeitos (print, arquivos, memória) verificados pelo compilador.",
+    "description": "Função. O compilador descobre sozinho se ela é pure, safe ou insegura.",
     "body": [
       "/// ${1:O que a função faz.}",
-      "safe fn ${2:nome}(${3:valor: int}): ${4:int} {",
+      "fn ${2:nome}(${3:valor: int}): ${4:int} {",
       "    ${0:return valor;}",
       "}"
     ]
@@ -31,7 +29,7 @@
       "pure",
       "pura"
     ],
-    "description": "Função pure: só calcula a partir dos parâmetros, sem efeitos. Mesmos argumentos, mesmo resultado.",
+    "description": "Função com a promessa pure: o compilador recusa qualquer efeito (print, arquivos, memória) dentro dela.",
     "body": [
       "pure fn ${1:calcular}(${2:valor}: int): int {",
       "    return ${0:${2:valor} * 2};",
@@ -45,7 +43,7 @@
     ],
     "description": "Função que recebe um recurso emprestado só para leitura (borrow). Quem chama continua dono.",
     "body": [
-      "safe fn ${1:consultar}(borrow ${2:lista}: ${3:Array<int>}): ${4:int} {",
+      "fn ${1:consultar}(borrow ${2:lista}: ${3:Array<int>}): ${4:int} {",
       "    ${0:return len(${2:lista});}",
       "}"
     ]
@@ -57,7 +55,7 @@
     ],
     "description": "Função que recebe um recurso emprestado para alterar (borrow mut).",
     "body": [
-      "safe fn ${1:limpar}(borrow mut ${2:lista}: ${3:Array<int>}): void {",
+      "fn ${1:limpar}(borrow mut ${2:lista}: ${3:Array<int>}) {",
       "    ${0:${2:lista}.clear();}",
       "}"
     ]
@@ -69,7 +67,7 @@
     ],
     "description": "Função safe que recebe texto: borrow nome: slice<byte>. Literais como \"abc\" são aceitos direto.",
     "body": [
-      "safe fn ${1:mostrar}(borrow ${2:texto}: slice<byte>): void {",
+      "fn ${1:mostrar}(borrow ${2:texto}: slice<byte>) {",
       "    ${0:print(${2:texto});}",
       "}"
     ]
@@ -79,9 +77,9 @@
       "fngenerica",
       "genericafuncao"
     ],
-    "description": "Função genérica: funciona para qualquer tipo T. Chame com nome::<Tipo>(...).",
+    "description": "Função genérica: funciona para qualquer tipo T. O tipo é deduzido pelos argumentos na chamada.",
     "body": [
-      "pure fn ${1:identidade}<${2:T}>(${3:valor}: ${2:T}): ${2:T} {",
+      "fn ${1:identidade}<${2:T}>(${3:valor}: ${2:T}): ${2:T} {",
       "    return ${3:valor};",
       "}"
     ]
@@ -90,7 +88,7 @@
     "prefix": [
       "genericachamada"
     ],
-    "description": "Chamada de função genérica informando o tipo: nome::<Tipo>(argumentos).",
+    "description": "Chamada de função genérica com o tipo explícito. Normalmente o compilador deduz o tipo e basta nome(argumentos).",
     "body": "${1:identidade}::<${2:int}>(${0:42})"
   },
   "Variável": {
@@ -98,15 +96,15 @@
       "let",
       "variavel"
     ],
-    "description": "Variável que pode mudar (let).",
-    "body": "let ${1:contador}: ${2:int} = ${0:0};"
+    "description": "Variável que pode mudar (let). O tipo vem do valor inicial.",
+    "body": "let ${1:contador} = ${0:0};"
   },
   "Valor imutável": {
     "prefix": [
       "val"
     ],
     "description": "Valor que não muda depois de criado (val). Prefira val sempre que possível.",
-    "body": "val ${1:valor}: ${2:int} = ${0:42};"
+    "body": "val ${1:valor} = ${0:42};"
   },
   "Constante": {
     "prefix": [
@@ -120,21 +118,21 @@
       "own"
     ],
     "description": "Variável dona de um recurso (own). O recurso é liberado sozinho no fim do bloco.",
-    "body": "own ${1:valores}: ${2:Array<int>} = ${0:[1, 2, 3]};"
+    "body": "own ${1:valores} = ${0:[1, 2, 3]};"
   },
   "Empréstimo": {
     "prefix": [
       "borrow"
     ],
     "description": "Empréstimo para leitura (borrow). O dono continua sendo o mesmo.",
-    "body": "borrow ${1:leitura}: ${2:Array<int>} = ${0:valores};"
+    "body": "borrow ${1:leitura} = ${0:valores};"
   },
   "Empréstimo mutável": {
     "prefix": [
       "borrowmut"
     ],
     "description": "Empréstimo exclusivo para alterar (borrow mut).",
-    "body": "borrow mut ${1:escrita}: ${2:Array<int>} = ${0:valores};"
+    "body": "borrow mut ${1:escrita} = ${0:valores};"
   },
   "Array": {
     "prefix": [
@@ -142,7 +140,7 @@
       "lista"
     ],
     "description": "Lista de valores simples que cresce (Array<T>).",
-    "body": "own ${1:numeros}: Array<${2:int}> = [${0:1, 2, 3}];"
+    "body": "own ${1:numeros} = [${0:1, 2, 3}];"
   },
   "HashMap": {
     "prefix": [
@@ -150,7 +148,7 @@
       "mapa"
     ],
     "description": "Dicionário de chaves para valores (HashMap<K, V>).",
-    "body": "own ${1:valores}: HashMap<${2:int}, ${3:int}> = new HashMap<${2:int}, ${3:int}>();"
+    "body": "own ${1:valores} = new HashMap<${2:int}, ${3:int}>();"
   },
   "Condicional": {
     "prefix": [
@@ -197,7 +195,7 @@
     ],
     "description": "Laço com contador: início; condição; passo.",
     "body": [
-      "for (let ${1:i}: int = 0; ${1:i} < ${2:limite}; ${1:i}++) {",
+      "for (let ${1:i} = 0; ${1:i} < ${2:limite}; ${1:i}++) {",
       "    $0",
       "}"
     ]
@@ -209,7 +207,7 @@
     ],
     "description": "Percorre todos os elementos de um Array pelo índice.",
     "body": [
-      "for (let ${1:i}: int = 0; ${1:i} < len(${2:lista}); ${1:i}++) {",
+      "for (let ${1:i} = 0; ${1:i} < len(${2:lista}); ${1:i}++) {",
       "    ${0:print(${2:lista}[${1:i}]);}",
       "}"
     ]
@@ -292,7 +290,7 @@
       "class ${1:Contador} {",
       "    let ${2:valor}: ${3:int};",
       "",
-      "    fn init(borrow mut self, ${2:valor}: ${3:int}): void {",
+      "    fn init(borrow mut self, ${2:valor}: ${3:int}) {",
       "        self.${2:valor} = ${2:valor};",
       "    }",
       "",
@@ -312,7 +310,7 @@
     "body": [
       "class ${1:Caixa}<${2:T}> {",
       "    private let ${3:valor}: ${2:T};",
-      "    fn init(borrow mut self, ${3:valor}: ${2:T}): void { self.${3:valor} = ${3:valor}; }",
+      "    fn init(borrow mut self, ${3:valor}: ${2:T}) { self.${3:valor} = ${3:valor}; }",
       "    fn get(borrow self): ${2:T} { return self.${3:valor}; }",
       "    $0",
       "}"
@@ -326,7 +324,7 @@
     "description": "Classe derivada: herda campos e métodos e chama o construtor da base.",
     "body": [
       "class ${1:Gato} extends ${2:Animal} {",
-      "    fn init(borrow mut self): void {",
+      "    fn init(borrow mut self) {",
       "        super.init(${3});",
       "    }",
       "    $0",
@@ -352,7 +350,7 @@
     ],
     "description": "Método que altera o objeto (borrow mut self).",
     "body": [
-      "fn ${1:nome}(borrow mut self): void {",
+      "fn ${1:nome}(borrow mut self) {",
       "    $0",
       "}"
     ]
@@ -387,7 +385,7 @@
     ],
     "description": "Função que pode falhar: devolve Ok(valor) ou Err(codigo). Precisa de import \"std/errors.assis\".",
     "body": [
-      "pure fn ${1:dividir}(${2:a}: int, ${3:b}: int): Result<int, int> {",
+      "fn ${1:dividir}(${2:a}: int, ${3:b}: int): Result<int, int> {",
       "    if (${3:b} == 0) { return new Result<int, int>.Err(${4:1}); }",
       "    return new Result<int, int>.Ok(${2:a} / ${3:b});",
       "}"
@@ -399,7 +397,7 @@
     ],
     "description": "Closure: função que leva dados junto. Capturas entre [ ], depois parâmetros e corpo.",
     "body": [
-      "own ${1:f}: closure(${2:int}): ${3:int} = closure [${4:val k: int = 2}](${5:x}: ${2:int}): ${3:int} {",
+      "own ${1:f} = closure [${4:val k: int = 2}](${5:x}: ${2:int}): ${3:int} {",
       "    ${0:return ${5:x} * k;}",
       "};"
     ]
@@ -410,7 +408,7 @@
     ],
     "description": "Closure com estado próprio que pode ser alterado a cada chamada.",
     "body": [
-      "own ${1:contador}: closure mut(): int = closure mut [own ${2:caixa}: *int = alloc<int>(1)](): int {",
+      "own ${1:contador} = closure mut [own ${2:caixa}: *int = alloc<int>(1)](): int {",
       "    ${2:caixa}[0] += 1;",
       "    return ${2:caixa}[0];",
       "};"
@@ -421,8 +419,8 @@
       "callback",
       "fnvalor"
     ],
-    "description": "Guarda uma função pura numa variável.",
-    "body": "val ${1:f}: pure fn(${2:int}): ${3:int} = ${0:dobro};"
+    "description": "Guarda uma função numa variável.",
+    "body": "val ${1:f} = ${0:dobro};"
   },
   "Fronteira unsafe": {
     "prefix": [
@@ -456,7 +454,7 @@
     "body": [
       "namespace ${1:nome};",
       "",
-      "public pure fn ${2:funcao}(valor: int): int {",
+      "public fn ${2:funcao}(valor: int): int {",
       "    return valor;",
       "}"
     ]
@@ -468,7 +466,7 @@
     ],
     "description": "Função de teste executada por assis test. Passa se o assert for verdadeiro.",
     "body": [
-      "safe fn test_${1:nome}(): void {",
+      "fn test_${1:nome}() {",
       "    assert(${0:1 + 1 == 2});",
       "}"
     ]
@@ -478,7 +476,7 @@
       "slice_of"
     ],
     "description": "Fatia emprestada de um buffer.",
-    "body": "borrow ${1:visao}: slice<${2:byte}> = slice_of(${3:buffer}, ${4:0}, ${5:len(buffer)});"
+    "body": "borrow ${1:visao} = slice_of(${3:buffer}, ${4:0}, ${5:len(buffer)});"
   },
   "Comentário de documentação": {
     "prefix": [
@@ -500,7 +498,7 @@
     "body": [
       "import \"std/cli.assis\";",
       "",
-      "safe fn main(): int {",
+      "fn main(): int {",
       "    own input: cli::Stdin = try_new cli::Stdin(256);",
       "    if (input == null) { print(\"Memória insuficiente para o leitor\"); return 1; }",
       "    val number: parse::Parsed<int> = input.readint();",
@@ -510,5 +508,28 @@
       "}"
     ],
     "description": "Programa que lê um número inteiro do teclado e trata entrada inválida."
+  },
+  "Função safe explícita": {
+    "prefix": [
+      "safe",
+      "safefn"
+    ],
+    "description": "Função com a promessa safe: efeitos verificados; o erro aparece aqui se ela ficar insegura.",
+    "body": [
+      "safe fn ${1:nome}(${2:valor: int}) {",
+      "    ${0:print(valor);}",
+      "}"
+    ]
+  },
+  "Função unsafe": {
+    "prefix": [
+      "unsafefn"
+    ],
+    "description": "Função de baixo nível (memória manual, ponteiros, C). Chame dentro de unsafe { }.",
+    "body": [
+      "unsafe fn ${1:nome}(${2:valor: int}): ${3:int} {",
+      "    ${0:return valor;}",
+      "}"
+    ]
   }
 }

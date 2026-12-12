@@ -5,12 +5,11 @@
 ```assis
 const LIMITE: int = 10;
 
-safe fn main(): int {
-    let pontos: int = 0;
+fn main() {
+    let pontos = 0;
     pontos += 5;
-    val nome: text = "Miyabi";
+    val nome = "Miyabi";
     print(nome, pontos, LIMITE);
-    return 0;
 }
 ```
 
@@ -20,7 +19,9 @@ safe fn main(): int {
 | `val` | Não | Valores calculados que não devem mudar depois. Prefira `val` sempre que possível. |
 | `const` | Não, e é calculada na compilação | Números, `bool` e textos fixos, como limites e configurações. |
 
-Toda declaração tem tipo explícito, no formato `nome: Tipo = valor`.
+O tipo vem do valor inicial: em `let pontos = 0;`, `pontos` é `int`. Quando
+quiser deixar o tipo visível, ou o valor inicial não deixar claro, escreva-o
+depois do nome: `let pontos: int = 0;`. Constantes (`const`) sempre levam tipo.
 
 Uma `const` pode ficar no topo do arquivo (visível em todo ele) ou dentro de um
 bloco (visível dali até o fim do bloco). Use `public const` para exportá-la de
@@ -38,15 +39,17 @@ um módulo ([capítulo 10](10-modulos-e-pacotes.md)).
 | `text` | Texto UTF-8 fixo, como `"olá"`. |
 | `void` | "Nada": usado só como retorno de funções que não devolvem valor. |
 
+Aqui os tipos estão escritos para ficarem visíveis; o compilador chegaria às
+mesmas conclusões sem eles.
+
 ```assis
-safe fn main(): int {
+fn main() {
     val preco: f64 = 19.90;
     val ativo: bool = true;
     val letra: byte = 'A';
     val grande: int = 1_000_000;
     val mascara: int = 0xFF;
     print(ativo, letra, grande, mascara, preco > 10.0);
-    return 0;
 }
 ```
 
@@ -59,13 +62,12 @@ safe fn main(): int {
 O compilador nunca converte números sozinho. Use o nome do tipo como função:
 
 ```assis
-safe fn main(): int {
-    val total: int = 300;
-    val pequeno: i32 = i32(total);
-    val baixo: byte = byte(total);
-    val real: f64 = f64(total) / 7.0;
+fn main() {
+    val total = 300;
+    val pequeno = i32(total);
+    val baixo = byte(total);
+    val real = f64(total) / 7.0;
     print(pequeno, baixo, real > 42.0);
-    return 0;
 }
 ```
 

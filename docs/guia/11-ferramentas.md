@@ -15,7 +15,7 @@ assis doc biblioteca.assis -o API.md  # documentação da API pública
 assis lock assis.assis                # fixa dependências do assis.pkg
 ```
 
-`--legacy` compila código antigo com memória manual (sem exigir `safe fn main`).
+`--legacy` compila código antigo com memória manual (sem verificação de memória).
 Use só para migrar projetos antigos.
 
 ## Testes
@@ -25,13 +25,13 @@ se retornar `true` (para `bool`), `0` (para `int`) ou simplesmente terminar
 (para `void`). Um `assert` falso reprova.
 
 ```assis
-pure fn dobro(x: int): int { return x * 2; }
+fn dobro(x: int): int { return x * 2; }
 
-safe fn test_dobro(): bool {
+fn test_dobro(): bool {
     return dobro(2) == 4;
 }
 
-safe fn test_zero(): void {
+fn test_zero() {
     assert(dobro(0) == 0);
 }
 ```
@@ -51,7 +51,7 @@ no hover do VS Code, na ajuda de parâmetros e no `assis doc`:
 /// @param preco valor original em centavos
 /// @param pct desconto de 0 a 100
 /// @return preço final em centavos
-pure fn com_desconto(preco: int, pct: int): int {
+fn com_desconto(preco: int, pct: int): int {
     return preco - preco * pct / 100;
 }
 ```
@@ -70,7 +70,7 @@ para editar e rodar.
 | Documentação de funções | Hover em funções da stdlib, métodos de `Array`/`HashMap` e funções suas com `///`. |
 | Erros enquanto digita | O compilador verifica o arquivo após uma pausa na digitação. |
 | Explicação de erros | Os erros mais comuns ganham uma explicação em linguagem simples e um link para [Erros comuns](ERROS-COMUNS.md). |
-| Correções rápidas | Na lâmpada (Ctrl+.): trocar `let` por `own`, `val` por `let`, adicionar `safe` em `main`, envolver uma chamada em `unsafe { }`. |
+| Correções rápidas | Na lâmpada (Ctrl+.): trocar `let` por `own`, `val` por `let`, corrigir a declaração de `main`, envolver uma chamada em `unsafe { }`. |
 | Modelos (snippets) | Digite `main`, `fn`, `pure`, `struct`, `class`, `enum`, `match`, `for`, `closure`, `test`... |
 | Navegação | F12 vai à definição; Ctrl+Shift+O lista funções e classes. |
 | Ajuda de parâmetros | Aparece ao digitar `(` numa chamada. |

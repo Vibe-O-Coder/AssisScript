@@ -6,22 +6,33 @@
   ],
   "rules": [
     {
+      "id": "e-nao-safe",
+      "pattern": "não é safe(?: porque chama [^;]+)?; causa em",
+      "explanation": "A função chamada faz algo que o compilador não consegue verificar; a mensagem aponta a linha da causa. Corrija a causa (por exemplo, use own/borrow na assinatura), ou declare a função como `unsafe fn` e chame-a dentro de `unsafe { ... }`."
+    },
+    {
       "id": "e-safe-main",
       "pattern": "exige entrada declarada safe fn",
-      "explanation": "A função main precisa ser declarada como `safe fn main(): int`, para que o programa inteiro tenha memória verificada.",
-      "fixes": ["add-safe-main"]
+      "explanation": "A entrada main precisa ser segura. Escreva só `fn main()` (o compilador confere a segurança) ou `safe fn main()`; não use `unsafe fn main`.",
+      "fixes": [
+        "add-safe-main"
+      ]
     },
     {
       "id": "e-unsafe",
       "pattern": "chamada legada em safe exige unsafe",
-      "explanation": "A função chamada não é safe nem pure. Marque-a como safe/pure, se for sua, ou envolva só esta chamada em `unsafe { ... }`.",
-      "fixes": ["wrap-unsafe"]
+      "explanation": "A função chamada é unsafe ou de uma biblioteca antiga. Corrija o que a torna insegura, se for sua, ou envolva só esta chamada em `unsafe { ... }`.",
+      "fixes": [
+        "wrap-unsafe"
+      ]
     },
     {
       "id": "e-own-borrow",
       "pattern": "safe exige own/borrow",
-      "explanation": "Em safe, todo recurso (struct, classe, coleção, closure, buffer) precisa dizer quem é o dono. Use `own` para a variável que cria o recurso, `borrow` para parâmetros que só leem, `borrow mut` para parâmetros que alteram e `borrow nome: slice<byte>` para texto.",
-      "fixes": ["let-to-own"]
+      "explanation": "Todo recurso (struct, classe, coleção, closure, buffer) precisa dizer quem é o dono. Use `own` para a variável que cria o recurso, `borrow` para parâmetros que só leem, `borrow mut` para parâmetros que alteram e `borrow nome: slice<byte>` para texto.",
+      "fixes": [
+        "let-to-own"
+      ]
     },
     {
       "id": "e-movido",
@@ -35,14 +46,16 @@
     },
     {
       "id": "e-pure",
-      "pattern": "efeito não permitido em pure",
-      "explanation": "Funções pure não podem imprimir, ler arquivos, alocar nem chamar funções não pure. Devolva o valor e faça o efeito em quem chama, ou troque pure por safe."
+      "pattern": "(?:efeito não permitido em pure|pure não permite função com efeitos)",
+      "explanation": "Funções pure não podem imprimir, ler arquivos, alocar nem chamar funções com efeitos. Devolva o valor e faça o efeito em quem chama, ou apague o `pure` (a função passa a ser safe)."
     },
     {
       "id": "e-imutavel",
       "pattern": "vínculo imutável não pode ser reatribuído",
       "explanation": "A variável foi declarada com val (ou const) e não pode mudar. Declare com let se ela precisa mudar.",
-      "fixes": ["val-to-let"]
+      "fixes": [
+        "val-to-let"
+      ]
     },
     {
       "id": "e-bool",

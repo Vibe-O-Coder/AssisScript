@@ -10,11 +10,12 @@ Cada seção tem um identificador estável (`#e-...`) usado pela extensão.
 <a id="e-safe-main"></a>
 ## `--safe exige entrada declarada safe fn`
 
-**O que significa:** a função `main` não tem `safe`. Desde a alpha.12, a entrada
-precisa ser `safe` para que o programa inteiro tenha memória verificada.
+**O que significa:** a entrada `main` está marcada de um jeito que desliga a
+verificação (por exemplo, `unsafe fn main`), ou o código é de uma versão antiga.
+A entrada precisa ser segura para que o programa inteiro tenha memória verificada.
 
-**Como corrigir:** escreva `safe fn main(): int`. A correção rápida do VS Code
-faz isso. Para código antigo que ainda usa memória manual, use `--legacy`
+**Como corrigir:** escreva só `fn main()` (o compilador confere a segurança
+sozinho) ou `safe fn main()`. A correção rápida do VS Code faz isso. Para código antigo que ainda usa memória manual, use `--legacy`
 (ou `assisscript.legacyMode`).
 
 <a id="e-own-borrow"></a>
@@ -28,11 +29,23 @@ nem `own`.
 **Como corrigir:**
 
 - Variável que cria o recurso: `own p: Ponto = new Ponto(1, 2);`
-- Parâmetro que só lê: `safe fn f(borrow p: Ponto)`
-- Parâmetro que altera: `safe fn f(borrow mut p: Ponto)`
-- Texto como parâmetro: `safe fn f(borrow nome: slice<byte>)`
+- Parâmetro que só lê: `fn f(borrow p: Ponto)`
+- Parâmetro que altera: `fn f(borrow mut p: Ponto)`
+- Texto como parâmetro: `fn f(borrow nome: slice<byte>)`
 
 Veja o [capítulo 5](05-memoria.md).
+
+<a id="e-nao-safe"></a>
+## `X não é safe; causa em arquivo:linha: ...`
+
+**O que significa:** você chamou uma função sem marcador, e o compilador
+descobriu que ela faz algo que não consegue verificar (memória manual, ponteiro
+cru, chamada a código legado). A mensagem aponta a linha da causa. A variante
+`X não é safe porque chama Y` mostra a cadeia de chamadas até a causa.
+
+**Como corrigir:** abra a linha indicada e corrija a causa (por exemplo, use
+`own`/`borrow` na assinatura). Se a função é mesmo de baixo nível, declare
+`unsafe fn` e chame-a dentro de `unsafe { ... }`.
 
 <a id="e-movido"></a>
 ## `uso de proprietário movido ou liberado`
@@ -60,8 +73,9 @@ bloco `{ ... }` que acabe antes do `move`, ou reorganize a ordem das linhas.
 ou uma biblioteca antiga), então o compilador não pode garantir a segurança da
 chamada.
 
-**Como corrigir:** se a função é sua, marque-a com `safe` ou `pure`. Se é de
-uma biblioteca, envolva só a chamada em `unsafe { ... }`. A correção rápida do
+**Como corrigir:** se a função é sua, corrija o que a torna insegura (ou
+declare-a `unsafe fn` de propósito). Se é de uma biblioteca, envolva só a
+chamada em `unsafe { ... }`. A correção rápida do
 VS Code faz isso na linha.
 
 <a id="e-pure"></a>
@@ -71,7 +85,9 @@ VS Code faz isso na linha.
 chamar algo que não é `pure`.
 
 **Como corrigir:** tire o efeito da função (devolva o valor e imprima em quem
-chama) ou troque `pure` por `safe`.
+chama) ou apague o `pure` (a função passa a ser `safe`). A variante
+`pure não permite função com efeitos: f` aparece quando a função `pure` chama
+outra que imprime ou aloca.
 
 <a id="e-imutavel"></a>
 ## `vínculo imutável não pode ser reatribuído`

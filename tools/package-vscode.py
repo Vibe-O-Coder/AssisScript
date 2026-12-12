@@ -10,16 +10,6 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bin-dir", type=Path, default=root / "bin",
                     help="directory containing the candidate Windows and Linux compilers")
 args = parser.parse_args()
-# Mirror the release policy enforced by tools/verify-release.py: raw evidence
-# logs, nested archives, bytecode and build/historical folders stay out of the
-# VSIX. docs/ecossistema/evidencias/ holds hundreds of .log transcripts.
-EXCLUDED_SUFFIXES = {".7z", ".zip", ".tar", ".gz", ".vsix", ".log", ".tmp", ".pyc"}
-EXCLUDED_DIRS = {"build", "historical", "__pycache__", "node_modules", ".git"}
-
-def packaged(file, base):
-    relative = file.relative_to(base)
-    return (file.is_file() and file.suffix.lower() not in EXCLUDED_SUFFIXES
-            and not EXCLUDED_DIRS.intersection(relative.parts))
 compiler_names = ["assis", "assis.exe", "assis-linux-arm64", "assis-macos-x64", "assis-macos-arm64"]
 for name in compiler_names[:2]:
     source = args.bin_dir / name
@@ -32,6 +22,8 @@ output = root / "dist" / f"assisscript-{version}.vsix"
 output.parent.mkdir(exist_ok=True)
 
 
+# Mirror the release policy enforced by tools/verify-release.py: raw evidence
+# logs, nested archives, bytecode and build/historical folders stay out of the VSIX.
 def package_file(file, directory):
     excluded_parts = {"build", "historical", "__pycache__", "node_modules"}
     excluded_suffixes = {".7z", ".zip", ".vsix", ".tar", ".gz", ".log", ".tmp", ".pyc"}

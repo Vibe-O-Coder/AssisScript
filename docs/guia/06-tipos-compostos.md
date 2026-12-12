@@ -8,11 +8,10 @@ struct Pessoa {
     let altura: f64;
 }
 
-safe fn main(): int {
-    own p: Pessoa = new Pessoa(30, 1.75);
+fn main() {
+    own p = new Pessoa(30, 1.75);
     p.idade += 1;
     print(p.idade);
-    return 0;
 }
 ```
 
@@ -24,20 +23,19 @@ Um `struct` vive na memória dinâmica (heap), por isso usa `own`.
 ```assis
 value struct Cor { let r: int; let g: int; let b: int; }
 
-pure fn escurecer(c: Cor): Cor {
+fn escurecer(c: Cor): Cor {
     return new Cor(c.r / 2, c.g / 2, c.b / 2);
 }
 
-safe fn main(): int {
-    val vermelho: Cor = new Cor(255, 0, 0);
-    val escuro: Cor = escurecer(vermelho);
+fn main() {
+    val vermelho = new Cor(255, 0, 0);
+    val escuro = escurecer(vermelho);
     print(vermelho.r, escuro.r);
-    return 0;
 }
 ```
 
 `value struct` não aloca memória: é copiado inteiro a cada atribuição, como um
-`int`. Por isso não precisa de `own` e pode ser usado em `pure fn`. Use para
+`int`. Por isso não precisa de `own` e pode ser usado em funções `pure`. Use para
 dados pequenos (pontos, cores, medidas). Seus campos não mudam depois de criados.
 
 | | `struct` | `value struct` |
@@ -59,7 +57,7 @@ enum Forma {
     Vazio;
 }
 
-pure fn area(f: Forma): int {
+fn area(f: Forma): int {
     match (f) {
         Circulo(raio) { return 3 * raio * raio; }
         Retangulo(largura, altura) { return largura * altura; }
@@ -67,10 +65,9 @@ pure fn area(f: Forma): int {
     }
 }
 
-safe fn main(): int {
+fn main() {
     print(area(new Forma.Retangulo(3, 4)));
     print(area(new Forma.Vazio()));
-    return 0;
 }
 ```
 
@@ -89,11 +86,11 @@ dados e `match (move(x))` os consome. Veja
 class Conta {
     private let saldo: int;
 
-    fn init(borrow mut self, inicial: int): void {
+    fn init(borrow mut self, inicial: int) {
         self.saldo = inicial;
     }
 
-    fn depositar(borrow mut self, valor: int): void {
+    fn depositar(borrow mut self, valor: int) {
         self.saldo += valor;
     }
 
@@ -102,11 +99,10 @@ class Conta {
     }
 }
 
-safe fn main(): int {
-    own conta: Conta = new Conta(100);
+fn main() {
+    own conta = new Conta(100);
     conta.depositar(50);
     print(conta.consultar());
-    return 0;
 }
 ```
 
@@ -123,23 +119,22 @@ safe fn main(): int {
 ```assis
 class Animal {
     let patas: int;
-    fn init(borrow mut self, patas: int): void { self.patas = patas; }
+    fn init(borrow mut self, patas: int) { self.patas = patas; }
     fn som(borrow self): int { return 0; }
 }
 
 class Gato extends Animal {
-    fn init(borrow mut self): void { super.init(4); }
+    fn init(borrow mut self) { super.init(4); }
     fn som(borrow self): int { return 1; }
 }
 
-safe fn main(): int {
+fn main() {
     own bicho: Animal = new Gato();
     print(bicho.patas, bicho.som());
     if (bicho is Gato) {
-        borrow gato: Gato = bicho as Gato;
+        borrow gato = bicho as Gato;
         print(gato.som());
     }
-    return 0;
 }
 ```
 

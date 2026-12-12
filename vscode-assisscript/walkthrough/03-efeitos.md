@@ -1,21 +1,24 @@
 # safe, pure e unsafe
 
-Toda função diz o que pode fazer, e o compilador confere:
+O compilador descobre sozinho o que cada função faz:
 
-| Modificador | Pode | Não pode |
-|---|---|---|
-| `pure fn` | Calcular | Imprimir, ler arquivos, alocar memória |
-| `safe fn` | Efeitos verificados (print, arquivos, memória) | Chamar código legado fora de `unsafe { }` |
-| `fn` | Tudo, sem verificação | — |
+| Nível | A função... |
+|---|---|
+| `pure` | Só calcula: não imprime, não lê arquivos, não aloca memória. |
+| `safe` | Tem efeitos verificados (print, arquivos, memória com dono). |
+| `unsafe` | Faz operações manuais; só pode ser chamada dentro de `unsafe { }`. |
+
+Escrever `pure fn` ou `safe fn` transforma o nível numa promessa que o
+compilador cobra. Código de baixo nível é declarado com `unsafe fn`.
 
 ```assis
-pure fn dobro(x: int): int { return x * 2; }
+fn dobro(x: int): int { return x * 2; }
 
-safe fn main(): int {
+fn main() {
     print(dobro(21));
-    return 0;
 }
 ```
 
-Ao ler `pure fn`, você já sabe que a função não imprime nem altera nada.
+Ao ler `pure fn`, você já sabe que a função não imprime nem altera nada, e o
+compilador garante que continue assim.
 Mais no capítulo 4 do guia.

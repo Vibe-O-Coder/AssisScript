@@ -52,6 +52,10 @@ test('correções rápidas produzem o texto esperado', () => {
     assert.equal(apply(help.quickFixes('vínculo imutável não pode ser reatribuído: x', lines, 3)[0]), '    let x: int = 1;');
     assert.equal(apply(help.quickFixes('chamada legada em safe exige unsafe { ... }', lines, 4)[0]), '    unsafe { print(legado(1)); }');
     assert.deepEqual(help.quickFixes('condição deve ser bool', lines, 0), []);
+    const unsafeMain = help.quickFixes('--safe exige entrada declarada safe fn (padrão)', ['unsafe fn main() {'], 0)[0];
+    assert.equal('unsafe fn main() {'.slice(0, unsafeMain.start) + unsafeMain.text + 'unsafe fn main() {'.slice(unsafeMain.end), 'fn main() {');
+    assert.equal(help.explain('cru não é safe; causa em a.assis:1: safe exige own/borrow na assinatura').rule.id, 'e-nao-safe');
+    assert.equal(help.explain('pure não permite função com efeitos: imprime').rule.id, 'e-pure');
 });
 
 test('snippets têm descrição e o passo a passo aponta para arquivos existentes', () => {

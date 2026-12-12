@@ -51,16 +51,16 @@ SNIPPET_FRAGMENTS = {
 # Imports a snippet expects the file to already have.
 SNIPPET_PRELUDE = {"Result": 'import "std/errors.assis";\n'}
 PLACEHOLDER = re.compile(r"\$\{\d+:((?:[^{}]|\{[^{}]*\})*)\}|\$\{\d+\}|\$\d+")
-TOP_LEVEL = re.compile(r"^(?:public\s+|final\s+|pure\s+|safe\s+|value\s+)*(?:fn|struct|class|enum|const|namespace|import|extern|platform)\b", re.M)
+TOP_LEVEL = re.compile(r"^(?:public\s+|final\s+|pure\s+|safe\s+|unsafe\s+|value\s+)*(?:fn|struct|class|enum|const|namespace|import|extern|platform)\b", re.M)
 
 
 def program_for(code: str) -> str:
     if re.search(r"\bfn\s+main\s*\(", code):
         return code
     if TOP_LEVEL.search(code):
-        return code.rstrip() + "\n\nsafe fn main(): int { return 0; }\n"
+        return code.rstrip() + "\n\nfn main() { }\n"
     body = "\n".join("    " + line for line in code.splitlines())
-    return "safe fn main(): int {\n" + body + "\n    return 0;\n}\n"
+    return "fn main() {\n" + body + "\n}\n"
 
 
 def expand_snippet(body) -> str:

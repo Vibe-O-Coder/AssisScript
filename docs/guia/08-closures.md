@@ -7,25 +7,26 @@ criá-la.
 ## Lendo uma closure peça por peça
 
 ```assis
-safe fn main(): int {
-    val bonus: int = 10;
-    own somar_bonus: closure(int): int = closure [val bonus: int = bonus](x: int): int {
+fn main() {
+    val bonus = 10;
+    own somar_bonus = closure [val bonus: int = bonus](x: int): int {
         return x + bonus;
     };
     print(somar_bonus(5));
-    return 0;
 }
 ```
 
 A linha longa tem quatro partes:
 
 ```text
-own somar_bonus: closure(int): int  =  closure [val bonus: int = bonus]  (x: int): int  { return x + bonus; };
-└────── 1. variável e tipo ──────┘     └───── 2. capturas ──────────┘  └ 3. parâmetros ┘ └──── 4. corpo ────┘
+own somar_bonus  =  closure [val bonus: int = bonus]  (x: int): int  { return x + bonus; };
+└ 1. variável ─┘    └───── 2. capturas ──────────┘  └ 3. parâmetros ┘ └──── 4. corpo ────┘
 ```
 
-1. **Variável e tipo.** `closure(int): int` é "uma closure que recebe `int` e
-   devolve `int`". Closures são recursos, por isso a variável é `own`.
+1. **Variável.** Closures são recursos, por isso a variável é `own`. O tipo
+   (`closure(int): int`, "recebe `int` e devolve `int`") vem do valor; escreva-o
+   quando quiser, como em `own somar_bonus: closure(int): int = ...`. Ele é
+   obrigatório em parâmetros de função.
 2. **Capturas.** Entre `[ ]` ficam os dados que a closure leva. Cada captura
    tem nome, tipo e valor inicial: `val bonus: int = bonus` copia o `bonus` de
    fora para dentro. Não há captura automática: o que não está aqui não é
@@ -39,14 +40,13 @@ use o snippet `closure` do VS Code, que já insere essa estrutura.
 ## Sem capturas
 
 ```assis
-safe fn main(): int {
-    own dobrar: closure(int): int = closure [](x: int): int { return x * 2; };
+fn main() {
+    own dobrar = closure [](x: int): int { return x * 2; };
     print(dobrar(21));
-    return 0;
 }
 ```
 
-Se não precisa capturar nada, uma função `pure` comum costuma ser mais simples:
+Se não precisa capturar nada, uma função comum costuma ser mais simples:
 veja [funções como valores](04-funcoes-e-efeitos.md#funções-como-valores).
 
 ## Tipos de captura
@@ -60,14 +60,13 @@ veja [funções como valores](04-funcoes-e-efeitos.md#funções-como-valores).
 ## Passar uma closure para uma função
 
 ```assis
-safe fn aplicar(borrow f: closure(int): int, x: int): int {
+fn aplicar(borrow f: closure(int): int, x: int): int {
     return f(x);
 }
 
-safe fn main(): int {
-    own triplo: closure(int): int = closure [](x: int): int { return x * 3; };
+fn main() {
+    own triplo = closure [](x: int): int { return x * 3; };
     print(aplicar(triplo, 7));
-    return 0;
 }
 ```
 
@@ -77,13 +76,12 @@ safe fn main(): int {
 contadores e acumuladores:
 
 ```assis
-safe fn main(): int {
+fn main() {
     own contador: closure mut(): int = closure mut [own caixa: *int = alloc<int>(1)](): int {
         caixa[0] += 1;
         return caixa[0];
     };
     print(contador(), contador());
-    return 0;
 }
 ```
 

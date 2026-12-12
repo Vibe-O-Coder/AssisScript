@@ -5,7 +5,7 @@
 - **Erros explicados:** os erros mais comuns do compilador ganham uma linha
   "Como resolver" e um link (clique no código `A001`).
 - **Correções rápidas:** com o cursor sobre um erro, `Ctrl+.` oferece trocar
-  `let` por `own`, `val` por `let`, adicionar `safe` em `main` ou envolver uma
+  `let` por `own`, `val` por `let`, corrigir a declaração de `main` ou envolver uma
   chamada em `unsafe { }`.
 - **F12** vai à definição; `Ctrl+Shift+O` lista funções e classes.
 - **Guia offline:** comando **AssisScript: Abrir guia da linguagem**, ou

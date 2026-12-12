@@ -3,40 +3,55 @@
 ## Declarar uma função
 
 ```assis
-pure fn dobro(x: int): int {
+fn dobro(x: int): int {
     return x * 2;
 }
 
-safe fn somar(a: int, b: int): int {
-    return a + b;
+fn saudar() {
+    print("Olá!");
 }
 
-safe fn main(): int {
-    print(dobro(21), somar(1, 2));
-    return 0;
+fn main() {
+    saudar();
+    print(dobro(21));
 }
 ```
 
-A forma geral é `modificador fn nome(parametro: Tipo, ...): TipoDeRetorno { ... }`.
-Funções que não devolvem nada usam `: void` e `return;` (ou só terminam).
+A forma geral é `fn nome(parametro: Tipo, ...): TipoDeRetorno { ... }`.
+Parâmetros sempre têm tipo. Funções que não devolvem nada omitem o retorno
+(ou escrevem `: void`) e podem usar `return;` para sair antes.
 
 ## safe, pure e unsafe: o que a função pode fazer
 
-Cada função declara o tipo de **efeito** que pode ter. O compilador verifica
-essa promessa.
+Toda função tem um **nível de efeito**, e o compilador o descobre sozinho
+olhando o corpo:
 
-| Modificador | Pode | Não pode | Uso típico |
-|---|---|---|---|
-| `pure fn` | Calcular com os parâmetros | Imprimir, ler arquivos, alocar memória, usar ponteiros | Cálculos, regras de negócio, funções matemáticas |
-| `safe fn` | Imprimir, ler/escrever arquivos, alocar, tudo que o compilador consegue verificar | Chamar código sem garantias fora de `unsafe { }` | O programa em geral, incluindo `main` |
-| `fn` (sem modificador) | Tudo, sem verificação de memória | — | Código legado e integração com C |
+| Nível | A função... | Exemplo |
+|---|---|---|
+| `pure` | Só calcula com os parâmetros: não imprime, não lê arquivos, não aloca, não usa ponteiros. | `dobro` acima |
+| `safe` | Tem efeitos verificados: imprime, usa arquivos, aloca memória com dono. | `saudar` acima |
+| `unsafe` | Usa operações que o compilador não consegue verificar (memória manual, ponteiros crus, C). | Integração com bibliotecas C |
 
-Por que isso existe? Uma função `pure` sempre devolve o mesmo resultado para os
-mesmos argumentos, então é fácil de testar e o compilador pode otimizá-la. Uma
-função `safe` não corrompe memória. Assim, ao ler `pure fn calcular_imposto`,
-você já sabe que ela não imprime nem altera nada.
+Por que isso importa? Uma função `pure` sempre devolve o mesmo resultado para
+os mesmos argumentos, então é fácil de testar e o compilador pode otimizá-la.
+Uma função `safe` não corrompe memória. Passe o mouse sobre o nome de uma
+função no VS Code para ver a assinatura.
 
-`pure` chamando `print` é erro:
+### Escrever o nível como promessa
+
+Você pode escrever `pure` ou `safe` antes de `fn`. Aí o nível vira uma
+**promessa** que o compilador cobra: se alguém acrescentar um `print` numa
+função `pure`, a compilação falha naquele ponto, em vez de a função virar
+`safe` silenciosamente. Use em bibliotecas e em regras de negócio que precisam
+continuar puras.
+
+```assis
+pure fn area(largura: int, altura: int): int {
+    return largura * altura;
+}
+```
+
+Quebrar a promessa é erro:
 
 <!-- check: fail -->
 ```assis
@@ -50,70 +65,71 @@ O compilador responde `efeito não permitido em pure: print`.
 
 ### unsafe: a fronteira explícita
 
-Uma função sem modificador (código legado) só pode ser chamada a partir de
-`safe` dentro de um bloco `unsafe { }`. O bloco marca, de forma visível, o
-ponto em que as garantias dependem de você:
+Código que o compilador não consegue verificar é marcado com `unsafe fn`. Para
+chamá-lo, o código seguro usa um bloco `unsafe { }`, que mostra, de forma
+visível, o ponto em que as garantias dependem de você:
 
 ```assis
-fn legado(x: int): int { return x + 1; }
+unsafe fn legado(x: int): int { return x + 1; }
 
-safe fn main(): int {
+fn main() {
     unsafe {
         print(legado(41));
     }
-    return 0;
 }
 ```
 
 `unsafe` não desliga a checagem de tipos, privacidade nem `pure`; ele só
-permite chamar operações legadas. Mantenha esses blocos pequenos.
+permite operações manuais. Mantenha esses blocos pequenos.
+
+Se uma função sem marcador fizer algo inseguro sem perceber, quem a chama
+recebe um erro que aponta a causa: `cru não é safe; causa em arquivo:linha: ...`.
+Corrija a causa, declare `unsafe fn` ou chame dentro de `unsafe { }`.
 
 ## Parâmetros com dono ou emprestados
 
-Em funções `safe`, parâmetros que apontam para dados na memória (structs,
+Parâmetros que apontam para dados na memória (structs,
 classes, coleções, fatias) precisam dizer se a função **pega emprestado** ou
 **recebe a posse**:
 
 ```assis
-safe fn soma(borrow numeros: Array<int>): int {
-    let total: int = 0;
-    for (let i: int = 0; i < len(numeros); i++) { total += numeros[i]; }
+fn soma(borrow numeros: Array<int>): int {
+    let total = 0;
+    for (let i = 0; i < len(numeros); i++) { total += numeros[i]; }
     return total;
 }
 
-safe fn saudar(borrow nome: slice<byte>): void {
+fn saudar(borrow nome: slice<byte>) {
     print("Olá,", nome);
 }
 
-safe fn main(): int {
-    own lista: Array<int> = [1, 2, 3];
+fn main() {
+    own lista = [1, 2, 3];
     print(soma(lista));
     saudar("Hugo");
-    return 0;
 }
 ```
 
 Números e `bool` não precisam disso. O [capítulo 5](05-memoria.md) explica
 `own`, `borrow` e `move` em detalhes.
 
-> Texto como parâmetro em `safe` usa `borrow nome: slice<byte>`; um literal
+> Texto como parâmetro usa `borrow nome: slice<byte>`; um literal
 > `"Hugo"` é aceito ali automaticamente. Esta é uma das partes da sintaxe em
 > revisão (veja [Sintaxe em revisão](SINTAXE-EM-MUDANCA.md)).
 
 ## Funções como valores
 
-Funções podem ser guardadas em variáveis e passadas como argumento. O tipo
-repete o efeito: `pure fn(int): int` é "uma função pura que recebe `int` e
-devolve `int`".
+Funções podem ser guardadas em variáveis e passadas como argumento. No tipo de
+um parâmetro, o efeito é escrito: `pure fn(int): int` é "uma função pura que
+recebe `int` e devolve `int`".
 
 ```assis
-pure fn dobro(x: int): int { return x * 2; }
-pure fn aplicar(f: pure fn(int): int, x: int): int { return f(x); }
+fn dobro(x: int): int { return x * 2; }
+fn aplicar(f: pure fn(int): int, x: int): int { return f(x); }
 
-safe fn main(): int {
-    val f: pure fn(int): int = dobro;
+fn main() {
+    val f = dobro;
     print(aplicar(f, 5));
-    return 0;
 }
 ```
 
@@ -123,27 +139,27 @@ use uma [closure](08-closures.md).
 ## Generics
 
 Uma função genérica funciona para vários tipos. O parâmetro de tipo fica entre
-`< >` depois do nome. Na chamada, informe o tipo com `::<Tipo>`:
+`< >` depois do nome. Na chamada, o compilador deduz `T` pelos argumentos:
 
 ```assis
-pure fn primeiro<T>(a: T, b: T): T { return a; }
+fn primeiro<T>(a: T, b: T): T { return a; }
 
-safe fn main(): int {
-    print(primeiro::<int>(3, 7));
-    return 0;
+fn main() {
+    print(primeiro(3, 7));
 }
 ```
 
 O compilador gera uma versão especializada para cada tipo usado, sem custo em
-tempo de execução. Detalhes em [GENERICS.md](../GENERICS.md).
+tempo de execução. Quando não há argumento de onde deduzir o tipo, escreva-o
+explicitamente: `primeiro::<int>(3, 7)`. Detalhes em [GENERICS.md](../GENERICS.md).
 
 ## Recursão
 
-Funções podem chamar a si mesmas. Em `pure`, a recursão de cauda é otimizada
+Funções podem chamar a si mesmas. Em funções `pure`, a recursão de cauda é otimizada
 para um laço no modo otimizado.
 
 ```assis
-pure fn fatorial(n: int): int {
+fn fatorial(n: int): int {
     if (n < 2) { return 1; }
     return n * fatorial(n - 1);
 }

@@ -19,3 +19,13 @@
 - Textos do manifesto corrigidos ("Compilar e executar", "Arquivo de entrada").
 - O servidor LSP (`tools/assis-lsp.js`) também mostra as explicações de
   palavras-chave no hover.
+
+## Sintaxe com inferência (PR 26)
+
+- Guia, hover, passo a passo e snippets usam a sintaxe nova: tipos de
+  variáveis deduzidos, genéricos sem `::<...>`, `fn main()` sem retorno e
+  `safe`/`pure` deduzidos (escritos, viram promessa); `unsafe fn` para código
+  de baixo nível.
+- Novos snippets `safe`, `unsafefn`; `fn` e `test` não exigem marcador.
+- Erro "X não é safe; causa em ..." ganha explicação; a correção rápida de
+  `main` remove um `unsafe` explícito.

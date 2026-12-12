@@ -6,9 +6,8 @@ Toda a sintaxe atual (3.3.0-alpha.17) em uma página. Explicações no
 ## Programa
 
 ```assis
-safe fn main(): int {
+fn main() {
     print("olá");
-    return 0;
 }
 ```
 
@@ -17,14 +16,13 @@ safe fn main(): int {
 ```assis
 const MAXIMO: int = 100;
 
-safe fn main(): int {
-    let contador: int = 0;
-    val nome: text = "Ana";
+fn main() {
+    let contador = 0;
+    val nome = "Ana";
     contador += 1;
-    val real: f64 = f64(contador) * 1.5;
-    val pequeno: byte = byte(contador);
+    val real = f64(contador) * 1.5;
+    val pequeno = byte(contador);
     print(nome, contador, pequeno, real > 1.0, MAXIMO);
-    return 0;
 }
 ```
 
@@ -33,33 +31,31 @@ Tipos: `int i8 i16 i32 i64 byte u8 u16 u32 u64 f32 f64 bool text void`.
 ## Controle
 
 ```assis
-safe fn main(): int {
-    for (let i: int = 0; i < 3; i++) {
+fn main() {
+    for (let i = 0; i < 3; i++) {
         if (i == 1) { continue; }
         print(i);
     }
-    let n: int = 2;
+    let n = 2;
     while (n > 0) { n--; }
-    return 0;
 }
 ```
 
 ## Funções
 
 ```assis
-pure fn dobro(x: int): int { return x * 2; }
-safe fn mostrar(borrow lista: Array<int>): void { print(len(lista)); }
-safe fn limpar(borrow mut lista: Array<int>): void { lista.clear(); }
-pure fn primeiro<T>(a: T, b: T): T { return a; }
-fn legado(x: int): int { return x; }
+fn dobro(x: int): int { return x * 2; }
+fn mostrar(borrow lista: Array<int>) { print(len(lista)); }
+fn limpar(borrow mut lista: Array<int>) { lista.clear(); }
+fn primeiro<T>(a: T, b: T): T { return a; }
+unsafe fn legado(x: int): int { return x; }
 
-safe fn main(): int {
-    own lista: Array<int> = [1, 2];
+fn main() {
+    own lista = [1, 2];
     mostrar(lista);
     limpar(lista);
-    print(dobro(2), primeiro::<int>(1, 2));
+    print(dobro(2), primeiro(1, 2));
     unsafe { print(legado(3)); }
-    return 0;
 }
 ```
 
@@ -83,23 +79,22 @@ enum Forma { Circulo(int); Vazio; }
 
 class Conta {
     private let saldo: int;
-    fn init(borrow mut self, inicial: int): void { self.saldo = inicial; }
+    fn init(borrow mut self, inicial: int) { self.saldo = inicial; }
     fn consultar(borrow self): int { return self.saldo; }
 }
 
-pure fn area(f: Forma): int {
+fn area(f: Forma): int {
     match (f) {
         Circulo(r) { return 3 * r * r; }
         Vazio { return 0; }
     }
 }
 
-safe fn main(): int {
-    own p: Pessoa = new Pessoa(30);
-    val q: Ponto = new Ponto(1, 2);
-    own c: Conta = new Conta(10);
+fn main() {
+    own p = new Pessoa(30);
+    val q = new Ponto(1, 2);
+    own c = new Conta(10);
     print(p.idade, q.x, c.consultar(), area(new Forma.Circulo(2)));
-    return 0;
 }
 ```
 
@@ -111,30 +106,28 @@ Herança: `class Gato extends Animal`, `super.init(...)`, `obj is Tipo`,
 ```assis
 import "std/unicode.assis";
 
-safe fn main(): int {
-    own lista: Array<int> = [1, 2, 3];
+fn main() {
+    own lista = [1, 2, 3];
     lista.push(4);
-    own mapa: HashMap<int, int> = new HashMap<int, int>();
+    own mapa = new HashMap<int, int>();
     mapa.set(1, 10);
-    own s: unicode::String = new unicode::String();
+    own s = new unicode::String();
     assert(s.append("total: "));
     s.append_int(len(lista));
     print(s, mapa.get_or(2, 0));
     write("sem quebra", "\n");
-    return 0;
 }
 ```
 
 ## Closures
 
 ```assis
-safe fn main(): int {
-    val k: int = 3;
+fn main() {
+    val k = 3;
     own vezes: closure(int): int = closure [val k: int = k](x: int): int {
         return x * k;
     };
     print(vezes(5));
-    return 0;
 }
 ```
 
@@ -143,17 +136,16 @@ safe fn main(): int {
 ```assis
 import "std/errors.assis";
 
-pure fn dividir(a: int, b: int): Result<int, int> {
+fn dividir(a: int, b: int): Result<int, int> {
     if (b == 0) { return new Result<int, int>.Err(1); }
     return new Result<int, int>.Ok(a / b);
 }
 
-safe fn main(): int {
+fn main() {
     match (dividir(6, 3)) {
         Ok(v) { print(v); }
         Err(e) { print("erro", e); }
     }
-    return 0;
 }
 ```
 
@@ -161,7 +153,7 @@ safe fn main(): int {
 
 ```text
 namespace medidas;                    // primeira linha do arquivo de biblioteca
-public pure fn dobro(n: int): int {}  // exportado
+public fn dobro(n: int): int {}       // exportado
 import "medidas.assis";               // no consumidor
 medidas::dobro(21)                    // uso qualificado
 ```
@@ -169,7 +161,7 @@ medidas::dobro(21)                    // uso qualificado
 ## Testes
 
 ```assis
-safe fn test_soma(): bool { return 1 + 1 == 2; }
+fn test_soma(): bool { return 1 + 1 == 2; }
 ```
 
 `assis test arquivo.assis` roda as funções `test_...`.

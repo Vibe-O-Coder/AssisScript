@@ -3,15 +3,14 @@
 ## Array<T>: lista que cresce
 
 ```assis
-safe fn main(): int {
-    own numeros: Array<int> = [10, 20, 30];
+fn main() {
+    own numeros = [10, 20, 30];
     numeros.push(40);
     numeros[0] += 1;
     print("tamanho:", len(numeros), "último:", numeros.pop());
-    for (let i: int = 0; i < len(numeros); i++) {
+    for (let i = 0; i < len(numeros); i++) {
         print(numeros[i]);
     }
-    return 0;
 }
 ```
 
@@ -34,13 +33,12 @@ Passe listas para funções com `borrow` (só ler) ou `borrow mut` (alterar).
 ## HashMap<K, V>: dicionário
 
 ```assis
-safe fn main(): int {
-    own idade_por_id: HashMap<int, int> = new HashMap<int, int>();
+fn main() {
+    own idade_por_id = new HashMap<int, int>();
     idade_por_id.set(1, 30);
     idade_por_id.set(2, 25);
     print(idade_por_id.get(1));
     print(idade_por_id.get_or(9, 0));
-    return 0;
 }
 ```
 
@@ -55,7 +53,7 @@ Existem três formas de texto, cada uma para um uso:
 | Forma | O que é | Quando usar |
 |---|---|---|
 | `"literal"` / `text` | Texto fixo do programa | Mensagens e constantes. |
-| `slice<byte>` | Uma visão emprestada de bytes | Receber texto em funções `safe`. |
+| `slice<byte>` | Uma visão emprestada de bytes | Receber texto em funções. |
 | `unicode::String` | Texto que cresce e é dono da memória | Montar texto em tempo de execução. |
 
 ### Mostrar na tela
@@ -64,10 +62,9 @@ Existem três formas de texto, cada uma para um uso:
 - `write(a, b, c)` escreve tudo junto, sem espaço nem quebra.
 
 ```assis
-safe fn main(): int {
+fn main() {
     print("HP", 54, "/", 54);
     write("sem ", "separador", "\n");
-    return 0;
 }
 ```
 
@@ -76,12 +73,11 @@ safe fn main(): int {
 ```assis
 import "std/unicode.assis";
 
-safe fn main(): int {
-    own frase: unicode::String = new unicode::String();
+fn main() {
+    own frase = new unicode::String();
     assert(frase.append("Preço: R$ "));
     assert(frase.append_decimal(19.9, 2));
     print(frase);
-    return 0;
 }
 ```
 
@@ -92,17 +88,16 @@ com casas decimais. Interpolação (`"Olá {nome}"`) ainda não existe.
 ### Receber texto numa função
 
 ```assis
-safe fn contar_a(borrow texto: slice<byte>): int {
-    let total: int = 0;
-    for (let i: int = 0; i < len(texto); i++) {
+fn contar_a(borrow texto: slice<byte>): int {
+    let total = 0;
+    for (let i = 0; i < len(texto); i++) {
         if (texto[i] == 'a') { total++; }
     }
     return total;
 }
 
-safe fn main(): int {
+fn main() {
     print(contar_a("banana"));
-    return 0;
 }
 ```
 

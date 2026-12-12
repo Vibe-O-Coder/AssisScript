@@ -1,6 +1,6 @@
 # 5. Memória: own, borrow e move
 
-AssisScript não tem coletor de lixo e você não chama `free` em código `safe`.
+AssisScript não tem coletor de lixo e você não chama `free` em código seguro.
 Em vez disso, cada recurso na memória (struct, classe, coleção, buffer) tem
 **exatamente um dono**. Quando o dono sai de escopo, o recurso é liberado.
 
@@ -24,10 +24,9 @@ Pense num livro:
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn main(): int {
-    own p: Ponto = new Ponto(1, 2);
+fn main() {
+    own p = new Ponto(1, 2);
     print(p.x, p.y);
-    return 0;
 }
 ```
 
@@ -35,23 +34,22 @@ safe fn main(): int {
 `Ponto` é liberado. Isso vale para qualquer saída: `return`, `break`,
 `continue` ou fim do bloco.
 
-Em `safe`, recursos precisam de `own` ou `borrow`. Usar `let` para guardar um
-`new` é erro (`safe exige own/borrow`).
+Recursos precisam de `own` ou `borrow`. Usar `let` para guardar um `new` é
+erro (`safe exige own/borrow`); a correção rápida do VS Code troca `let` por `own`.
 
 ## borrow: emprestar para leitura
 
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn mostrar(borrow p: Ponto): void {
+fn mostrar(borrow p: Ponto) {
     print(p.x, p.y);
 }
 
-safe fn main(): int {
-    own p: Ponto = new Ponto(1, 2);
+fn main() {
+    own p = new Ponto(1, 2);
     mostrar(p);
     mostrar(p);
-    return 0;
 }
 ```
 
@@ -63,15 +61,14 @@ termina quando a função retorna, e `main` continua dona.
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn mover(borrow mut p: Ponto, dx: int): void {
+fn mover(borrow mut p: Ponto, dx: int) {
     p.x += dx;
 }
 
-safe fn main(): int {
-    own p: Ponto = new Ponto(1, 2);
+fn main() {
+    own p = new Ponto(1, 2);
     mover(p, 10);
     print(p.x);
-    return 0;
 }
 ```
 
@@ -84,15 +81,14 @@ alterem o mesmo dado ao mesmo tempo.
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn consumir(own p: Ponto): int {
+fn consumir(own p: Ponto): int {
     return p.x + p.y;
 }
 
-safe fn main(): int {
-    own a: Ponto = new Ponto(1, 2);
-    own b: Ponto = move(a);
+fn main() {
+    own a = new Ponto(1, 2);
+    own b = move(a);
     print(consumir(move(b)));
-    return 0;
 }
 ```
 
@@ -103,11 +99,10 @@ Depois de `move(a)`, `a` não pode mais ser usado. Tentar usar dá
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn main(): int {
+fn main() {
     own a: Ponto = new Ponto(1, 2);
     own b: Ponto = move(a);
     print(a.x);
-    return 0;
 }
 ```
 
@@ -118,14 +113,13 @@ Quem cria um recurso dentro de uma função e o devolve usa `own` no retorno:
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn origem(): own Ponto {
+fn origem(): own Ponto {
     return new Ponto(0, 0);
 }
 
-safe fn main(): int {
-    own p: Ponto = origem();
+fn main() {
+    own p = origem();
     print(p.x);
-    return 0;
 }
 ```
 
@@ -138,15 +132,14 @@ cedo, coloque-o num bloco `{ }`:
 ```assis
 struct Ponto { let x: int; let y: int; }
 
-safe fn main(): int {
-    own p: Ponto = new Ponto(1, 2);
+fn main() {
+    own p = new Ponto(1, 2);
     {
-        borrow leitura: Ponto = p;
+        borrow leitura = p;
         print(leitura.x);
     }
-    own outro: Ponto = move(p);
+    own outro = move(p);
     print(outro.y);
-    return 0;
 }
 ```
 
@@ -162,11 +155,11 @@ enums sem recursos. Para eles use `let`, `val` ou parâmetros comuns.
 
 | Você quer... | Escreva |
 |---|---|
-| Criar e ser dono | `own x: Tipo = new Tipo(...);` |
-| Só ler numa função | `safe fn f(borrow x: Tipo)` |
-| Alterar numa função | `safe fn f(borrow mut x: Tipo)` |
-| Entregar para sempre | `f(move(x))` com `safe fn f(own x: Tipo)` |
-| Devolver um recurso novo | `safe fn criar(): own Tipo` |
+| Criar e ser dono | `own x = new Tipo(...);` |
+| Só ler numa função | `fn f(borrow x: Tipo)` |
+| Alterar numa função | `fn f(borrow mut x: Tipo)` |
+| Entregar para sempre | `f(move(x))` com `fn f(own x: Tipo)` |
+| Devolver um recurso novo | `fn criar(): own Tipo` |
 
 > As palavras `own`/`borrow`/`borrow mut` em toda declaração são uma das
 > partes da sintaxe em revisão; o objetivo é o compilador deduzir os casos

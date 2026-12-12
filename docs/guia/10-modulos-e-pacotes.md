@@ -8,17 +8,16 @@ começam com `std/` vêm da biblioteca padrão:
 ```assis
 import "std/algorithms.assis";
 
-safe fn main(): int {
-    own valores: Array<int> = [3, 1, 2];
+fn main() {
+    own valores = [3, 1, 2];
     sort(valores);
     print(valores[0], valores[1], valores[2]);
-    return 0;
 }
 ```
 
 > Alguns módulos antigos (`std/math`, `std/memory`, `std/csv`, `std/encoding`,
-> `std/random` e parte de `std/strings`) ainda declaram funções sem `safe`/`pure`.
-> Chamá-las a partir de `safe` exige `unsafe { }`. O hover do VS Code mostra a
+> `std/random` e parte de `std/strings`) ainda têm funções que o compilador não considera seguras.
+> Chamá-las exige `unsafe { }`; o erro aponta a causa. O hover do VS Code mostra a
 > assinatura completa, então dá para conferir antes de usar.
 
 A lista de módulos padrão está em [BIBLIOTECAS.md](../BIBLIOTECAS.md) e cada
@@ -36,8 +35,8 @@ arquivo, exceto o que for marcado com `public`.
 ```assis
 namespace medidas;
 
-pure fn interno(n: int): int { return n * 2; }
-public pure fn dobro(n: int): int { return interno(n); }
+fn interno(n: int): int { return n * 2; }
+public fn dobro(n: int): int { return interno(n); }
 public const VERSAO: int = 1;
 ```
 
@@ -46,9 +45,8 @@ public const VERSAO: int = 1;
 ```assis
 import "medidas.assis";
 
-safe fn main(): int {
+fn main() {
     print(medidas::dobro(21), medidas::VERSAO);
-    return 0;
 }
 ```
 

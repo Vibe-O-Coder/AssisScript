@@ -3,8 +3,8 @@
 ## if / else
 
 ```assis
-safe fn main(): int {
-    val nota: int = 7;
+fn main() {
+    val nota = 7;
     if (nota >= 9) {
         print("ótimo");
     } else if (nota >= 6) {
@@ -12,7 +12,6 @@ safe fn main(): int {
     } else {
         print("reprovado");
     }
-    return 0;
 }
 ```
 
@@ -23,13 +22,12 @@ Parênteses na condição e chaves no corpo são obrigatórios, mesmo para uma l
 Repete enquanto a condição for verdadeira:
 
 ```assis
-safe fn main(): int {
-    let n: int = 3;
+fn main() {
+    let n = 3;
     while (n > 0) {
         print("faltam", n);
         n--;
     }
-    return 0;
 }
 ```
 
@@ -38,13 +36,12 @@ safe fn main(): int {
 O `for` tem três partes, como em C: início, condição e passo.
 
 ```assis
-safe fn main(): int {
-    for (let i: int = 0; i < 5; i++) {
+fn main() {
+    for (let i = 0; i < 5; i++) {
         if (i == 1) { continue; }
         if (i == 4) { break; }
         print("volta", i);
     }
-    return 0;
 }
 ```
 

@@ -18,22 +18,31 @@ Detalhes e opções estão em [INSTALACAO.md](../INSTALACAO.md).
 Crie `ola.assis`:
 
 ```assis
-safe fn main(): int {
+fn main() {
     print("Olá, AssisScript!");
-    return 0;
 }
 ```
 
 Linha por linha:
 
-- `safe fn main(): int` declara a função de entrada. `fn` abre uma função,
-  `main` é o nome obrigatório da entrada e `: int` é o tipo de retorno.
-- `safe` diz que a função só usa operações que o compilador consegue verificar
-  (memória, tipos e efeitos). A entrada precisa ser `safe` por padrão. O
-  [capítulo 4](04-funcoes-e-efeitos.md) explica o porquê.
+- `fn main()` declara a função de entrada. `fn` abre uma função e `main` é o
+  nome obrigatório da entrada.
 - `print(...)` escreve na tela e pula linha.
-- `return 0;` devolve o código de saída do programa. Zero significa sucesso.
 - Toda instrução termina com `;` e todo bloco usa `{ }`.
+
+O compilador confere sozinho que `main` só usa operações seguras (memória,
+tipos e efeitos verificados). O [capítulo 4](04-funcoes-e-efeitos.md) explica
+como isso funciona.
+
+Para devolver um código de saída ao sistema (útil em scripts), declare o
+retorno `int`. Zero significa sucesso:
+
+```assis
+fn main(): int {
+    print("terminou bem");
+    return 0;
+}
+```
 
 Rode:
 

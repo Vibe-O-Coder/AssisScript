@@ -21,16 +21,24 @@ documentação e a extensão quando a mudança entrar no compilador.
 Se uma mensagem de erro do compilador mudar de texto, atualize o padrão
 correspondente em `diagnostics.json` e a seção de [Erros comuns](ERROS-COMUNS.md).
 
+## Já mudou
+
+| Mudança | Desde | Onde foi refletida |
+|---|---|---|
+| Tipo de `let`/`val`/`own`/`borrow` deduzido do valor inicial | PR 26 | Todo o guia, `guide.json`, snippets |
+| Argumentos genéricos deduzidos (`primeiro(3, 7)` em vez de `primeiro::<int>(3, 7)`) | PR 26 | Cap. 4, snippets |
+| `safe`/`pure` deduzidos; marcador escrito vira promessa; `unsafe fn` para baixo nível | PR 26 | Cap. 1, 4; `guide.json` (`fn`, `safe`, `pure`, `unsafe`); erro `e-nao-safe` |
+| `fn main() { }` sem retorno; `: void` opcional | PR 26 | Todo o guia, snippets |
+
 ## Pontos em revisão
 
 | Tema | Hoje | Onde aparece |
 |---|---|---|
-| `own`/`borrow` em toda declaração | `own p: Ponto = new Ponto(...)`, `borrow p: Ponto` em todo parâmetro de recurso | Cap. 4, 5, 6, 7; `guide.json` (`own`, `borrow`, `mut`, `move`); snippets `classe`, `struct`, `fn`. |
+| `own`/`borrow` em parâmetros e variáveis | `borrow p: Ponto` em todo parâmetro de recurso; `own` ao criar | Cap. 4, 5, 6, 7; `guide.json` (`own`, `borrow`, `mut`, `move`); snippets `fnborrow`, `fnmut`, `own`. |
 | `borrow self` / `borrow mut self` em métodos | Obrigatório em todo método de classe | Cap. 6; `guide.json` (`self`, `class`, `init`); snippets de classe. |
-| `safe` obrigatório | `safe fn main` e `safe` em toda função com efeitos | Cap. 1, 4; `guide.json` (`safe`, `main`); snippet `main`; erro `e-safe-main`. |
-| `pure` | Explícito em funções sem efeitos | Cap. 4; `guide.json` (`pure`). |
-| Closures | `own f: closure(int): int = closure [val k: int = k](x: int): int { ... };` | Cap. 8; `guide.json` (`closure`); snippets `closure`, `closuremut`. |
-| Texto em parâmetros `safe` | `borrow nome: slice<byte>` | Cap. 4, 7; `guide.json` (`text`, `slice`). |
-| Stdlib legada | `std/math`, `std/memory`, `std/csv`, `std/encoding`, `std/random` sem `safe`/`pure` | Cap. 10. |
+| Closures | `closure [val k: int = k](x: int): int { ... }` com capturas explícitas | Cap. 8; `guide.json` (`closure`); snippets `closure`, `closuremut`. |
+| Empréstimos até o fim do bloco | Bloco `{ }` para encerrar um `borrow` antes de `move` | Cap. 5 ("Empréstimos e blocos"); erro `e-borrow-ativo`. |
+| Texto em parâmetros | `borrow nome: slice<byte>` | Cap. 4, 7; `guide.json` (`text`, `slice`). |
+| Stdlib legada | `std/math`, `std/memory`, `std/csv`, `std/encoding`, `std/random` com funções inseguras | Cap. 10. |
 
-Quando um ponto mudar, atualize a linha da tabela (ou remova-a) no mesmo PR.
+Quando um ponto mudar, mova a linha para "Já mudou" no mesmo PR.
