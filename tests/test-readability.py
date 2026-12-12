@@ -99,6 +99,20 @@ class Readability(unittest.TestCase):
         self.accepted('fn clear(list: Array<int>) { list.clear(); } fn add(mut list: Array<int>, v: int) { list.push(v); }'
                       'fn main() { let xs = [1, 2]; clear(xs); add(xs, 7); print(len(xs), xs[0]); }', '1 7\n')
 
+    def test_inferred_borrows_end_at_last_use(self):
+        self.accepted('struct P { let x: int; } fn main() { let p = new P(10); let r = p; print(r.x); p.x += 1;'
+                      ' let d = move(p); print(d.x); }', '10\n11\n')
+        self.rejected('struct P { let x: int; } fn main() { let p = new P(1); let r = p; p.x += 1; print(r.x); }', 'borrow ativo')
+        self.rejected('struct P { let x: int; } fn main() { let p = new P(1); let r = p; let s = r; p.x = 2; print(s.x); }', 'borrow ativo')
+        # Explicit borrow keeps the loan until the end of the block.
+        self.rejected('struct P { let x: int; } fn main() { let p = new P(1); borrow r: P = p; print(r.x); p.x = 2; }', 'borrow ativo')
+        self.accepted('fn main() { own data: *int = alloc<int>(1); data[0] = 4; let f = move (): int => data[0]; print(f()); }', '4\n')
+
+    def test_arrow_closure_types(self):
+        self.accepted('fn apply(f: (int) -> int, v: int): int { return f(v); }'
+                      'fn twice(f: (int) -> int): (int) -> int { return move x => f(f(x)); }'
+                      'fn main() { val k = 3; print(apply(x => x + k, 1)); let g = twice(x => x + k); print(g(1)); }', '4\n7\n')
+
     def test_main_without_return_type(self):
         self.accepted('fn main() { print("Assis, mundo."); let x = 40; print("Resposta:", x + 2); }',
                       'Assis, mundo.\nResposta: 42\n')

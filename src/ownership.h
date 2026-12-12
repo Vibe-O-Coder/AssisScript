@@ -210,6 +210,32 @@ static void memory_expr(Node *n){
 }
 static bool *memory_snapshot(void){bool *s=mem((size_t)memory_places.n);for(int i=0;i<memory_places.n;i++)s[i]=((Var*)memory_places.v[i])->moved;return s;}
 static void memory_restore(bool *s){for(int i=0;i<memory_places.n;i++)((Var*)memory_places.v[i])->moved=s[i];}
+/* Borrows end at their last use (alpha.18) for bindings whose mode was inferred
+ * (`let r = dono`, `let f = x => ...`, closures passed straight to a borrow
+ * parameter): the loan is released after the last statement of the block that
+ * mentions the binding, unless a live binding still derives from it. Explicit
+ * `borrow x: T = ...` keeps its loan until the end of the block, as before. */
+static bool memory_mentions(Node *n,Var *v){
+    if(!n)return false;
+    if(n->kind==N_NAME&&n->var==v)return true;
+    if(memory_mentions(n->a,v)||memory_mentions(n->b,v)||memory_mentions(n->c,v)||memory_mentions(n->step,v))return true;
+    for(int i=0;i<n->items.n;i++)if(memory_mentions(n->items.v[i],v))return true;
+    return false;
+}
+static void memory_release(Var *v){
+    if(v->loan_released)return;v->loan_released=true;
+    if(v->root){if(v->ownership==2)v->root->shared--;if(v->ownership==3)v->root->exclusive=false;}
+    for(int j=0;j<v->capture_roots.n;j++)((Var*)v->capture_roots.v[j])->shared--;
+}
+static void memory_release_unused(Node *block,int next,int scope_start){
+    for(int k=memory_scope.n-1;k>=scope_start;k--){
+        Var *v=memory_scope.v[k];if(!v->last_use||v->loan_released||(!v->root&&!v->capture_roots.n))continue;
+        bool used=false;
+        for(int j=next;j<block->items.n&&!used;j++)used=memory_mentions(block->items.v[j],v);
+        for(int d=scope_start;d<memory_scope.n&&!used;d++){Var *w=memory_scope.v[d];if(w!=v&&!w->loan_released&&w->root==v)used=true;}
+        if(!used)memory_release(v);
+    }
+}
 static int memory_stmt(Node *n){
     int flow=FLOW_NORMAL;
     switch(n->kind){
@@ -219,12 +245,13 @@ static int memory_stmt(Node *n){
         for(int i=0;i<n->items.n;i++){
             bool *dead=(flow&FLOW_NORMAL)?NULL:memory_snapshot();int f=memory_stmt(n->items.v[i]);
             if(dead){memory_restore(dead);free(dead);}else flow=(flow&~FLOW_NORMAL)|f;
+            if(!dead)memory_release_unused(n,i+1,old);
         }
-        for(int i=memory_scope.n-1;i>=old;i--){Var *v=memory_scope.v[i];if(v->root){if(v->ownership==2)v->root->shared--;if(v->ownership==3)v->root->exclusive=false;}for(int j=0;j<v->capture_roots.n;j++)((Var*)v->capture_roots.v[j])->shared--;}
+        for(int i=memory_scope.n-1;i>=old;i--)memory_release(memory_scope.v[i]);
         memory_scope.n=old;break;
     }
     case N_LET:{
-        Var *v=n->var;v->loop=memory_loop;v->moved=false;
+        Var *v=n->var;v->loop=memory_loop;v->moved=false;v->loan_released=false;
         if(slice_type(v->ty)&&v->ownership<2)error(n->t,"slice exige vínculo borrow");
         if(v->ownership==1){
             Node *previous=borrow_capture_initializer;borrow_capture_initializer=n->a;memory_take(n->a);borrow_capture_initializer=previous;
