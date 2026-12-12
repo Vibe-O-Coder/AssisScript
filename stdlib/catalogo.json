@@ -574,6 +574,13 @@
       "doc": "BIBLIOTECA-list.md",
       "description": "Operações em Array<T>: ordenar, buscar, contar, somar, inverter e remover repetidos.",
       "dependencies": []
+    },
+    {
+      "name": "fs",
+      "required": false,
+      "doc": "BIBLIOTECA-fs.md",
+      "description": "Arquivos em código safe: ler texto inteiro, gravar, acrescentar, apagar e renomear.",
+      "dependencies": ["unicode"]
     }
   ]
 }

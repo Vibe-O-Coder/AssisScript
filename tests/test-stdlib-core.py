@@ -155,6 +155,22 @@ class StdlibCore(unittest.TestCase):
                       '1 4 2 28 3 2\n1 3 3 9 true 4 -1\n9 1\n5 5\n9\n-1 -1\n0 true\n')
 
 
+    def test_fs_text_files(self):
+        folder = self.temp / 'fs'
+        folder.mkdir(exist_ok=True)
+        (folder / 'big.txt').write_text('aé✓😀' * 30001, encoding='utf-8')
+        (folder / 'bad.txt').write_bytes(b'abc\xff')
+        root = str(folder).replace('\\', '/')
+        self.accepted('import "std/fs.assis";\nimport "std/unicode.assis";\n'
+                      f'fn main() {{ val caminho = "{root}/saida.txt"; val outro = "{root}/saida2.txt";'
+                      ' print(fs::write_text(caminho, "olá\\n"), fs::append_text(caminho, "mundo ✓\\n"), fs::exists(caminho));'
+                      ' let s = new unicode::String(); print(fs::read_text(caminho, s), s.size()); print(s);'
+                      ' print(fs::rename(caminho, outro), fs::exists(caminho), fs::remove(outro), fs::exists(outro));'
+                      f' print(fs::read_text("{root}/nao-existe.txt", s), fs::error() > 0);'
+                      f' print(fs::read_text("{root}/big.txt", s), s.size(), fs::read_text("{root}/bad.txt", s)); }}',
+                      'true true true\ntrue 15\nolá\nmundo ✓\n\ntrue false true false\nfalse true\ntrue 300010 false\n')
+
+
 if __name__ == '__main__':
     program = unittest.main(exit=False, verbosity=2)
     print(f'ASSIS stdlib core: {base.INVOCATIONS} invocações; {base.COMPILER}')
