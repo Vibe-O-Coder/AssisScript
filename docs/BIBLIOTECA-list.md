@@ -17,8 +17,8 @@ fn main() {
 
 | Função | Resultado |
 |---|---|
-| `sort(xs)` | Ordem crescente, no lugar. Heapsort O(n log n), não estável. |
-| `sort_by(xs, less)` | Ordem dada por `less(a, b)` ("a vem antes de b"). |
+| `sort(xs)` | Ordem crescente, no lugar. Introsort (quicksort + heapsort + inserção): O(n log n) no pior caso, sem memória extra, não estável. 1 milhão de `int` em ~70 ms. |
+| `sort_by(xs, less)` | Ordem dada por `less(a, b)` ("a vem antes de b"); `less` deve ser estrita (`less(a, a)` falso). |
 | `index_of(xs, v)` / `last_index_of(xs, v)` | Índice ou -1. |
 | `count(xs, v)` | Ocorrências. |
 | `binary_search(xs, v)` | Índice em lista crescente, ou -1. O(log n). |

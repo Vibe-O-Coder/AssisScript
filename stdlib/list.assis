@@ -60,44 +60,116 @@ public safe fn is_sorted<T>(borrow xs: Array<T>): bool {
     return true;
 }
 
-safe fn sift<T>(borrow mut xs: Array<T>, root: int, size: int): void {
+// Introsort: quicksort com mediana de três, heapsort quando a recursão fica
+// funda demais (pior caso O(n log n)) e inserção em trechos pequenos.
+// Cada algoritmo existe em duas versões: com < (sort) e com closure (sort_by).
+
+safe fn swap<T>(borrow mut xs: Array<T>, i: int, j: int): void { val tmp = xs[i]; xs[i] = xs[j]; xs[j] = tmp; }
+
+safe fn insertion<T>(borrow mut xs: Array<T>, low: int, high: int): void {
+    for (i in low + 1..high) {
+        val value = xs[i];
+        let j = i;
+        while (j > low && value < xs[j - 1]) { xs[j] = xs[j - 1]; j--; }
+        xs[j] = value;
+    }
+}
+safe fn sift<T>(borrow mut xs: Array<T>, base: int, root: int, size: int): void {
     let r = root;
     while (r * 2 + 1 < size) {
         let child = r * 2 + 1;
-        if (child + 1 < size && xs[child] < xs[child + 1]) { child += 1; }
-        if (!(xs[r] < xs[child])) { return; }
-        val previous = xs[r]; xs[r] = xs[child]; xs[child] = previous; r = child;
+        if (child + 1 < size && xs[base + child] < xs[base + child + 1]) { child += 1; }
+        if (!(xs[base + r] < xs[base + child])) { return; }
+        swap(xs, base + r, base + child); r = child;
     }
 }
-
-/// Ordena em ordem crescente, no lugar. Heapsort: O(n log n), sem memória extra,
-/// não estável (iguais podem trocar de ordem).
-public safe fn sort<T>(borrow mut xs: Array<T>): void {
-    val size = len(xs);
+safe fn heap_range<T>(borrow mut xs: Array<T>, low: int, high: int): void {
+    val size = high - low;
     let root = size / 2;
-    while (root > 0) { root--; sift(xs, root, size); }
+    while (root > 0) { root--; sift(xs, low, root, size); }
     let end = size;
-    while (end > 1) { end--; val first = xs[0]; xs[0] = xs[end]; xs[end] = first; sift(xs, 0, end); }
+    while (end > 1) { end--; swap(xs, low, low + end); sift(xs, low, 0, end); }
 }
+safe fn intro<T>(borrow mut xs: Array<T>, low: int, high: int, depth: int): void {
+    let lo = low; let hi = high; let budget = depth;
+    while (hi - lo > 16) {
+        if (budget == 0) { heap_range(xs, lo, hi); return; }
+        budget--;
+        val mid = lo + (hi - lo) / 2;
+        if (xs[mid] < xs[lo]) { swap(xs, mid, lo); }
+        if (xs[hi - 1] < xs[lo]) { swap(xs, hi - 1, lo); }
+        if (xs[hi - 1] < xs[mid]) { swap(xs, hi - 1, mid); }
+        val pivot = xs[mid];
+        let i = lo; let j = hi - 1;
+        while (i <= j) {
+            while (xs[i] < pivot) { i++; }
+            while (pivot < xs[j]) { j--; }
+            if (i <= j) { swap(xs, i, j); i++; j--; }
+        }
+        // Recursão no lado menor, laço no maior: pilha O(log n).
+        if (j - lo < hi - i) { intro(xs, lo, j + 1, budget); lo = i; }
+        else { intro(xs, i, hi, budget); hi = j + 1; }
+    }
+    insertion(xs, lo, hi);
+}
+safe fn depth_limit(n: int): int { let d = 0; let m = n; while (m > 1) { m = m / 2; d++; } return 2 * d; }
 
-safe fn sift_by<T>(borrow mut xs: Array<T>, root: int, size: int, borrow less: closure(T, T): bool): void {
+/// Ordena em ordem crescente, no lugar. Introsort: O(n log n) no pior caso,
+/// sem memória extra, não estável (iguais podem trocar de ordem).
+public safe fn sort<T>(borrow mut xs: Array<T>): void { val n = len(xs); intro(xs, 0, n, depth_limit(n)); }
+
+safe fn insertion_by<T>(borrow mut xs: Array<T>, low: int, high: int, borrow less: closure(T, T): bool): void {
+    for (i in low + 1..high) {
+        val value = xs[i];
+        let j = i;
+        while (j > low && less(value, xs[j - 1])) { xs[j] = xs[j - 1]; j--; }
+        xs[j] = value;
+    }
+}
+safe fn sift_by<T>(borrow mut xs: Array<T>, base: int, root: int, size: int, borrow less: closure(T, T): bool): void {
     let r = root;
     while (r * 2 + 1 < size) {
         let child = r * 2 + 1;
-        if (child + 1 < size && less(xs[child], xs[child + 1])) { child += 1; }
-        if (!less(xs[r], xs[child])) { return; }
-        val previous = xs[r]; xs[r] = xs[child]; xs[child] = previous; r = child;
+        if (child + 1 < size && less(xs[base + child], xs[base + child + 1])) { child += 1; }
+        if (!less(xs[base + r], xs[base + child])) { return; }
+        swap(xs, base + r, base + child); r = child;
     }
 }
+safe fn heap_range_by<T>(borrow mut xs: Array<T>, low: int, high: int, borrow less: closure(T, T): bool): void {
+    val size = high - low;
+    let root = size / 2;
+    while (root > 0) { root--; sift_by(xs, low, root, size, less); }
+    let end = size;
+    while (end > 1) { end--; swap(xs, low, low + end); sift_by(xs, low, 0, end, less); }
+}
+safe fn intro_by<T>(borrow mut xs: Array<T>, low: int, high: int, depth: int, borrow less: closure(T, T): bool): void {
+    let lo = low; let hi = high; let budget = depth;
+    while (hi - lo > 16) {
+        if (budget == 0) { heap_range_by(xs, lo, hi, less); return; }
+        budget--;
+        val mid = lo + (hi - lo) / 2;
+        if (less(xs[mid], xs[lo])) { swap(xs, mid, lo); }
+        if (less(xs[hi - 1], xs[lo])) { swap(xs, hi - 1, lo); }
+        if (less(xs[hi - 1], xs[mid])) { swap(xs, hi - 1, mid); }
+        val pivot = xs[mid];
+        let i = lo; let j = hi - 1;
+        while (i <= j) {
+            while (less(xs[i], pivot)) { i++; }
+            while (less(pivot, xs[j])) { j--; }
+            if (i <= j) { swap(xs, i, j); i++; j--; }
+        }
+        if (j - lo < hi - i) { intro_by(xs, lo, j + 1, budget, less); lo = i; }
+        else { intro_by(xs, i, hi, budget, less); hi = j + 1; }
+    }
+    insertion_by(xs, lo, hi, less);
+}
 
-/// Ordena no lugar pela ordem de less(a, b) ("a vem antes de b").
+/// Ordena no lugar pela ordem de less(a, b) ("a vem antes de b"). less precisa
+/// ser uma ordem estrita (less(a, a) == false). Introsort, não estável.
 /// Ex.: list::sort_by(xs, (a, b) => a > b) ordena em ordem decrescente.
 public safe fn sort_by<T>(borrow mut xs: Array<T>, borrow less: closure(T, T): bool): void {
-    val size = len(xs);
-    let root = size / 2;
-    while (root > 0) { root--; sift_by(xs, root, size, less); }
-    let end = size;
-    while (end > 1) { end--; val first = xs[0]; xs[0] = xs[end]; xs[end] = first; sift_by(xs, 0, end, less); }
+    val n = len(xs);
+    intro_by(xs, 0, n, depth_limit(n), less);
 }
 
 /// Índice de value numa lista crescente, ou -1. O(log n).
