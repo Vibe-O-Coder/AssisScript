@@ -10,6 +10,16 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bin-dir", type=Path, default=root / "bin",
                     help="directory containing the candidate Windows and Linux compilers")
 args = parser.parse_args()
+# Mirror the release policy enforced by tools/verify-release.py: raw evidence
+# logs, nested archives, bytecode and build/historical folders stay out of the
+# VSIX. docs/ecossistema/evidencias/ holds hundreds of .log transcripts.
+EXCLUDED_SUFFIXES = {".7z", ".zip", ".tar", ".gz", ".vsix", ".log", ".tmp", ".pyc"}
+EXCLUDED_DIRS = {"build", "historical", "__pycache__", "node_modules", ".git"}
+
+def packaged(file, base):
+    relative = file.relative_to(base)
+    return (file.is_file() and file.suffix.lower() not in EXCLUDED_SUFFIXES
+            and not EXCLUDED_DIRS.intersection(relative.parts))
 compiler_names = ["assis", "assis.exe", "assis-linux-arm64", "assis-macos-x64", "assis-macos-arm64"]
 for name in compiler_names[:2]:
     source = args.bin_dir / name
@@ -34,7 +44,7 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     archive.writestr("extension.vsixmanifest", manifest)
     archive.writestr("[Content_Types].xml", content_types)
     for file in sorted(extension.rglob("*")):
-        if file.is_file() and "test" not in file.relative_to(extension).parts:
+        if packaged(file, extension) and "test" not in file.relative_to(extension).parts:
             archive.write(file, "extension/" + file.relative_to(extension).as_posix())
     for name in compiler_names:
         source = args.bin_dir / name
@@ -49,7 +59,7 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         if file.is_file():
             archive.write(file, "extension/stdlib/" + file.name)
     for file in sorted((root / "docs").rglob("*")):
-        if file.is_file():
+        if packaged(file, root / "docs"):
             archive.write(file, "extension/docs/" + file.relative_to(root/'docs').as_posix())
     for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.en.md', 'README.pt-BR.md', 'README.es.md']:
         archive.write(root/name, 'extension/'+name)
