@@ -122,6 +122,27 @@ fn main() {
 }
 ```
 
+```assis
+import "std/collections.assis";
+import "std/hash.assis";
+import "std/codec.assis";
+import "std/date.assis";
+
+fn main() {
+    own nomes = new collections::StringMap<int>();
+    nomes.set("ana", 30);
+    own fila = new collections::Deque<int>();
+    fila.push_back(1);
+    own h = hash::sha256("abc");
+    own hex = codec::hex_encode(h.as_slice());
+    own agora = date::iso(date::now_utc());
+    print(nomes.get("ana"), fila.pop_front(), hex, agora);
+}
+```
+
+Mais: `std/binary` (bytes), `std/path` (caminhos), `std/str` (texto sem
+alocar), `std/random` (sorteio).
+
 ## Closures
 
 ```assis

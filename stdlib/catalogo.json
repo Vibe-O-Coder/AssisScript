@@ -68,7 +68,7 @@
     },
     {
       "name": "parse",
-      "required": false,
+      "required": true,
       "doc": "BIBLIOTECA-parse.md",
       "description": "Parsers de escalares e UTF-8 sobre fatias gerenciadas.",
       "dependencies": [
@@ -114,7 +114,7 @@
     },
     {
       "name": "unicode",
-      "required": false,
+      "required": true,
       "doc": "BIBLIOTECA-unicode.md",
       "description": "Texto UTF-8 gerenciado com NUL, fatias e erros recuperáveis.",
       "dependencies": []
@@ -553,6 +553,58 @@
       "doc": "BIBLIOTECA-str.md",
       "description": "Texto em código safe: comparar, buscar, recortar e dividir slice<byte>.",
       "dependencies": []
+    },
+    {
+      "name": "binary",
+      "required": true,
+      "doc": "BIBLIOTECA-binary.md",
+      "description": "Bytes com dono (Buffer) e inteiros big/little endian em código safe.",
+      "dependencies": []
+    },
+    {
+      "name": "collections",
+      "required": true,
+      "doc": "BIBLIOTECA-collections.md",
+      "description": "Set, StringMap/StringSet com chave de texto, OrderedMap, Deque e Heap.",
+      "dependencies": []
+    },
+    {
+      "name": "hash",
+      "required": true,
+      "doc": "BIBLIOTECA-hash.md",
+      "description": "SHA-256, HMAC-SHA-256, SHA-1, CRC-32 e FNV-1a em código safe.",
+      "dependencies": [
+        "binary"
+      ]
+    },
+    {
+      "name": "codec",
+      "required": true,
+      "doc": "BIBLIOTECA-codec.md",
+      "description": "Hexadecimal, Base64 (padrão e URL) e percent-encoding de URL.",
+      "dependencies": [
+        "binary",
+        "unicode"
+      ]
+    },
+    {
+      "name": "path",
+      "required": true,
+      "doc": "BIBLIOTECA-path.md",
+      "description": "Caminhos de arquivo como texto: base_name, dir_name, extension, join, normalize.",
+      "dependencies": [
+        "unicode"
+      ]
+    },
+    {
+      "name": "date",
+      "required": true,
+      "doc": "BIBLIOTECA-date.md",
+      "description": "Data e hora civil UTC: ISO-8601, data HTTP, calendário e aritmética.",
+      "dependencies": [
+        "unicode",
+        "parse"
+      ]
     }
   ]
 }

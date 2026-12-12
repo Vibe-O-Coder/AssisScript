@@ -1,0 +1,12 @@
+import "std/collections.assis";
+import "std/unicode.assis";
+safe fn main(): int {
+    own m = new collections::StringMap<int>();
+    own k = new unicode::String();
+    let total = 0;
+    for (round in 0..5) {
+        for (i in 0..200000) { k.clear(); assert(k.append("chave-")); k.append_int(i * 7919 % 200000); m.set(k.as_slice(), m.get_or(k.as_slice(), 0) + i); }
+    }
+    for (i in 0..m.size()) { total += m.value_at(i) % 1000; }
+    print(m.size(), total); return 0;
+}

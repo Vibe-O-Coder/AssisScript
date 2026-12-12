@@ -1,0 +1,204 @@
+import "std/unicode.assis";
+import "std/parse.assis";
+namespace date;
+
+// Data e hora civil no calendário gregoriano proléptico, em UTC.
+// Converte entre milissegundos Unix (civil_ms()) e campos de calendário,
+// formata e lê ISO-8601 / RFC 3339 e o formato de data do HTTP (RFC 9110).
+// Não há fusos com regras de horário de verão: um deslocamento fixo
+// (+03:00, -05:00) em ISO-8601 é aplicado e o resultado fica em UTC.
+
+/// Momento civil em UTC. month 1..12, day 1..31, hour 0..23, minute 0..59,
+/// second 0..59 (sem segundo bissexto), millisecond 0..999.
+public value struct DateTime {
+    let year: int; let month: int; let day: int;
+    let hour: int; let minute: int; let second: int; let millisecond: int;
+}
+
+public const MS_PER_SECOND: int = 1000;
+public const MS_PER_MINUTE: int = 60000;
+public const MS_PER_HOUR: int = 3600000;
+public const MS_PER_DAY: int = 86400000;
+
+/// true se y é bissexto no calendário gregoriano.
+public pure fn is_leap_year(y: int): bool { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+/// Dias do mês (28..31); 0 para mês fora de 1..12.
+public pure fn days_in_month(y: int, m: int): int {
+    if (m < 1 || m > 12) { return 0; }
+    if (m == 2) { if (is_leap_year(y)) { return 29; } return 28; }
+    if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+    return 31;
+}
+
+pure fn floor_div(a: int, b: int): int { let q = a / b; if ((a % b != 0) && ((a < 0) != (b < 0))) { q--; } return q; }
+
+/// Dias desde 1970-01-01 (negativo antes). Algoritmo de H. Hinnant, O(1).
+public pure fn days_from_civil(y0: int, m: int, d: int): int {
+    let y = y0; if (m <= 2) { y--; }
+    val era = floor_div(y, 400);
+    val yoe = y - era * 400;
+    let mp = m - 3; if (m <= 2) { mp = m + 9; }
+    val doy = (153 * mp + 2) / 5 + d - 1;
+    val doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+/// true se os campos formam uma data/hora válida.
+public pure fn is_valid(t: DateTime): bool {
+    return t.month >= 1 && t.month <= 12 && t.day >= 1 && t.day <= days_in_month(t.year, t.month)
+        && t.hour >= 0 && t.hour < 24 && t.minute >= 0 && t.minute < 60 && t.second >= 0 && t.second < 60
+        && t.millisecond >= 0 && t.millisecond < 1000;
+}
+
+/// DateTime de milissegundos desde a época Unix (1970-01-01T00:00:00Z).
+public pure fn from_unix_ms(ms: int): DateTime {
+    val days = floor_div(ms, MS_PER_DAY);
+    let rest = ms - days * MS_PER_DAY;
+    val z = days + 719468;
+    val era = floor_div(z, 146097);
+    val doe = z - era * 146097;
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    val mp = (5 * doy + 2) / 153;
+    val d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + 3; if (mp >= 10) { m = mp - 9; }
+    let y = yoe + era * 400; if (m <= 2) { y++; }
+    val hour = rest / MS_PER_HOUR; rest = rest % MS_PER_HOUR;
+    val minute = rest / MS_PER_MINUTE; rest = rest % MS_PER_MINUTE;
+    return new DateTime(y, m, d, hour, minute, rest / 1000, rest % 1000);
+}
+
+/// Milissegundos Unix de t (campos já válidos).
+public pure fn to_unix_ms(t: DateTime): int {
+    return days_from_civil(t.year, t.month, t.day) * MS_PER_DAY + t.hour * MS_PER_HOUR
+        + t.minute * MS_PER_MINUTE + t.second * 1000 + t.millisecond;
+}
+
+/// Data e hora atuais em UTC, do relógio civil do sistema (pode ser ajustado;
+/// para medir intervalos use monotonic_ms).
+public safe fn now_utc(): DateTime { return from_unix_ms(civil_ms()); }
+
+/// Dia da semana ISO: 1 = segunda ... 7 = domingo.
+public pure fn weekday(t: DateTime): int {
+    val days = days_from_civil(t.year, t.month, t.day);
+    return days + 3 - floor_div(days + 3, 7) * 7 + 1;
+}
+
+/// Dia do ano: 1..366.
+public pure fn day_of_year(t: DateTime): int { return days_from_civil(t.year, t.month, t.day) - days_from_civil(t.year, 1, 1) + 1; }
+
+/// t somado de n dias (n pode ser negativo).
+public pure fn add_days(t: DateTime, n: int): DateTime { return from_unix_ms(to_unix_ms(t) + n * MS_PER_DAY); }
+
+/// t somado de n meses; o dia é limitado ao fim do mês (31/jan + 1 mês = 28 ou 29/fev).
+public pure fn add_months(t: DateTime, n: int): DateTime {
+    val total = t.year * 12 + (t.month - 1) + n;
+    val y = floor_div(total, 12);
+    val m = total - y * 12 + 1;
+    let d = t.day; if (d > days_in_month(y, m)) { d = days_in_month(y, m); }
+    return new DateTime(y, m, d, t.hour, t.minute, t.second, t.millisecond);
+}
+
+/// Milissegundos de a até b (positivo se b é depois).
+public pure fn diff_ms(a: DateTime, b: DateTime): int { return to_unix_ms(b) - to_unix_ms(a); }
+
+safe fn put_digits(borrow mut out: unicode::String, value: int, width: int): void {
+    let v = value;
+    if (v < 0) { assert(out.append("-")); v = -v; }
+    let digits = 1; let p = 10;
+    while (p <= v) { digits++; p *= 10; }
+    for (k in digits..width) { assert(out.append("0")); }
+    out.append_int(v);
+}
+
+/// Acrescenta "AAAA-MM-DD" a out.
+public safe fn format_date(t: DateTime, borrow mut out: unicode::String): void {
+    put_digits(out, t.year, 4); assert(out.append("-")); put_digits(out, t.month, 2); assert(out.append("-")); put_digits(out, t.day, 2);
+}
+
+/// Acrescenta ISO-8601 / RFC 3339 em UTC: "AAAA-MM-DDTHH:MM:SSZ", com ".mmm"
+/// antes do Z quando millisecond != 0.
+public safe fn format_iso(t: DateTime, borrow mut out: unicode::String): void {
+    format_date(t, out); assert(out.append("T"));
+    put_digits(out, t.hour, 2); assert(out.append(":")); put_digits(out, t.minute, 2); assert(out.append(":")); put_digits(out, t.second, 2);
+    if (t.millisecond != 0) { assert(out.append(".")); put_digits(out, t.millisecond, 3); }
+    assert(out.append("Z"));
+}
+
+/// format_iso num String novo.
+public safe fn iso(t: DateTime): own unicode::String { own s = new unicode::String(); format_iso(t, s); return s; }
+
+safe fn short_name(borrow mut out: unicode::String, borrow names: slice<byte>, index: int): void {
+    assert(out.append(slice_of(names, index * 3, 3)));
+}
+
+/// Acrescenta a data do HTTP (IMF-fixdate): "Sun, 06 Nov 1994 08:49:37 GMT".
+public safe fn format_http(t: DateTime, borrow mut out: unicode::String): void {
+    short_name(out, "MonTueWedThuFriSatSun", weekday(t) - 1); assert(out.append(", "));
+    put_digits(out, t.day, 2); assert(out.append(" "));
+    short_name(out, "JanFebMarAprMayJunJulAugSepOctNovDec", t.month - 1); assert(out.append(" "));
+    put_digits(out, t.year, 4); assert(out.append(" "));
+    put_digits(out, t.hour, 2); assert(out.append(":")); put_digits(out, t.minute, 2); assert(out.append(":")); put_digits(out, t.second, 2);
+    assert(out.append(" GMT"));
+}
+
+value struct Num { let value: int; let next: int; }
+
+safe fn digits_at(borrow s: slice<byte>, at: int, count: int): Num {
+    if (at < 0 || count > len(s) - at) { return new Num(-1, at); }
+    let v = 0;
+    for (k in 0..count) { val c = s[at + k]; if (c < '0' || c > '9') { return new Num(-1, at + k); } v = v * 10 + int(c) - 48; }
+    return new Num(v, at + count);
+}
+
+pure fn zero(): DateTime { return new DateTime(1970, 1, 1, 0, 0, 0, 0); }
+safe fn fail(at: int): parse::Parsed<DateTime> { return parse::failure::<DateTime>(zero(), 2, at); }
+safe fn expect(borrow s: slice<byte>, at: int, c: byte): bool { return at < len(s) && s[at] == c; }
+
+/// Lê ISO-8601 / RFC 3339: "AAAA-MM-DD", "AAAA-MM-DDTHH:MM", com ":SS",
+/// fração de segundo (até 9 dígitos, truncada em ms) e zona "Z" ou "±HH:MM".
+/// 't' ou espaço também separam data e hora. Sem zona, assume UTC. Zona com
+/// deslocamento é convertida para UTC. Falha: code 2 e posição do erro.
+public safe fn parse_iso(borrow s: slice<byte>): parse::Parsed<DateTime> {
+    val y = digits_at(s, 0, 4); if (y.value < 0) { return fail(y.next); }
+    if (!expect(s, 4, '-')) { return fail(4); }
+    val mo = digits_at(s, 5, 2); if (mo.value < 0) { return fail(mo.next); }
+    if (!expect(s, 7, '-')) { return fail(7); }
+    val d = digits_at(s, 8, 2); if (d.value < 0) { return fail(d.next); }
+    let t = new DateTime(y.value, mo.value, d.value, 0, 0, 0, 0);
+    if (!is_valid(t)) { return fail(5); }
+    if (len(s) == 10) { return parse::success::<DateTime>(t); }
+    if (!(s[10] == 'T' || s[10] == 't' || s[10] == ' ')) { return fail(10); }
+    val h = digits_at(s, 11, 2); if (h.value < 0) { return fail(h.next); }
+    if (!expect(s, 13, ':')) { return fail(13); }
+    val mi = digits_at(s, 14, 2); if (mi.value < 0) { return fail(mi.next); }
+    let at = 16; let sec = 0; let ms = 0;
+    if (expect(s, at, ':')) {
+        val se = digits_at(s, at + 1, 2); if (se.value < 0) { return fail(se.next); }
+        sec = se.value; at += 3;
+        if (expect(s, at, '.') || expect(s, at, ',')) {
+            at++;
+            val first = at; let scale = 100;
+            while (at < len(s) && s[at] >= '0' && s[at] <= '9') {
+                if (at - first >= 9) { return fail(at); }
+                ms += (int(s[at]) - 48) * scale; scale /= 10; at++;
+            }
+            if (at == first) { return fail(at); }
+        }
+    }
+    t = new DateTime(y.value, mo.value, d.value, h.value, mi.value, sec, ms);
+    if (!is_valid(t)) { return fail(11); }
+    if (at == len(s)) { return parse::success::<DateTime>(t); }
+    if ((s[at] == 'Z' || s[at] == 'z') && at + 1 == len(s)) { return parse::success::<DateTime>(t); }
+    if (s[at] == '+' || s[at] == '-') {
+        val oh = digits_at(s, at + 1, 2); if (oh.value < 0 || oh.value > 23) { return fail(at + 1); }
+        if (!expect(s, at + 3, ':')) { return fail(at + 3); }
+        val om = digits_at(s, at + 4, 2); if (om.value < 0 || om.value > 59) { return fail(at + 4); }
+        if (at + 6 != len(s)) { return fail(at + 6); }
+        let offset = oh.value * MS_PER_HOUR + om.value * MS_PER_MINUTE;
+        if (s[at] == '-') { offset = -offset; }
+        return parse::success::<DateTime>(from_unix_ms(to_unix_ms(t) - offset));
+    }
+    return fail(at);
+}
