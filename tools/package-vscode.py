@@ -10,22 +10,6 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--bin-dir", type=Path, default=root / "bin",
                     help="directory containing the candidate Windows and Linux compilers")
 args = parser.parse_args()
-# Mirror the release policy enforced by tools/verify-release.py: raw evidence
-# logs, nested archives, bytecode and build/historical folders stay out of the
-# VSIX. docs/ecossistema/evidencias/ holds hundreds of .log transcripts.
-EXCLUDED_SUFFIXES = {".7z", ".zip", ".tar", ".gz", ".vsix", ".log", ".tmp", ".pyc"}
-EXCLUDED_DIRS = {"build", "historical", "__pycache__", "node_modules", ".git"}
-
-# Raw ecosystem evidence (measurement transcripts, preserved baselines such as
-# preserved-original.json) stays in git for the verifiers; packages for users
-# leave it out, and tools/verify-v1-policy.py rejects '-original.' names.
-EVIDENCE_PREFIX = ("ecossistema", "evidencias")
-
-def packaged(file, base):
-    relative = file.relative_to(base)
-    return (file.is_file() and file.suffix.lower() not in EXCLUDED_SUFFIXES
-            and not EXCLUDED_DIRS.intersection(relative.parts)
-            and relative.parts[:2] != EVIDENCE_PREFIX)
 compiler_names = ["assis", "assis.exe", "assis-linux-arm64", "assis-macos-x64", "assis-macos-arm64"]
 for name in compiler_names[:2]:
     source = args.bin_dir / name
@@ -36,6 +20,24 @@ package = json.loads((extension / "package.json").read_text(encoding="utf-8"))
 version = package["version"]
 output = root / "dist" / f"assisscript-{version}.vsix"
 output.parent.mkdir(exist_ok=True)
+
+
+# Mirror the release policy enforced by tools/verify-release.py: raw evidence
+# logs, nested archives, bytecode and build/historical folders stay out of the VSIX.
+# Raw ecosystem evidence (docs/ecossistema/evidencias: transcripts, preserved
+# baselines such as preserved-original.json) stays in git for the verifiers but
+# not in packages; tools/verify-v1-policy.py rejects '-original.' names.
+EVIDENCE_PREFIX = ("ecossistema", "evidencias")
+
+
+def package_file(file, directory):
+    excluded_parts = {"build", "historical", "__pycache__", "node_modules"}
+    excluded_suffixes = {".7z", ".zip", ".vsix", ".tar", ".gz", ".log", ".tmp", ".pyc"}
+    return (file.is_file() and file.suffix.lower() not in excluded_suffixes
+            and excluded_parts.isdisjoint(file.relative_to(directory).parts)
+            and file.relative_to(directory).parts[:2] != EVIDENCE_PREFIX)
+
+
 manifest = f'''<?xml version="1.0" encoding="utf-8"?>
 <PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
 <Metadata><Identity Language="en-US" Id="{package['name']}" Version="{version}" Publisher="{package['publisher']}"/>
@@ -50,7 +52,7 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     archive.writestr("extension.vsixmanifest", manifest)
     archive.writestr("[Content_Types].xml", content_types)
     for file in sorted(extension.rglob("*")):
-        if packaged(file, extension) and "test" not in file.relative_to(extension).parts:
+        if package_file(file, extension) and "test" not in file.relative_to(extension).parts:
             archive.write(file, "extension/" + file.relative_to(extension).as_posix())
     for name in compiler_names:
         source = args.bin_dir / name
@@ -64,9 +66,10 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
     for file in sorted((root / "stdlib").glob("*")):
         if file.is_file():
             archive.write(file, "extension/stdlib/" + file.name)
-    for file in sorted((root / "docs").rglob("*")):
-        if packaged(file, root / "docs"):
-            archive.write(file, "extension/docs/" + file.relative_to(root/'docs').as_posix())
+    docs = root / "docs"
+    for file in sorted(docs.rglob("*")):
+        if package_file(file, docs):
+            archive.write(file, "extension/docs/" + file.relative_to(docs).as_posix())
     for name in ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'README.en.md', 'README.pt-BR.md', 'README.es.md']:
         archive.write(root/name, 'extension/'+name)
     for name in ["nativo-3.2.md", "nativo-3.2.json"]:

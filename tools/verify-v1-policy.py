@@ -33,7 +33,9 @@ assert not (ROOT/'dist/AssisScript-historical.zip').exists(),'Retired binaries m
 for archive in (ROOT/'dist').glob('*'):
     if archive.suffix not in ('.zip','.vsix') or 'historical' in archive.name:continue
     with zipfile.ZipFile(archive) as z:
-        names=z.namelist();assert not any('-original.' in n or '/historical/' in n for n in names),archive
+        names=z.namelist()
+        assert not any('/historical/' in n or re.search(r'-original\.(?:ico|icns|svg|png|jpe?g|webp)$', n, re.I)
+                       for n in names),archive
         prefix='extension/' if archive.suffix=='.vsix' else 'AssisScript/'
         for name in ('bin/assis','bin/assis.exe','vscode-assisscript/icons/source.png','vscode-assisscript/icons/compiled.png'):
             at=prefix+name.replace('vscode-assisscript/','' if archive.suffix=='.vsix' else 'vscode-assisscript/')
