@@ -583,7 +583,6 @@ static void parse(void){
              * without body are required; methods with body are copied into
              * classes that do not write their own. */
             take();Class *c=mem(sizeof(*c));c->trait=true;c->t=expect(T_ID);c->id=++next_definition;
-            if(peek()->kind=='<')error(peek(),"trait genérico ainda não é suportado");
             if(same(c->t->text,"Array")||same(c->t->text,"HashMap")||same(c->t->text,"String"))error(c->t,"nome reservado");
             expect('{');
             while(peek()->kind!='}'&&peek()->kind!=T_EOF){

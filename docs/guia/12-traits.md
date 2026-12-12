@@ -131,6 +131,58 @@ chamada é direta, sem custo extra. Com `f: Forma` (tipo trait) o compilador
 descobre a classe na hora da chamada: é mais flexível (listas com classes
 misturadas) e custa um teste por classe que implementa o trait.
 
+## Traits genéricos: `trait Comparavel<T>`
+
+Um trait pode ter parâmetros de tipo. Cada uso com tipos concretos, como
+`Comparavel<int>` ou `Comparavel<Ponto>`, vira um trait próprio: uma classe
+implementa `Comparavel<int>` e outra `Comparavel<Ponto>`, e uma variável do
+tipo `Comparavel<int>` aceita só as primeiras.
+
+```assis
+trait Comparavel<T> {
+    fn compare(self, other: T): int;
+    fn maior_que(self, other: T): bool { return self.compare(other) > 0; }
+}
+
+class Ponto implements Comparavel<Ponto> {
+    let x: int;
+    fn init(mut self, x: int) { self.x = x; }
+    fn compare(self, other: Ponto): int { return self.x - other.x; }
+}
+
+class Nota implements Comparavel<int> {
+    let v: int;
+    fn init(mut self, v: int) { self.v = v; }
+    fn compare(self, other: int): int { return self.v - other; }
+}
+
+// T precisa saber se comparar com outro T.
+fn primeiro_maior<T: Comparavel<T>>(a: T, b: T): bool {
+    return a.compare(b) > 0;
+}
+
+fn acima(c: Comparavel<int>, limite: int): bool {
+    return c.maior_que(limite);
+}
+
+fn main() {
+    val p = new Ponto(3);
+    val q = new Ponto(7);
+    print(primeiro_maior(q, p));
+    val n = new Nota(9);
+    print(acima(n, 5));
+}
+```
+
+- `<T: Comparavel<T>>` é conferido em cada chamada: `primeiro_maior(n, n)`
+  com `Nota` falha, porque `Nota` implementa `Comparavel<int>`, não
+  `Comparavel<Nota>`.
+- `trait Par<A, B>` aceita vários parâmetros: `Par<int, String>`.
+- Um trait genérico sempre recebe argumentos: `implements Comparavel` sem
+  `<...>` é erro.
+- Num módulo, escreva `public trait Comparavel<T>`; quem importa usa
+  `ordem::Comparavel<Ponto>`, mesmo com `Ponto` privado no próprio módulo.
+
 ## Erros comuns
 
 <!-- check: fail -->
@@ -153,8 +205,8 @@ diferente), `parâmetro x de f deve ser int` (parâmetro diferente),
 
 ## Limites atuais
 
-- Traits ainda não têm parâmetros de tipo (`trait Comparavel<T>`) e classes
-  genéricas ainda não implementam traits.
+- Classes genéricas (`class Caixa<T>`) ainda não implementam traits.
+- Um trait genérico não usa outro trait genérico dentro dos próprios métodos.
 - Tipos que já existem (`int`, `String`) não recebem traits novos.
 
 ## Fim do guia

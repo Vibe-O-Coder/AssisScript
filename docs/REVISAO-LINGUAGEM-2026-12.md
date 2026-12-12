@@ -128,8 +128,9 @@ Proposta (em fases, sem quebrar código antigo):
 7. Coleções de `String`, métodos de coleção e `fs`/`env`/`args` (P1).
 8. Traits e restrições de generics (P2), antes de começar o AssisBrowser. **Feito**:
    `trait`, `implements`, métodos padrão, `<T: Trait>`, valores e `Array<Trait>` com
-   despacho pela classe real (guia, capítulo 12). Falta: traits genéricos
-   (`Comparavel<T>`) e classes genéricas implementando traits. `HashMap<String, V>`: **feito**
+   despacho pela classe real (guia, capítulo 12). Traits genéricos
+   (`trait Comparavel<T>`, `<T: Comparavel<T>>`, `Comparavel<int>` como tipo): **feito**.
+   Falta: classes genéricas implementando traits. `HashMap<String, V>`: **feito**
    (vira `collections::StringMap<V>` ou `owned::OwnedStringMap<V>`).
 
 Itens 3 a 5 tocam o gerador de código (coerções, runtime de `print`); devem

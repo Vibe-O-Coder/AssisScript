@@ -57,6 +57,7 @@ static void scan_namespaces(void){
     }
     tokens=filtered;
 }
+static bool trait_arg_visible(const char *qualified,Token *where);
 static char *module_name(const char *name,Token *where,bool type){
     ModuleSymbol *found=NULL;
     if(!strstr(name,"::")&&where->file->space){
@@ -68,7 +69,7 @@ static char *module_name(const char *name,Token *where,bool type){
     /* Prelude: a bare `String` is unicode::String unless a module declares one. */
     if(!found&&type&&same(name,"String"))for(int i=0;i<module_symbols.n;i++){ModuleSymbol *s=module_symbols.v[i];if(s->type&&same(s->qualified,"unicode::String")){found=s;break;}}
     if(!found)return (char*)name;
-    if(!found->exported&&found->token->file!=where->file)error(where,"símbolo privado do módulo: %s",found->qualified);
+    if(!found->exported&&found->token->file!=where->file&&!(where->file&&where->file->internal)&&!trait_arg_visible(found->qualified,where))error(where,"símbolo privado do módulo: %s",found->qualified);
     return found->qualified;
 }
 static Type module_type(Type t,Token *where){
