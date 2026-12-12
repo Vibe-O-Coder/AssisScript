@@ -3,6 +3,9 @@
 
 Gera programas aleatórios com int/bool, if/while/break/continue, && e ||,
 if como valor, chamadas (incluindo recursão e funções pequenas inlinadas),
+e (metade dos programas) f64, i8/i32/u16/u64, byte, Array<int>/Array<f64>
+com índices que podem sair dos limites, classes com campos, métodos,
+herança e despacho virtual,
 divisões e deslocamentos que podem falhar em execução, e compara a saída,
 o diagnóstico e o status do binário otimizado (SSA) com --no-opt (emissor
 de referência) e --no-ssa (emissor acumulador).
@@ -181,6 +184,166 @@ class Gen:
         return '\n'.join(lines + main) + '\n'
 
 
+class GenMem:
+    """Programas com memória: f64, inteiros estreitos, Array, classes e métodos."""
+    NARROW = ['i8', 'i32', 'u16', 'u64']
+
+    def __init__(self, rng):
+        self.r = rng
+
+    def pick(self, items):
+        return self.r.choice(items)
+
+    def int_lit(self):
+        return str(self.pick([0, 1, 2, 3, 5, 7, 31, 100, 255, 1000, 65535, 2147483647, 4294967296, 9223372036854775807]))
+
+    def f_lit(self):
+        return self.pick(['0.0', '1.0', '0.5', '2.5', '-3.25', '1000000.0', '0.1', '1e300', '-0.0'])
+
+    def var(self, scope, t):
+        names = [n for n, k in scope if k == t]
+        return self.pick(names) if names else None
+
+    def int_expr(self, scope, d):
+        v = self.var(scope, 'int')
+        if d <= 0 or self.r.random() < 0.25:
+            return v if v and self.r.random() < 0.7 else self.int_lit()
+        k = self.r.random()
+        if k < 0.35:
+            return f'({self.int_expr(scope, d - 1)} {self.pick(["+", "-", "*", "&", "|", "^"])} {self.int_expr(scope, d - 1)})'
+        if k < 0.42:
+            return f'({self.int_expr(scope, d - 1)} {self.pick(["/", "%"])} (({self.int_expr(scope, d - 1)}) | 1))'
+        if k < 0.50:
+            return f'int({self.f_expr(scope, d - 1)})'
+        if k < 0.58:
+            t = self.pick(self.NARROW)
+            return f'int({self.narrow_expr(scope, d - 1, t)})'
+        if k < 0.66:
+            return 'len(a)'
+        if k < 0.76:
+            return f'a[({self.int_expr(scope, d - 1)} & 1023) % (len(a) + {self.pick([0, 0, 0, 1])})]'
+        if k < 0.84:
+            return self.pick(['n.v', 'n.score(' + self.int_expr(scope, d - 1) + ')', 'call(l, ' + self.int_expr(scope, d - 1) + ')', 'call(n, 3)', 'int(n.b)', 'int(n.w)'])
+        if k < 0.90:
+            return f'total(a, {self.int_expr(scope, d - 1)})'
+        return f'(if ({self.bool_expr(scope, d - 1)}) {self.int_expr(scope, d - 1)} else {self.int_expr(scope, d - 1)})'
+
+    def f_expr(self, scope, d):
+        v = self.var(scope, 'f64')
+        if d <= 0 or self.r.random() < 0.25:
+            return v if v and self.r.random() < 0.7 else self.f_lit()
+        k = self.r.random()
+        if k < 0.5:
+            return f'({self.f_expr(scope, d - 1)} {self.pick(["+", "-", "*", "/"])} {self.f_expr(scope, d - 1)})'
+        if k < 0.6:
+            return f'-({self.f_expr(scope, d - 1)})'
+        if k < 0.75:
+            return f'f64({self.int_expr(scope, d - 1)})'
+        if k < 0.85:
+            return f'd[({self.int_expr(scope, d - 1)} & 1023) % (len(d) + {self.pick([0, 0, 1])})]'
+        if k < 0.92:
+            return 'n.f'
+        return f'(if ({self.bool_expr(scope, d - 1)}) {self.f_expr(scope, d - 1)} else {self.f_expr(scope, d - 1)})'
+
+    def narrow_expr(self, scope, d, t):
+        v = self.var(scope, t)
+        if d <= 0 or self.r.random() < 0.3:
+            return v if v and self.r.random() < 0.6 else f'{t}({self.int_expr(scope, 0)})'
+        k = self.r.random()
+        if k < 0.5:
+            return f'({self.narrow_expr(scope, d - 1, t)} {self.pick(["+", "-", "*", "&", "|", "^"])} {self.narrow_expr(scope, d - 1, t)})'
+        if k < 0.6:
+            return f'({self.narrow_expr(scope, d - 1, t)} {self.pick(["/", "%"])} ({self.narrow_expr(scope, d - 1, t)} | {t}(1)))'
+        if k < 0.7:
+            return f'({self.narrow_expr(scope, d - 1, t)} {self.pick(["<<", ">>"])} ({self.narrow_expr(scope, d - 1, t)} & {t}(7)))'
+        if k < 0.8 and t != 'u64' and t != 'u16':
+            return f'-({self.narrow_expr(scope, d - 1, t)})'
+        return f'{t}({self.int_expr(scope, d - 1)})'
+
+    def bool_expr(self, scope, d):
+        k = self.r.random()
+        if d <= 0 or k < 0.15:
+            return self.pick(['true', 'false'])
+        if k < 0.45:
+            return f'({self.int_expr(scope, d - 1)} {self.pick(["<", "<=", ">", ">=", "==", "!="])} {self.int_expr(scope, d - 1)})'
+        if k < 0.70:
+            return f'({self.f_expr(scope, d - 1)} {self.pick(["<", "<=", ">", ">=", "==", "!="])} {self.f_expr(scope, d - 1)})'
+        if k < 0.85:
+            t = self.pick(self.NARROW)
+            return f'({self.narrow_expr(scope, d - 1, t)} {self.pick(["<", ">=", "==", "!="])} {self.narrow_expr(scope, d - 1, t)})'
+        return f'({self.bool_expr(scope, d - 1)} {self.pick(["&&", "||"])} {self.bool_expr(scope, d - 1)})'
+
+    def statement(self, scope, depth, pad):
+        k = self.r.random()
+        if k < 0.22:
+            t = self.pick(['int', 'f64', 'i32', 'u64', 'i8', 'u16'])
+            name = f'x{len(scope)}'
+            value = self.int_expr(scope, 3) if t == 'int' else self.f_expr(scope, 3) if t == 'f64' else self.narrow_expr(scope, 3, t)
+            scope.append((name, t))
+            return [f'{pad}let {name}: {t} = {value};']
+        if k < 0.34:
+            locals_ = [(n, t) for n, t in scope if n.startswith('x')]
+            if locals_:
+                n, t = self.pick(locals_)
+                value = self.int_expr(scope, 2) if t == 'int' else self.f_expr(scope, 2) if t == 'f64' else self.narrow_expr(scope, 2, t)
+                op = self.pick(['=', '+=', '-=', '*=']) if t != 'f64' else self.pick(['=', '+=', '*='])
+                return [f'{pad}{n} {op} {value};']
+        if k < 0.42:
+            return [f'{pad}a.push({self.int_expr(scope, 2)}); d.push({self.f_expr(scope, 2)});']
+        if k < 0.50:
+            return [f'{pad}if (len(a) > 0) {{ a[({self.int_expr(scope, 2)} & 1023) % len(a)] {self.pick(["=", "+=", "^="])} {self.int_expr(scope, 2)}; }}']
+        if k < 0.53:
+            return [f'{pad}a[{self.int_expr(scope, 1)} & 3] = 1;']
+        if k < 0.60:
+            return [f'{pad}n.bump({self.int_expr(scope, 2)}); l.bump({self.int_expr(scope, 1)});']
+        if k < 0.65:
+            return [f'{pad}n.f = n.f * {self.f_expr(scope, 1)} + 1.0;']
+        if k < 0.75 and depth > 0:
+            c = f'i{len(scope)}'
+            inner = scope + [(c, 'int')]
+            lines = [f'{pad}let {c}: int = 0;', f'{pad}while ({c} < {self.r.randint(0, 9)}) {{', f'{pad}    {c} += 1;']
+            for _ in range(self.r.randint(1, 3)):
+                lines += self.statement(inner, depth - 1, pad + '    ')
+            lines.append(f'{pad}}}')
+            scope.append((c, 'int'))
+            return lines
+        if k < 0.83 and depth > 0:
+            lines = [f'{pad}if ({self.bool_expr(scope, 2)}) {{']
+            inner = list(scope)
+            for _ in range(self.r.randint(1, 2)):
+                lines += self.statement(inner, depth - 1, pad + '    ')
+            lines.append(f'{pad}}}')
+            return lines
+        # f64 is printed through int(...): print(f64) formats with a hidden
+        # temporary that keeps the function on the accumulator emitter.
+        values = [f'int({n} * 1000.0)' if t == 'f64' else n for n, t in scope[-4:]] or ['0']
+        return [f'{pad}print({", ".join(values)});']
+
+    def program(self):
+        lines = [
+            'class Node {',
+            '    let v: int; let f: f64; let b: byte; let w: i32;',
+            '    fn init(borrow mut self, v: int): void { self.v = v; self.f = f64(v) * 0.5; self.b = byte(v & 255); self.w = i32(v); }',
+            '    fn score(borrow self, k: int): int { return self.v * k + int(self.b) - int(self.w); }',
+            '    fn bump(borrow mut self, k: int): void { self.v += k; self.w = self.w * i32(3) + i32(k); self.b = byte((int(self.b) + k) & 255); }',
+            '}',
+            'class Leaf extends Node {',
+            '    fn score(borrow self, k: int): int { return self.v - k * 2; }',
+            '}',
+            'fn call(borrow x: Node, k: int): int { return x.score(k); }',
+            'fn total(borrow v: Array<int>, k: int): int { let t: int = 0; let i: int = 0; while (i < len(v)) { t += v[i] * k; i += 1; } return t; }',
+            'fn main(): int {',
+            f'    own a: Array<int> = [{self.r.randint(0, 9)}, {self.r.randint(0, 9)}]; own d: Array<f64> = [0.5];',
+            f'    own n: Node = new Node({self.r.randint(-50, 50)}); own l: Leaf = new Leaf({self.r.randint(-50, 50)});',
+        ]
+        scope = []
+        for _ in range(self.r.randint(3, 9)):
+            lines += self.statement(scope, 2, '    ')
+        printed = [f'int({n} * 1000.0)' if t == 'f64' else n for n, t in scope][:6] or ['0']
+        lines += [f'    print({", ".join(printed)});', '    print(total(a, 1), len(d), n.v, int(n.f * 1000.0), int(n.w), call(l, 2));', '    return 0;', '}']
+        return '\n'.join(lines) + '\n'
+
+
 def run(cmd, timeout=20):
     p = subprocess.run(cmd, capture_output=True, timeout=timeout)
     return p.returncode, p.stdout, p.stderr
@@ -196,7 +359,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         for i in range(a.programas):
-            source = Gen(rng).program()
+            source = (GenMem(rng) if i % 2 else Gen(rng)).program()
             path = tmp / f'p{i}.assis'
             path.write_text(source)
             outputs = []

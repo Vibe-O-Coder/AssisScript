@@ -105,3 +105,57 @@ Resultado: fib 5,2x → 3,0x do C `-O2`; as demais cargas usam `Array`,
 objetos ou `f64` e ainda passam pelo gerador antigo. Próximas etapas: métodos
 com `self` em registrador, `Array<int>` com limites içados para fora do laço,
 `f64` em XMM e outros inteiros (`u8`, `u64`, `i32`).
+
+## Backend SSA (etapa 2)
+
+A SSA passou a cobrir a maior parte do código que não usa texto nem
+`value struct`:
+
+- **Tipos.** Todos os inteiros (`i8` a `u64`, `byte`), com a mesma
+  normalização do gerador acumulador depois de cada operação (sinal ou
+  zeros); comparações, divisão e `>>` sem sinal para `u16`/`u32`/`u64`.
+  `f64` vive em XMM2–XMM15 (XMM0/XMM1 são rascunho); comparações seguem IEEE
+  (falso com NaN) e conversões para inteiro mantêm a saturação. Referências
+  (objetos, coleções, ponteiros) são valores comuns.
+- **Memória explícita.** Leituras e escritas de campo, de `Array`, de buffer e
+  de ponteiro carregam base, índice escalado, deslocamento e uma classe de
+  alias (campo no deslocamento X, elemento de coleção/buffer, ponteiro
+  bruto). Checagens de nulo e de limite são valores próprios, com o mesmo
+  motivo e linha de erro.
+- **Métodos.** `self` é o primeiro argumento em registrador; métodos
+  pequenos (como `Array.push/get/set` e `HashMap.get`) são expandidos no
+  chamador antes da alocação. Chamadas virtuais sem sobrescrita viram
+  diretas; as demais usam a vtable. Construtores, `[a, b]`, `alloc`,
+  `free`, `assert` e liberação de locais `own` também entram.
+- **Otimizações novas.** Numeração de valores por dominância (contas e
+  checagens repetidas somem), reaproveitamento de leituras já feitas no bloco
+  (inclusive o valor recém-escrito) e movimentação de código invariante para
+  antes do laço: contas, leituras de campos de objeto (por exemplo
+  `_length` e `_data` de um `Array`) e as checagens do cabeçalho do laço. Com
+  isso, `s[j] = 0` num laço vira uma comparação com o tamanho já em
+  registrador e uma escrita.
+
+Resultado (Linux x86_64, melhor de 5, razão AssisScript / C `-O2`):
+
+| Carga | Etapa 1 | Etapa 2 |
+| --- | ---: | ---: |
+| array | 5,2x | 2,4x |
+| hash | 4,0x | 1,8x |
+| mandel | 2,3x | 1,1x |
+| matmul | 5,4x | 2,1x |
+| sieve | 2,1x | 1,3x |
+| sha256 | 3,6x | 2,3x |
+| sort | 0,9x | 0,6x |
+| objects | 5,3x | igual (0,26 s nas duas; a razão oscila com o C) |
+
+`objects` ainda usa o gerador antigo, porque passa um `value struct` por
+valor; funções que imprimem `f64` diretamente ou manipulam `text`/fatias
+também continuam nele. `ASSIS_SSA_WHY=1` mostra, para cada função que ficou
+fora da SSA, a linha de `src/ssa.h` que recusou. `tests/test-ssa.py` agora
+alterna programas só com `int`/`bool` e programas com `f64`, inteiros
+estreitos, `Array`, classes, herança e despacho virtual, incluindo índices
+fora dos limites.
+
+Próximas etapas: `value struct` em registradores (substituição escalar),
+`print` de `f64` e textos, e iteração de `HashMap`.
+
