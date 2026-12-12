@@ -160,7 +160,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Ownership function tests failed' }
           python tests/test-debug-large-free.py
           if ($LASTEXITCODE -ne 0) { throw 'Debug heap residency or diagnostics regressed' }
-          foreach ($suite in @('values','files','text-bytes','cli','numbers','packages','json','system','tooling','slices','managed-classes','backend-alpha9','optimization','english-api','release-policy','ffi','http','process','applications-bc','safe-default','net','move-enums','closures','usability','backend-evolution','complete-ir','increment','owned-mutation','htdl-readiness','arena','fallible-allocation','fallible-slots','arena-removal','shared-buffer-budget','buffer-preallocation','document-tree','document-memory','htdl-parser')) {
+          foreach ($suite in @('values','files','text-bytes','cli','numbers','packages','json','system','tooling','slices','managed-classes','backend-alpha9','optimization','english-api','release-policy','ffi','http','process','applications-bc','safe-default','net','move-enums','closures','usability','backend-evolution','complete-ir','increment','owned-mutation','htdl-readiness','arena','fallible-allocation','fallible-slots','arena-removal','shared-buffer-budget','buffer-preallocation','document-tree','document-memory','htdl-parser','stdlib-core')) {
             python ('tests/test-' + $suite + '.py')
             if ($LASTEXITCODE -ne 0) { throw ('New suite failed: ' + $suite) }
           }

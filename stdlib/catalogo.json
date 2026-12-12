@@ -579,8 +579,8 @@
       "name": "fs",
       "required": false,
       "doc": "BIBLIOTECA-fs.md",
-      "description": "Arquivos em código safe: ler texto inteiro, gravar, acrescentar, apagar e renomear.",
-      "dependencies": ["unicode"]
+      "description": "Arquivos e pastas em código safe: texto e binário inteiros, gravar, acrescentar, apagar, renomear, tamanho, criar e listar pastas.",
+      "dependencies": ["unicode", "binary"]
     },
     {
       "name": "binary",
