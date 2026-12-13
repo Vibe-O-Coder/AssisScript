@@ -393,7 +393,11 @@ static void ssa_address(SsaFrame *F,BackendValue *v,int *cur,SsaAddr *out){
             out->base=b;out->index=i;out->scale=size;out->disp=0;out->mem=SM_ELEM;return;
         }
         if(v->checked)ssa_nullchk(b,v->site,*cur);
-        out->base=b;out->index=i;out->scale=size;out->disp=0;out->mem=SM_RAW;return;
+        /* The buffers of the intrinsic collections (`self._data[i]`) come
+         * only from alloc: they never overlap an object's fields (see also
+         * ssa_fresh_buffers). */
+        bool own=(v->a->kind==BV_LOAD&&v->a->a->kind==BV_ADDR_FIELD&&collection_of(v->a->a->a->type));
+        out->base=b;out->index=i;out->scale=size;out->disp=0;out->mem=own?SM_ELEM:SM_RAW;return;
     }
     case BV_ADDR_DEREF:{
         int b=ssa_operand(F,v->a,cur);if(SV(b)->type!=ST_REF)ssa_bail();ssa_nullchk(b,v->site,*cur);
@@ -809,6 +813,9 @@ static bool ssa_overlaps(int smem,int32_t sd,int ss,int lmem,int32_t ld,int ls){
     return sd<ld+ls&&ld<sd+ss;
 }
 static int ssa_access_size(SsaValue *v){return value_size(v->ty);}
+/* Freeing a raw buffer runs no user code and writes no live memory. */
+static bool ssa_plain_drop(SsaValue *v){return v->kind==SV_DROP&&v->ty.depth>0&&!closure_type(v->ty)&&!equal_type(v->ty,type_file);}
+static bool ssa_clobbers_all(SsaValue *v){return v->kind==SV_CALL||(v->kind==SV_DROP&&!ssa_plain_drop(v));}
 static void ssa_forward_loads(void){
     int nb=S->blocks.n;SsaAvailVec *ends=mem((size_t)nb*sizeof(*ends));char *done=mem((size_t)nb);
     for(int r=0;r<ssa_nrpo;r++){
@@ -827,7 +834,7 @@ static void ssa_forward_loads(void){
                     int n=0;for(int i=0;i<cur.n;i++)if(!ssa_overlaps(x->mem,disp,size,cur.v[i].mem,cur.v[i].disp,cur.v[i].size))cur.v[n++]=cur.v[i];cur.n=n;
                     SsaAvail e={base,index,x->scale,x->mem,x->args[0],size,disp,x->ty};ssa_avail_push(&cur,e);
                 }
-            }else if(x->kind==SV_CALL||x->kind==SV_DROP)cur.n=0;
+            }else if(ssa_clobbers_all(x))cur.n=0;
         }
         ends[bid]=cur;done[bid]=1;
     }
@@ -849,7 +856,8 @@ static void ssa_hoist(int id,int to){
     ipush(&SB(to)->insts,id);v->block=to;
 }
 typedef struct {int header;IntVec body;} SsaLoop;
-static void ssa_licm(void){
+/* Natural loops (header + body in reverse postorder), innermost first. */
+static int ssa_find_loops(SsaLoop **out){
     int nb=S->blocks.n;char *in=mem((size_t)nb);SsaLoop *loops=NULL;int nloops=0;
     for(int r=0;r<ssa_nrpo;r++){
         int h=ssa_rpo[r];SsaBlock *hb=SB(h);IntVec work={0},body={0};
@@ -863,6 +871,11 @@ static void ssa_licm(void){
         loops=realloc(loops,(size_t)(nloops+1)*sizeof(*loops));loops[nloops].header=h;loops[nloops].body=body;nloops++;
     }
     for(int i=1;i<nloops;i++){SsaLoop x=loops[i];int j=i-1;while(j>=0&&loops[j].body.n>x.body.n){loops[j+1]=loops[j];j--;}loops[j+1]=x;}
+    free(in);*out=loops;return nloops;
+}
+static void ssa_free_loops(SsaLoop *loops,int n){for(int l=0;l<n;l++)free(loops[l].body.v);free(loops);}
+static void ssa_licm(void){
+    int nb=S->blocks.n;char *in=mem((size_t)nb);SsaLoop *loops=NULL;int nloops=ssa_find_loops(&loops);
     for(int l=0;l<nloops;l++){
         SsaLoop *L=&loops[l];int h=L->header,pre=-1,outside=0;
         memset(in,0,(size_t)nb);for(int i=0;i<L->body.n;i++)in[L->body.v[i]]=1;
@@ -873,7 +886,7 @@ static void ssa_licm(void){
             SsaBlock *b=SB(L->body.v[i]);
             for(int k=0;k<b->insts.n;k++){
                 SsaValue *v=SV(b->insts.v[k]);
-                if(v->kind==SV_CALL||v->kind==SV_DROP)calls=true;
+                if(ssa_clobbers_all(v))calls=true;
                 else if(v->kind==SV_STORE){if(v->mem==SM_RAW)raw=true;else if(v->mem==SM_ELEM)elem=true;else{ipush(&fields,(int)(int32_t)v->imm);ipush(&fields,ssa_access_size(v));}}
             }
         }
@@ -908,10 +921,159 @@ static void ssa_licm(void){
     }
     for(int l=0;l<nloops;l++)free(loops[l].body.v);free(loops);free(in);
 }
+/* ---- scalar promotion of object fields in loops ----
+ * A field written in a loop (same base, defined outside, known non-null),
+ * when nothing else in the loop may read or write it (no calls, raw
+ * pointer accesses or other bases at an overlapping offset), lives in an
+ * SSA value: one load before the loop, phis inside, a store on each exit. */
+static int ssa_exit_block(int from,int to){
+    int mid=ssa_block();SsaBlock *m=SB(mid);m->reachable=m->sealed=true;m->term=SJ_JUMP;m->succ[0]=to;m->nsucc=1;ipush(&m->preds,from);
+    SsaBlock *t=SB(to);for(int j=0;j<t->preds.n;j++)if(t->preds.v[j]==from){t->preds.v[j]=mid;break;}
+    SsaBlock *f=SB(from);for(int k=0;k<f->nsucc;k++)if(f->succ[k]==to){f->succ[k]=mid;break;}
+    int at=-1;for(int j=0;j<S->order.n;j++)if(S->order.v[j]==from){at=j;break;}
+    ipush(&S->order,0);for(int j=S->order.n-1;j>at+1;j--)S->order.v[j]=S->order.v[j-1];S->order.v[at+1]=mid;
+    return mid;
+}
+static bool ssa_field_access(SsaValue *v){return (v->kind==SV_LOAD||v->kind==SV_STORE)&&v->mem==SM_FIELD&&!v->dead&&v->replaced<0;}
+static bool ssa_promote_loop(SsaLoop *L,char *in){
+    int h=L->header,pre=-1,outside=0;
+    for(int p=0;p<SB(h)->preds.n;p++){int q=SB(h)->preds.v[p];if(!in[q]){outside++;pre=q;}}
+    if(outside!=1||SB(pre)->nsucc!=1)return false;
+    for(int i=0;i<L->body.n;i++){
+        SsaBlock *b=SB(L->body.v[i]);
+        for(int k=0;k<b->insts.n;k++){
+            SsaValue *v=SV(b->insts.v[k]);if(v->dead||v->replaced>=0)continue;
+            if(ssa_clobbers_all(v)||((v->kind==SV_LOAD||v->kind==SV_STORE)&&v->mem==SM_RAW))return false;
+        }
+    }
+    bool any=false;
+    for(int i=0;i<L->body.n;i++){
+        SsaBlock *sb=SB(L->body.v[i]);
+        for(int k=0;k<sb->insts.n;k++){
+            SsaValue *c=SV(sb->insts.v[k]);
+            if(c->kind!=SV_STORE||!ssa_field_access(c)||c->b>=0)continue;
+            int base=ssa_resolve(c->a),disp=(int)(int32_t)c->imm,size=ssa_access_size(c);Type ty=c->ty;
+            if(size!=8||!ssa_outside(base,in)||!ssa_nonnull_at(base,pre))continue;
+            /* Every overlapping field access in the loop is exactly this one. */
+            bool ok=true;
+            for(int j=0;j<L->body.n&&ok;j++){
+                SsaBlock *b=SB(L->body.v[j]);
+                for(int q=0;q<b->insts.n&&ok;q++){
+                    SsaValue *v=SV(b->insts.v[q]);if(!ssa_field_access(v))continue;
+                    int32_t d=(int32_t)v->imm;int sz=ssa_access_size(v);
+                    if(!ssa_overlaps(SM_FIELD,disp,size,SM_FIELD,d,sz))continue;
+                    if(ssa_resolve(v->a)!=base||v->b>=0||d!=disp||sz!=size||!ssa_same_type(v->ty,ty))ok=false;
+                    if(ok&&v->kind==SV_STORE&&SV(ssa_resolve(v->args[0]))->type!=ssa_type_of(ty))ok=false;
+                }
+            }
+            if(!ok)continue;
+            int type=ssa_type_of(ty),nb=S->blocks.n;
+            SsaAddr ad={base,-1,1,SM_FIELD,disp};int init=ssa_mk_load(&ad,ty,pre);
+            int *entry=mem((size_t)nb*sizeof(int)),*exit=mem((size_t)nb*sizeof(int));IntVec phis={0};
+            for(int j=0;j<L->body.n;j++){
+                int bid=L->body.v[j];SsaBlock *b=SB(bid);int current;
+                if(b->preds.n==1&&bid!=h)current=exit[b->preds.v[0]];
+                else{current=ssa_new(SV_PHI,type,bid);SV(current)->ty=ty;ipush(&phis,current);}
+                entry[bid]=current;
+                for(int q=0;q<b->insts.n;q++){
+                    int id=b->insts.v[q];SsaValue *v=SV(id);if(!ssa_field_access(v)||ssa_resolve(v->a)!=base||(int32_t)v->imm!=disp)continue;
+                    if(v->kind==SV_LOAD)v->replaced=current;else{current=ssa_resolve(v->args[0]);v->dead=true;}
+                }
+                exit[bid]=current;
+            }
+            for(int j=0;j<phis.n;j++){
+                SsaValue *phi=SV(phis.v[j]);SsaBlock *b=SB(phi->block);int n=b->preds.n;
+                phi->args=mem((size_t)(n?n:1)*sizeof(int));phi->nargs=n;
+                for(int q=0;q<n;q++){int p=b->preds.v[q];phi->args[q]=in[p]?exit[p]:init;}
+            }
+            /* Write back on every edge that leaves the loop. */
+            int count=L->body.n;
+            for(int j=0;j<count;j++){
+                int bid=L->body.v[j];
+                for(int k=0;k<SB(bid)->nsucc;k++){
+                    int t=SB(bid)->succ[k];if(t<nb&&in[t])continue;
+                    /* A failed check ends the program: nothing to write back. */
+                    if(SB(t)->term==SJ_TRAP&&!SB(t)->insts.n)continue;
+                    if(SB(t)->preds.n==1){
+                        ssa_mk_store(&ad,ty,exit[bid],t);IntVec *list=&SB(t)->insts;int last=list->v[list->n-1];
+                        for(int q=list->n-1;q>0;q--)list->v[q]=list->v[q-1];list->v[0]=last;
+                    }else{int mid=ssa_exit_block(bid,t);ssa_mk_store(&ad,ty,exit[bid],mid);}
+                }
+            }
+            free(entry);free(exit);free(phis.v);any=true;
+            break;   /* the loop changed: find loops again */
+        }
+        if(any)break;
+    }
+    return any;
+}
+static void ssa_promote(void){
+    for(int round=0;round<64;round++){
+        ssa_dominators();
+        SsaLoop *loops=NULL;int n=ssa_find_loops(&loops),nb=S->blocks.n;char *in=mem((size_t)nb);bool changed=false;
+        for(int l=0;l<n&&!changed;l++){
+            memset(in,0,(size_t)nb);for(int i=0;i<loops[l].body.n;i++)in[loops[l].body.v[i]]=1;
+            changed=ssa_promote_loop(&loops[l],in);
+        }
+        free(in);ssa_free_loops(loops,n);
+        if(!changed)break;
+        ssa_resolve_operands();ssa_compact();
+    }
+    ssa_simplify();
+}
+/* ---- bounds checks proven by a dominating `i < n` with 0 <= i ---- */
+static int ssa_true_edge_bound(int block,int value){
+    /* n such that block only runs after `value < n` was true (signed). */
+    for(int c=block;;){
+        int p=SB(c)->idom;if(p<0||p==c)return -1;
+        SsaBlock *pb=SB(p);
+        if(pb->term==SJ_BRANCH&&pb->succ[0]==c&&SB(c)->preds.n==1&&pb->cond>=0){
+            SsaValue *k=SV(ssa_resolve(pb->cond));
+            if(k->kind==SV_BIN&&k->op=='<'&&k->aty.kind==TY_I64&&!k->aty.depth&&ssa_resolve(k->a)==value)return ssa_resolve(k->b);
+        }
+        c=p;
+    }
+}
+static bool ssa_nonneg(int v,char *visiting){
+    v=ssa_resolve(v);SsaValue *x=SV(v);
+    if(x->kind==SV_CONST)return (int64_t)x->imm>=0;
+    if(x->kind==SV_PHI){
+        if(visiting[v])return true;
+        visiting[v]=1;bool ok=true;for(int i=0;i<x->nargs&&ok;i++)ok=ssa_nonneg(x->args[i],visiting);visiting[v]=0;return ok;
+    }
+    if(x->kind==SV_BIN&&x->op=='+'&&x->ty.kind==TY_I64&&!x->ty.depth&&x->block>=0){
+        uint64_t one;int a=ssa_resolve(x->a);
+        /* a + 1 cannot overflow where a < n held. */
+        if(ssa_is_const(ssa_resolve(x->b),&one)&&one==1&&ssa_true_edge_bound(x->block,a)>=0)return ssa_nonneg(a,visiting);
+    }
+    return false;
+}
+static void ssa_bounds(void){
+    char *visiting=mem((size_t)S->values.n+1);
+    for(int r=0;r<ssa_nrpo;r++){
+        SsaBlock *b=SB(ssa_rpo[r]);
+        for(int k=0;k<b->insts.n;k++){
+            SsaValue *x=SV(b->insts.v[k]);if(x->kind!=SV_BOUNDCHK||x->dead||x->replaced>=0)continue;
+            int i=ssa_resolve(x->a),n=ssa_resolve(x->b);
+            if(ssa_true_edge_bound(x->block,i)==n&&ssa_nonneg(i,visiting))x->dead=true;
+        }
+    }
+    free(visiting);
+}
+/* An access through a pointer that is a fresh `alloc<T>(n)` (known only once
+ * the phis of locals are simplified) touches that buffer, not object fields. */
+static void ssa_fresh_buffers(void){
+    for(int i=0;i<S->values.n;i++){
+        SsaValue *v=SV(i);
+        if((v->kind==SV_LOAD||v->kind==SV_STORE)&&v->mem==SM_RAW&&!v->dead&&v->replaced<0&&SV(ssa_resolve(v->a))->kind==SV_RTALLOC)v->mem=SM_ELEM;
+    }
+}
 static void ssa_optimize(void){
+    ssa_fresh_buffers();
     ssa_dominators();
     ssa_gvn();ssa_resolve_operands();ssa_compact();
     ssa_forward_loads();ssa_resolve_operands();ssa_compact();
+    ssa_promote();ssa_dominators();ssa_gvn();ssa_resolve_operands();ssa_compact();ssa_bounds();ssa_compact();
     ssa_licm();
 }
 static void ssa_finish(void){
@@ -993,8 +1155,30 @@ static const int ssa_callee_regs[4]={3,12,13,14};            /* RBX R12 R13 R14 
 static const int ssa_any_regs[10]={6,7,8,9,10,11,3,12,13,14};
 static const int ssa_xmm_regs[14]={2,3,4,5,6,7,8,9,10,11,12,13,14,15};
 static bool ssa_needs_location(SsaValue *v){return v->kind!=SV_CONST&&v->kind!=SV_STR&&!v->fused&&v->type!=ST_VOID&&v->uses>0&&!v->dead;}
-static void ssa_use(int value,int pos){SsaValue *v=SV(value);if(pos>v->end)v->end=pos;if(pos<v->start)v->start=pos;}
+static IntVec *ssa_segs;static int *ssa_seg_block,ssa_seg_current=-1;
+static void ssa_use(int value,int pos){
+    SsaValue *v=SV(value);if(pos>v->end)v->end=pos;if(pos<v->start)v->start=pos;
+    if(ssa_seg_current<0)return;
+    IntVec *g=&ssa_segs[value];
+    if(ssa_seg_block[value]==ssa_seg_current){if(pos<g->v[g->n-2])g->v[g->n-2]=pos;if(pos>g->v[g->n-1])g->v[g->n-1]=pos;}
+    else{ipush(g,pos);ipush(g,pos);ssa_seg_block[value]=ssa_seg_current;}
+}
+/* Live segments overlap (touching ends do not: an operand's last use and
+ * the result of the same instruction may share a register). */
+static bool ssa_conflict(int a,int b){
+    IntVec *x=&ssa_segs[a],*y=&ssa_segs[b];int i=0,j=0;
+    while(i<x->n&&j<y->n){
+        int s1=x->v[i],e1=x->v[i+1],s2=y->v[j],e2=y->v[j+1];
+        if(s1<e2&&s2<e1)return true;
+        if(s1==e1&&s2<s1&&s1<e2)return true;
+        if(s2==e2&&s1<s2&&s2<e1)return true;
+        if(e1<e2)i+=2;else j+=2;
+    }
+    return false;
+}
 static bool ssa_fusable(SsaValue *c){return c->kind==SV_BIN&&ssa_compare(c->op)&&!(floating(c->aty)&&(c->op==T_EQ||c->op==T_NE));}
+static bool ssa_reg_free(IntVec *occ,int id){for(int q=0;q<occ->n;q++)if(ssa_conflict(occ->v[q],id))return false;return true;}
+static bool ssa_in_pool(const int *pool,int size,int r){for(int p=0;p<size;p++)if(pool[p]==r)return true;return false;}
 static void ssa_allocate(void){
     int nv=S->values.n,words=(nv+63)/64;IntVec ops={0};
     /* Fused compares: the only use is the branch of their own block, last. */
@@ -1043,10 +1227,14 @@ static void ssa_allocate(void){
             for(int w=0;w<words;w++){uint64_t x=gen[id][w]|(b->live_out[w]&~kill[id][w]);if(x!=b->live_in[w]){b->live_in[w]=x;changed=true;}}
         }
     }
-    /* One conservative interval per value over the emission order. */
+    /* One interval per value over the emission order (start/end), plus its
+     * live segments: at most one per block, so a register can be shared
+     * across the holes (a loop's exit path, for example). */
     for(int i=0;i<nv;i++){SsaValue *v=SV(i);v->start=INT_MAX;v->end=-1;}
+    ssa_segs=mem((size_t)nv*sizeof(IntVec));ssa_seg_block=mem((size_t)nv*sizeof(int));for(int i=0;i<nv;i++)ssa_seg_block[i]=-1;
     for(int j=0;j<S->order.n;j++){
-        int id=S->order.v[j];SsaBlock *b=SB(id);
+        int id=S->order.v[j];SsaBlock *b=SB(id);ssa_seg_current=id;
+        for(int i=0;i<nv;i++)if(SSA_HAS(b->live_in,i))ssa_use(i,b->start);
         for(int k=0;k<b->phis.n;k++)ssa_use(b->phis.v[k],b->start);
         for(int k=0;k<b->insts.n;k++){
             SsaValue *v=SV(b->insts.v[k]);ssa_use(b->insts.v[k],v->pos);
@@ -1056,8 +1244,12 @@ static void ssa_allocate(void){
         for(int s=0;s<b->nsucc;s++){
             SsaBlock *t=SB(b->succ[s]);for(int p=0;p<t->preds.n;p++)if(t->preds.v[p]==id)for(int k=0;k<t->phis.n;k++)ssa_use(SV(t->phis.v[k])->args[p],b->end);
         }
-        for(int i=0;i<nv;i++){if(SSA_HAS(b->live_in,i))ssa_use(i,b->start);if(SSA_HAS(b->live_out,i))ssa_use(i,b->end);}
+        for(int i=0;i<nv;i++)if(SSA_HAS(b->live_out,i))ssa_use(i,b->end);
     }
+    ssa_seg_current=-1;
+    /* The phi each value flows into, as an allocation hint. */
+    int *feeds=mem((size_t)nv*sizeof(int));for(int i=0;i<nv;i++)feeds[i]=-1;
+    for(int j=0;j<S->order.n;j++){SsaBlock *b=SB(S->order.v[j]);for(int k=0;k<b->phis.n;k++){SsaValue *phi=SV(b->phis.v[k]);for(int a=0;a<phi->nargs;a++)if(feeds[phi->args[a]]<0)feeds[phi->args[a]]=b->phis.v[k];}}
     IntVec calls={0};
     for(int j=0;j<S->order.n;j++){SsaBlock *b=SB(S->order.v[j]);for(int k=0;k<b->insts.n;k++){SsaValue *v=SV(b->insts.v[k]);if(ssa_calls(v))ipush(&calls,v->pos);}}
     IntVec list={0};
@@ -1068,27 +1260,47 @@ static void ssa_allocate(void){
     }
     /* Sort by start (insertion sort keeps it simple; lists are small). */
     for(int i=1;i<list.n;i++){int x=list.v[i],j=i-1;while(j>=0&&SV(list.v[j])->start>SV(x)->start){list.v[j+1]=list.v[j];j--;}list.v[j+1]=x;}
-    IntVec active={0};int gowner[16],xowner[16];for(int r=0;r<16;r++)gowner[r]=xowner[r]=-1;
+    IntVec active={0};IntVec gocc[16]={{0}},xocc[16]={{0}};
     /* Test knob: ASSIS_SSA_REGS=n shrinks the pools to exercise spilling. */
     const char *limit_text=getenv("ASSIS_SSA_REGS");int limit=limit_text?atoi(limit_text):14;if(limit<0)limit=0;
     for(int i=0;i<list.n;i++){
-        int id=list.v[i];SsaValue *cur=SV(id);bool xmm=cur->type==ST_F64;int *owner=xmm?xowner:gowner;
-        int n=0;for(int k=0;k<active.n;k++){SsaValue *a=SV(active.v[k]);if(a->end<=cur->start)(a->type==ST_F64?xowner:gowner)[a->reg]=-1;else active.v[n++]=active.v[k];}active.n=n;
+        int id=list.v[i];SsaValue *cur=SV(id);bool xmm=cur->type==ST_F64;IntVec *occ=xmm?xocc:gocc;
+        int n=0;
+        for(int k=0;k<active.n;k++){
+            SsaValue *a=SV(active.v[k]);
+            if(a->end<=cur->start){IntVec *o=&(a->type==ST_F64?xocc:gocc)[a->reg];int m=0;for(int q=0;q<o->n;q++)if(o->v[q]!=active.v[k])o->v[m++]=o->v[q];o->n=m;}
+            else active.v[n++]=active.v[k];
+        }
+        active.n=n;
         if(xmm&&cur->crosses){cur->slot=S->slots++;continue;}
         const int *pool=xmm?ssa_xmm_regs:cur->crosses?ssa_callee_regs:ssa_any_regs;int size=xmm?14:cur->crosses?4:10,reg=-1;if(size>limit)size=limit;
-        /* Hint: share the register of a phi this value feeds, or of an operand of this phi. */
-        if(cur->kind==SV_PHI){for(int k=0;k<cur->nargs&&reg<0;k++){SsaValue *o=SV(cur->args[k]);if(o->kind==SV_CONST||(o->type==ST_F64)!=xmm)continue;int r=o->reg;for(int p=0;p<size;p++)if(pool[p]==r&&owner[r]<0)reg=r;}}
-        for(int p=0;p<size&&reg<0;p++)if(owner[pool[p]]<0)reg=pool[p];
+        /* Hints: the register of the phi this value feeds, of an operand of
+         * this phi, or of this value's first operand (two-address forms). */
+        int hints[8],nh=0;
+        if(feeds[id]>=0&&SV(feeds[id])->reg>=0&&(SV(feeds[id])->type==ST_F64)==xmm)hints[nh++]=SV(feeds[id])->reg;
+        if(cur->kind==SV_PHI)for(int k=0;k<cur->nargs&&nh<6;k++){SsaValue *o=SV(cur->args[k]);if(o->kind!=SV_CONST&&o->reg>=0&&(o->type==ST_F64)==xmm)hints[nh++]=o->reg;}
+        if(cur->kind==SV_BIN&&cur->a>=0&&SV(cur->a)->reg>=0&&(SV(cur->a)->type==ST_F64)==xmm&&nh<8)hints[nh++]=SV(cur->a)->reg;
+        for(int h=0;h<nh&&reg<0;h++)if(ssa_in_pool(pool,size,hints[h])&&ssa_reg_free(&occ[hints[h]],id))reg=hints[h];
+        for(int p=0;p<size&&reg<0;p++)if(ssa_reg_free(&occ[pool[p]],id))reg=pool[p];
         if(reg<0){
-            int victim=-1;
-            for(int k=0;k<active.n;k++){SsaValue *a=SV(active.v[k]);if((a->type==ST_F64)!=xmm)continue;bool fits=false;for(int p=0;p<size;p++)if(pool[p]==a->reg)fits=true;if(fits&&(victim<0||a->end>SV(victim)->end))victim=active.v[k];}
+            /* Spill the conflicting value that lives longest, if it is the
+             * only one in its register and outlives this one. */
+            int victim=-1,vreg=-1;
+            for(int p=0;p<size;p++){
+                int r=pool[p],only=-1,count=0;
+                for(int q=0;q<occ[r].n;q++)if(ssa_conflict(occ[r].v[q],id)){only=occ[r].v[q];count++;}
+                if(count==1&&(victim<0||SV(only)->end>SV(victim)->end)){victim=only;vreg=r;}
+            }
             if(victim>=0&&SV(victim)->end>cur->end){
-                reg=SV(victim)->reg;SV(victim)->reg=-1;SV(victim)->slot=S->slots++;
-                int m=0;for(int k=0;k<active.n;k++)if(active.v[k]!=victim)active.v[m++]=active.v[k];active.n=m;
+                reg=vreg;SV(victim)->reg=-1;SV(victim)->slot=S->slots++;
+                IntVec *o=&occ[vreg];int m=0;for(int q=0;q<o->n;q++)if(o->v[q]!=victim)o->v[m++]=o->v[q];o->n=m;
+                m=0;for(int k=0;k<active.n;k++)if(active.v[k]!=victim)active.v[m++]=active.v[k];active.n=m;
             }else{cur->slot=S->slots++;continue;}
         }
-        cur->reg=reg;owner[reg]=id;ipush(&active,id);
+        cur->reg=reg;ipush(&occ[reg],id);ipush(&active,id);
     }
+    for(int r=0;r<16;r++){free(gocc[r].v);free(xocc[r].v);}
+    for(int i=0;i<nv;i++)free(ssa_segs[i].v);free(ssa_segs);free(ssa_seg_block);ssa_segs=NULL;free(feeds);
     for(int i=0;i<nv;i++){
         SsaValue *v=SV(i);if(v->reg<0)continue;
         if(v->type==ST_F64){if(target_windows&&v->reg>=6)S->xsaved|=1u<<v->reg;}
@@ -1415,6 +1627,13 @@ static void ssa_emit_value(int id){
         SsaValue *b=SV(v->b);bool b_in_dst=v->reg>=0&&b->kind!=SV_CONST&&b->reg==v->reg;
         if(b_in_dst&&commutative){ssa_apply(op,v->reg,v->a);x_normalize(v->ty,v->reg);return;}
         int w=v->reg>=0&&!b_in_dst?v->reg:RAX;
+        /* Three-operand add: lea dst,[a+b] or [a+k], when a sits in another register. */
+        bool wide=(v->ty.kind==TY_I64||v->ty.kind==TY_U64)&&!v->ty.depth;
+        if(wide&&(op=='+'||(op=='-'&&constant))&&v->reg>=0&&SV(v->a)->kind!=SV_CONST&&SV(v->a)->reg>=0&&SV(v->a)->reg!=v->reg){
+            int src=SV(v->a)->reg;
+            if(constant){int64_t d=op=='-'?-(int64_t)k:(int64_t)k;if(d>=INT32_MIN&&d<=INT32_MAX&&d!=0){x_memop(0,8,false,0x8d,-1,v->reg,src,-1,1,(int32_t)d);return;}}
+            else if(op=='+'&&b->reg>=0&&b->reg!=v->reg){x_memop(0,8,false,0x8d,-1,v->reg,src,b->reg,1,0);return;}
+        }
         if(op=='*'&&constant&&x_fits32(k)&&SV(v->a)->kind!=SV_CONST&&SV(v->a)->reg>=0){
             int src=SV(v->a)->reg;
             u8(&code,0x48|(w>=8?4:0)|(src>=8?1:0));u8(&code,0x69);u8(&code,0xc0|((unsigned)(w&7)<<3)|(unsigned)(src&7));u32(&code,(uint32_t)k);
@@ -1558,7 +1777,7 @@ static void ssa_dump(Function *f){
         SsaBlock *b=SB(g->order.v[j]);fprintf(stderr,"  b%d [%d..%d] preds",g->order.v[j],b->start,b->end);for(int p=0;p<b->preds.n;p++)fprintf(stderr," b%d",b->preds.v[p]);fputc('\n',stderr);
         IntVec *lists[2]={&b->phis,&b->insts};
         for(int l=0;l<2;l++)for(int k=0;k<lists[l]->n;k++){
-            SsaValue *v=SV(lists[l]->v[k]);fprintf(stderr,"    v%d = %s t%d op%d a=%d b=%d imm=%lld reg=%d slot=%d [%d,%d]%s%s%s",lists[l]->v[k],ssa_kind_name(v->kind),v->type,v->op,v->a,v->b,(long long)v->imm,v->reg,v->slot,v->start,v->end,v->fused?" fused":"",v->crosses?" crosses":"",v->guard?" guard":"");
+            SsaValue *v=SV(lists[l]->v[k]);fprintf(stderr,"    v%d = %s t%d op%d a=%d b=%d imm=%lld reg=%d slot=%d [%d,%d]%s%s%s",lists[l]->v[k],ssa_kind_name(v->kind),v->type,v->op,v->a,v->b,(long long)v->imm,v->reg,v->slot,v->start,v->end,v->fused?" fused":"",v->crosses?" crosses":"",v->guard?" guard":"");if(v->kind==SV_LOAD||v->kind==SV_STORE)fprintf(stderr," mem%d",v->mem);
             for(int a=0;a<v->nargs;a++)fprintf(stderr," %d",v->args[a]);fputc('\n',stderr);
         }
         fprintf(stderr,"    term %d cond=%d ret=%d succ",b->term,b->cond,b->ret);for(int s=0;s<b->nsucc;s++)fprintf(stderr," b%d",b->succ[s]);fputc('\n',stderr);
