@@ -6,7 +6,7 @@ enum {
     T_BREAK,T_CONTINUE,T_ALLOC,T_LEN,T_EQ,T_NE,T_LE,T_GE,T_AND,T_OR,T_SHL,T_SHR,
     T_ADDSET,T_SUBSET,T_MULSET,T_DIVSET,T_MODSET,T_ANDSET,T_ORSET,T_XORSET,T_SHLSET,T_SHRSET,T_IMPORT,T_FILE_END,
     T_INC,T_DEC,T_YURI,T_BODY,T_STRUCT,T_BUFFER,T_TRY_BUFFER,T_ASSERT,T_BYTES,T_OWN,T_BORROW,T_MUT,T_MOVE,T_DEFER,T_DIV,T_FOR,T_READ,T_NOW,T_SAFE,T_UNSAFE,
-    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT,T_INTERP
+    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT,T_INTERP,T_GROW
 };
 typedef struct { const char *name; int kind; } Word;
 static const Word words[]={
@@ -17,7 +17,7 @@ static const Word words[]={
     {"let",T_LET},{"int",T_I64},{"byte",T_U8},{"bool",T_BOOL},{"text",T_TEXT},{"void",T_VOID},
     {"if",T_IF},{"else",T_ELSE},{"while",T_WHILE},{"return",T_RETURN},{"print",T_PRINT},
     {"new",T_NEW},{"try_new",T_TRY_NEW},{"free",T_FREE},{"self",T_SELF},{"true",T_TRUE},{"false",T_FALSE},{"null",T_NULL},
-    {"break",T_BREAK},{"continue",T_CONTINUE},{"alloc",T_BUFFER},{"try_alloc",T_TRY_BUFFER},{"len",T_LEN},{"extends",T_EXTENDS},
+    {"break",T_BREAK},{"continue",T_CONTINUE},{"alloc",T_BUFFER},{"try_alloc",T_TRY_BUFFER},{"__assis_grow",T_GROW},{"len",T_LEN},{"extends",T_EXTENDS},
     {"struct",T_STRUCT},{"assert",T_ASSERT},{"bytes",T_BYTES},
     {"own",T_OWN},{"borrow",T_BORROW},{"mut",T_MUT},{"move",T_MOVE},{"safe",T_SAFE},{"unsafe",T_UNSAFE},
     {"defer",T_DEFER},{"for",T_FOR},
@@ -156,7 +156,7 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
             char *begin=p;while(ascii_alpha((unsigned char)*p)||ascii_digit((unsigned char)*p)||*p=='_'){p++;col++;}
             t->text=copy(begin,(size_t)(p-begin));t->kind=T_ID;
             for(int i=0;words[i].name;i++)if(same(words[i].name,t->text)){t->kind=words[i].kind;break;}
-            if(t->kind==T_ID&&!strncmp(t->text,"__assis_",8)&&!current_source->internal)error(t,"o prefixo __assis_ é reservado ao compilador");
+            if((t->kind==T_ID||t->kind==T_GROW)&&!strncmp(t->text,"__assis_",8)&&!current_source->internal)error(t,"o prefixo __assis_ é reservado ao compilador");
         } else if(ascii_digit((unsigned char)*p)) {
             char *begin=p;char *q=p;
             while(ascii_digit((unsigned char)*q)||*q=='_')q++;
