@@ -131,7 +131,8 @@ Proposta (em fases, sem quebrar código antigo):
    despacho pela classe real (guia, capítulo 12). Traits genéricos
    (`trait Comparavel<T>`, `<T: Comparavel<T>>`, `Comparavel<int>` como tipo): **feito**.
    Classes genéricas implementando traits (`class Caixa<T> implements Forma`): **feito**
-   (falta só `implements Comparavel<T>` com o próprio parâmetro da classe). `HashMap<String, V>`: **feito**
+   (falta só `implements Comparavel<T>` com o próprio parâmetro da classe). Trait
+   genérico usando outro trait genérico nos métodos: **feito**. `HashMap<String, V>`: **feito**
    (vira `collections::StringMap<V>` ou `owned::OwnedStringMap<V>`).
 
 Itens 3 a 5 tocam o gerador de código (coerções, runtime de `print`); devem

@@ -276,6 +276,11 @@ class StringsTraits(unittest.TestCase):
                       'class G<T> implements Comparavel<T> { let x: T; fn init(mut self, x: T) { self.x = x; } fn compare(self, other: T): int { return 0; } }\n'
                       'fn main() { print(1); }', 'ainda não implementa Comparavel<T> com o próprio parâmetro T')
 
+    def test_generic_traits_use_other_generic_traits(self):
+        # Comparavel<T> dentro de Ordem<T> e do próprio Comparavel<T>; um
+        # parâmetro trait genérico depois de outro (b: Comparavel<int>) não é bound.
+        self.both('trait Comparavel<T> {\n    fn compare(self, other: T): int;\n    fn igual(self, outro: Comparavel<T>, x: T): bool { return self.compare(x) == outro.compare(x); }\n}\ntrait Ordem<T> {\n    fn chave(self): int;\n    fn antes(self, outro: Comparavel<T>, x: T): bool { return outro.compare(x) > self.chave(); }\n}\nclass Nota implements Comparavel<int>, Ordem<int> {\n    let v: int;\n    fn init(mut self, v: int) { self.v = v; }\n    fn compare(self, other: int): int { return self.v - other; }\n    fn chave(self): int { return 0; }\n}\nfn diferenca(x: int, c: Comparavel<int>): int { return c.compare(x); }\nfn main() {\n    val n = new Nota(5);\n    val m = new Nota(5);\n    print(n.antes(n, 3), n.antes(n, 9), n.igual(m, 1), diferenca(2, n));\n}\n', 'true false true 3\n')
+
     def test_trait_rejections(self):
         self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} }\nfn main() {}', 'A não implementa N.nome')
         self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} fn nome(self): int { return 1; } }\nfn main() {}', 'nome deve retornar String como em N')

@@ -178,6 +178,8 @@ fn main() {
   com `Nota` falha, porque `Nota` implementa `Comparavel<int>`, não
   `Comparavel<Nota>`.
 - `trait Par<A, B>` aceita vários parâmetros: `Par<int, String>`.
+- Um trait genérico pode usar outro (ou ele mesmo) nos métodos:
+  `fn antes(self, outro: Comparavel<T>, x: T): bool`.
 - Um trait genérico sempre recebe argumentos: `implements Comparavel` sem
   `<...>` é erro.
 - Num módulo, escreva `public trait Comparavel<T>`; quem importa usa
@@ -241,7 +243,6 @@ diferente), `parâmetro x de f deve ser int` (parâmetro diferente),
 
 - Uma classe genérica não implementa um trait genérico com o próprio
   parâmetro (`class Caixa<T> implements Comparavel<T>`); use um tipo concreto.
-- Um trait genérico não usa outro trait genérico dentro dos próprios métodos.
 - Tipos que já existem (`int`, `String`) não recebem traits novos.
 
 ## Próximo passo

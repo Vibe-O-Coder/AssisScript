@@ -237,6 +237,62 @@ static char *trait_mangle(const char *name,Vec texts){
     for(int i=0;i<texts.n;i++){strncat(buf,"_",sizeof(buf)-strlen(buf)-1);for(const char *c=texts.v[i];*c&&strlen(buf)+2<sizeof(buf);c++){size_t at=strlen(buf);buf[at]=isalnum((unsigned char)*c)?*c:'_';buf[at+1]=0;}}
     return copy(buf,strlen(buf));
 }
+static Vec *trait_instance_tokens;
+/* One token of `in` at i: a use `Name<args>` of a template becomes the
+ * instance name (declaring the instance on first use) or, in a type-parameter
+ * list, a bound. Instance bodies are expanded again, so a generic trait may
+ * use another one (`fn antes(self, outro: Comparavel<T>)`). Returns the last
+ * index consumed. */
+static int trait_use(Vec *in,int i,Vec *out,int depth){
+    Token *t=in->v[i];
+    if(t->kind==T_ID&&trait_template(t->text)&&!(i+1<in->n&&((Token*)in->v[i+1])->kind=='<'))error(t,"trait genérico %s exige argumentos de tipo: %s<...>",t->text,t->text);
+    TraitTemplate *tt=t->kind==T_ID&&i+1<in->n&&((Token*)in->v[i+1])->kind=='<'?trait_template(t->text):NULL;
+    if(!tt){push(out,t);return i;}
+    int at=i+1;Vec texts={0},lists={0};
+    if(!trait_args(in,&at,&texts,&lists))error(t,"argumentos de %s<...> incompletos",tt->name);
+    if(texts.n!=tt->params.n)error(t,"%s espera %d argumento(s) de tipo",tt->name,tt->params.n);
+    tt->used=true;
+    /* Bound position: `<... P : Name<...>` inside a type-parameter list. */
+    bool bound=out->n>=3&&((Token*)out->v[out->n-1])->kind==':'&&((Token*)out->v[out->n-2])->kind==T_ID&&(((Token*)out->v[out->n-3])->kind=='<'||((Token*)out->v[out->n-3])->kind==',');
+    /* `f(a: int, b: Comparavel<int>)` has the same shape: a bound needs the
+     * innermost open bracket to be the '<' of a type-parameter list. */
+    if(bound){
+        int level=0;bool angle=false;
+        for(int k=out->n-3;k>=0;k--){
+            int kind=((Token*)out->v[k])->kind;
+            if(kind==')'||kind=='>'||kind==']'||kind=='}')level++;
+            else if(kind==T_SHR)level+=2;
+            else if(kind=='('||kind=='<'||kind=='['||kind=='{'){if(level){level--;continue;}angle=kind=='<';break;}
+        }
+        bound=angle;
+    }
+    if(bound){
+        TraitBound *b=mem(sizeof(*b));b->param=out->v[out->n-2];b->template=tt->name;b->args=texts;b->at=t;push(&trait_bounds,b);
+        out->n--;/* drop ':' */ return at-1;
+    }
+    char *mangled=trait_mangle(tt->name,texts);
+    bool known=false;for(int k=0;k<trait_instances.n;k++)if(same(((TraitInstance*)trait_instances.v[k])->mangled,mangled))known=true;
+    if(!known){
+        if(depth>=32)error(t,"traits genéricos aninhados demais (32 níveis) ao expandir %s",tt->name);
+        TraitInstance *instance=mem(sizeof(*instance));instance->mangled=mangled;instance->template=tt->name;instance->args=texts;push(&trait_instances,instance);
+        int index=0;for(int k=0;k<trait_templates.n;k++)if(trait_templates.v[k]==tt)index=k;
+        Vec body={0};
+        int start=tt->start+3;while(((Token*)tokens.v[start])->kind!='{')start++;
+        for(int k=start;k<=tt->end;k++){
+            Token *b=tokens.v[k];int p=-1;
+            if(b->kind==T_ID)for(int q=0;q<tt->params.n;q++)if(same(b->text,tt->params.v[q]))p=q;
+            if(p<0){push(&body,token_clone(b,b->kind,NULL));continue;}
+            Vec *list=lists.v[p];for(int q=0;q<list->n;q++){Token *a=list->v[q];Token *c=token_clone(a,a->kind,NULL);c->line=b->line;c->col=b->col;push(&body,c);push(&trait_arg_tokens,c);}
+        }
+        Vec expanded={0};
+        for(int k=0;k<body.n;k++)k=trait_use(&body,k,&expanded,depth+1);
+        Vec *dst=&trait_instance_tokens[index];Token *head=tokens.v[tt->start];
+        if(tt->exported)push(dst,tokens.v[tt->start-1]);push(dst,head);push(dst,token_clone(tokens.v[tt->start+1],T_ID,mangled));
+        for(int k=0;k<expanded.n;k++)push(dst,expanded.v[k]);
+        free(body.v);free(expanded.v);
+    }
+    push(out,token_clone(t,T_ID,mangled));return at-1;
+}
 static void expand_generic_traits(void){
     /* 1. Templates. */
     for(int i=0;i+2<tokens.n;i++){
@@ -252,41 +308,14 @@ static void expand_generic_traits(void){
     }
     if(!trait_templates.n)return;
     /* 2. Uses: rewrite `Name<args>` (outside templates) and collect instances. */
-    Vec out={0};Vec *instance_tokens=mem(sizeof(Vec)*trait_templates.n);
+    Vec out={0};trait_instance_tokens=mem(sizeof(Vec)*trait_templates.n);
     for(int i=0;i<tokens.n;i++){
         Token *t=tokens.v[i];
         TraitTemplate *inside=NULL;for(int k=0;k<trait_templates.n;k++){TraitTemplate *tt=trait_templates.v[k];if(i>=tt->start&&i<=tt->end)inside=tt;}
         if(inside){push(&out,t);continue;}
-        if(t->kind==T_ID&&trait_template(t->text)&&!(i+1<tokens.n&&((Token*)tokens.v[i+1])->kind=='<'))error(t,"trait genérico %s exige argumentos de tipo: %s<...>",t->text,t->text);
-        TraitTemplate *tt=t->kind==T_ID&&i+1<tokens.n&&((Token*)tokens.v[i+1])->kind=='<'?trait_template(t->text):NULL;
-        if(!tt){push(&out,t);continue;}
-        int at=i+1;Vec texts={0},lists={0};
-        if(!trait_args(&tokens,&at,&texts,&lists))error(t,"argumentos de %s<...> incompletos",tt->name);
-        if(texts.n!=tt->params.n)error(t,"%s espera %d argumento(s) de tipo",tt->name,tt->params.n);
-        tt->used=true;
-        /* Bound position: `<... P : Name<...>` inside a type-parameter list. */
-        bool bound=out.n>=3&&((Token*)out.v[out.n-1])->kind==':'&&((Token*)out.v[out.n-2])->kind==T_ID&&(((Token*)out.v[out.n-3])->kind=='<'||((Token*)out.v[out.n-3])->kind==',');
-        if(bound){
-            TraitBound *b=mem(sizeof(*b));b->param=out.v[out.n-2];b->template=tt->name;b->args=texts;b->at=t;push(&trait_bounds,b);
-            out.n--;/* drop ':' */ i=at-1;continue;
-        }
-        char *mangled=trait_mangle(tt->name,texts);
-        bool known=false;for(int k=0;k<trait_instances.n;k++)if(same(((TraitInstance*)trait_instances.v[k])->mangled,mangled))known=true;
-        if(!known){
-            TraitInstance *in=mem(sizeof(*in));in->mangled=mangled;in->template=tt->name;in->args=texts;push(&trait_instances,in);
-            int index=0;for(int k=0;k<trait_templates.n;k++)if(trait_templates.v[k]==tt)index=k;
-            Vec *dst=&instance_tokens[index];Token *head=tokens.v[tt->start];
-            if(tt->exported)push(dst,tokens.v[tt->start-1]);push(dst,head);push(dst,token_clone(tokens.v[tt->start+1],T_ID,mangled));
-            int body=tt->start+3;while(((Token*)tokens.v[body])->kind!='{')body++;
-            for(int k=body;k<=tt->end;k++){
-                Token *b=tokens.v[k];int p=-1;
-                if(b->kind==T_ID)for(int q=0;q<tt->params.n;q++)if(same(b->text,tt->params.v[q]))p=q;
-                if(p<0){push(dst,b);continue;}
-                Vec *list=lists.v[p];for(int q=0;q<list->n;q++){Token *a=list->v[q];Token *c=token_clone(a,a->kind,NULL);c->line=b->line;c->col=b->col;push(dst,c);push(&trait_arg_tokens,c);}
-            }
-        }
-        push(&out,token_clone(t,T_ID,mangled));i=at-1;
+        i=trait_use(&tokens,i,&out,0);
     }
+    Vec *instance_tokens=trait_instance_tokens;
     /* 3. Replace each template by its instances. */
     Vec result={0};
     for(int i=0;i<out.n;i++){
