@@ -1,3 +1,5 @@
+> Fonte oficial: [FluxStyle-FS-](https://github.com/Vibe-O-Coder/FluxStyle-FS-). Esta biblioteca é uma cópia sincronizada com `tools/sync-ecosystem.py`; veja o [estado do ecossistema](ecossistema/ESTADO-ATUAL.md).
+
 # fluxstyle — perfil local FS, v1
 
 `import "std/fluxstyle.assis";` depende de htdl e suas dependências. Biblioteca

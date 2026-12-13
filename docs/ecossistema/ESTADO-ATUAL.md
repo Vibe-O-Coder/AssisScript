@@ -1,3 +1,17 @@
+> **Continuação de 13/12/2026 — etapa 3: repositórios próprios.**
+> HTDL, FluxStyle e SansSCript agora têm fonte oficial nos repositórios
+> [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-),
+> [FluxStyle-FS-](https://github.com/Vibe-O-Coder/FluxStyle-FS-) e
+> [SansSCript-SSC-](https://github.com/Vibe-O-Coder/SansSCript-SSC-), cada um com
+> `std/<módulo>.assis`, especificação, exemplos, testes e CI. O AssisScript segue
+> distribuindo cópias em `stdlib/` (o navegador que ainda vive aqui depende
+> delas); mudanças entram primeiro no repositório próprio e vêm para cá com
+> `python3 tools/sync-ecosystem.py --apply`. Para testar uma versão sem copiar,
+> ponha a raiz do repositório no `ASSIS_PATH`, que tem prioridade sobre a stdlib.
+> O navegador (`providers/`, `page*`, `frame*`, `viewer`, `reader`) vai para o
+> [AssisBrowser](https://github.com/Vibe-O-Coder/AssisBrowser) na etapa 4, e a
+> busca para o [WebAssis](https://github.com/Vibe-O-Coder/WebAssis-Searchengine-).
+
 > **Continuação de 28/11/2026 — 59,20%, 0/5 gates.**
 > Use a branch `work/ecosystem-2026-11-28`. O candidato alpha.17 tem
 > confirmação IME atômica no provider Windows e migração reversível

@@ -1,3 +1,5 @@
+> Fonte oficial: [SansSCript-SSC-](https://github.com/Vibe-O-Coder/SansSCript-SSC-). Esta biblioteca é uma cópia sincronizada com `tools/sync-ecosystem.py`; veja o [estado do ecossistema](ecossistema/ESTADO-ATUAL.md).
+
 A coordenação agregada agora está em [motionpage](BIBLIOTECA-motionpage.md): cota de 256 canais, candidatos independentes, foco de ancestrais e composição no Frame. Os limites por nó descritos abaixo continuam válidos.
 
 # sanscript — SSC experimental finito, v1
