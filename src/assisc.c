@@ -1159,7 +1159,16 @@ static int compiler_main(int argc,char **argv){
     write_executable(output);if(debug_symbols&&!bundle_app)write_debug_map(output);printf("ASSIS: executável nativo gerado em %s\n",output);return 0;
 }
 #ifdef _WIN32
+/* An internal crash reports where it happened instead of exiting silently. */
+static LONG WINAPI crash_report(EXCEPTION_POINTERS *e){
+    uintptr_t base=(uintptr_t)GetModuleHandleW(NULL);
+    fprintf(stderr,"ASSIS: falha interna do compilador 0x%08lx em +0x%llx",(unsigned long)e->ExceptionRecord->ExceptionCode,(unsigned long long)((uintptr_t)e->ExceptionRecord->ExceptionAddress-base));
+    if(ssa_current)fprintf(stderr," (SSA: construindo %s)",ssa_current->t->text);
+    else if(generating)fprintf(stderr," (gerando %s%s)",generating->t->text,generating->ssa?" via SSA":"");
+    fputc('\n',stderr);fflush(stderr);return EXCEPTION_EXECUTE_HANDLER;
+}
 int wmain(int argc,wchar_t **wide_argv){
+    SetUnhandledExceptionFilter(crash_report);
     SetConsoleOutputCP(CP_UTF8);_setmode(_fileno(stdout),_O_BINARY);_setmode(_fileno(stderr),_O_BINARY);
     char **argv=mem(((size_t)argc+1)*sizeof(char*));for(int i=0;i<argc;i++)argv[i]=utf8_path(wide_argv[i]);
     return compiler_main(argc,argv);

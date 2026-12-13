@@ -88,6 +88,7 @@ static bool ssa_disabled,ssa_inlining;
 static int ssa_inline_budget;
 static int ssa_bail_line,ssa_bail_kind=-1;   /* kind: unsupported BackendValue (ASSIS_SSA_WHY) */
 static bool ssa_building;
+static Function *ssa_current;   /* function being built (crash diagnostics) */
 static void ssa_bail_at(int line){if(!ssa_building){fprintf(stderr,"SSA BAIL FORA DO BUILD ssa.h:%d\n",line);abort();}ssa_bail_line=line;longjmp(ssa_escape,1);}
 #define ssa_bail() ssa_bail_at(__LINE__)
 static SsaValue *SV(int id){return S->values.v[id];}
@@ -2356,10 +2357,10 @@ static void prepare_ssa(void){
     if(!optimize||debug_symbols||target_arm64||target_page||ssa_disabled)return;
     /* Pass 1 builds every function alone (its size decides inlining);
      * pass 2 rebuilds them with small callees inlined. */
-    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];ssa_building=true;f->ssa=ssa_build(f,false);ssa_building=false;if(f->ssa){S=f->ssa;f->ssa_size=ssa_count_live();S=NULL;}}
+    for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];ssa_building=true;ssa_current=f;f->ssa=ssa_build(f,false);ssa_building=false;ssa_current=NULL;if(f->ssa){S=f->ssa;f->ssa_size=ssa_count_live();S=NULL;}}
     for(int i=0;i<all_functions.n;i++){
         Function *f=all_functions.v[i];
-        if(!f->ssa||((SsaFunction*)f->ssa)->inline_only)continue;ssa_building=true;SsaFunction *g=ssa_build(f,true);ssa_building=false;if(g)f->ssa=g;
+        if(!f->ssa||((SsaFunction*)f->ssa)->inline_only)continue;ssa_building=true;ssa_current=f;SsaFunction *g=ssa_build(f,true);ssa_building=false;ssa_current=NULL;if(g)f->ssa=g;
     }
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(f->ssa&&((SsaFunction*)f->ssa)->inline_only)f->ssa=NULL;}
     bool dump=getenv("ASSIS_SSA_DUMP")!=NULL;
