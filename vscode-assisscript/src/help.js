@@ -32,12 +32,25 @@ function helpWords() {
     return [...new Set([...Object.keys(guide), ...Object.keys(reference.keywords)])];
 }
 
-/** Finds the plain-language explanation for a compiler message. */
-function explain(message, hint) {
+const codes = diagnosticRules.codes || {};
+
+/** Category of a compiler code (A100 syntax, A200 names...), or undefined. */
+function category(code) {
+    const entry = typeof code === 'string' && code[0] !== '$' ? codes[code] : undefined;
+    return entry ? { code, name: entry.name, explanation: entry.explanation || undefined } : undefined;
+}
+
+/**
+ * Finds the plain-language explanation for a compiler message. A specific
+ * rule wins; otherwise the code's category explains the kind of error.
+ */
+function explain(message, hint, code) {
     const rule = rules.find(r => r.regex.test(message));
+    const kind = category(code);
     return {
         rule,
-        explanation: rule?.explanation,
+        category: kind,
+        explanation: rule?.explanation ?? kind?.explanation,
         // Generic compiler hints add noise next to a specific explanation.
         hint: hint && !(rule && genericHints.has(hint)) ? hint : undefined
     };
@@ -90,4 +103,4 @@ function quickFixes(message, lines, line) {
     return fixes;
 }
 
-module.exports = { guide, keywordMarkdown, helpWords, explain, quickFixes, commandLink };
+module.exports = { guide, keywordMarkdown, helpWords, explain, category, quickFixes, commandLink };

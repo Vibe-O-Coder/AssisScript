@@ -28,4 +28,4 @@ fn main() {
 
 `append_f64` calcula a expansão decimal exata com inteiros grandes e confere
 cada candidato com `parse::parse_f64`; custa alguns microssegundos por número.
-`print(x)` com `f64` ainda mostra hexadecimal; use `fmt` para mostrar decimais.
+`print(x)` com `f64` mostra o mesmo decimal de `append_f64`; use `append_fixed` para casas fixas.

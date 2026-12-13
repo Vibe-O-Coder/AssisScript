@@ -209,6 +209,6 @@ diferente), `parâmetro x de f deve ser int` (parâmetro diferente),
 - Um trait genérico não usa outro trait genérico dentro dos próprios métodos.
 - Tipos que já existem (`int`, `String`) não recebem traits novos.
 
-## Fim do guia
+## Próximo passo
 
-Volte ao [índice](README.md) ou consulte a [referência rápida](REFERENCIA-RAPIDA.md).
+[A biblioteca padrão no dia a dia](13-biblioteca-padrao.md).

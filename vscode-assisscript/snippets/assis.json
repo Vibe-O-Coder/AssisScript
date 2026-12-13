@@ -203,12 +203,13 @@
   "Percorrer lista": {
     "prefix": [
       "foreach",
-      "percorrer"
+      "percorrer",
+      "forin"
     ],
-    "description": "Percorre todos os elementos de um Array pelo índice.",
+    "description": "Percorre todos os itens de um Array com for (x in lista).",
     "body": [
-      "for (let ${1:i} = 0; ${1:i} < len(${2:lista}); ${1:i}++) {",
-      "    ${0:print(${2:lista}[${1:i}]);}",
+      "for (${1:item} in ${2:lista}) {",
+      "    ${0:print(${1:item});}",
       "}"
     ]
   },
@@ -693,6 +694,201 @@
     "description": "Monta um String com \\${...}.",
     "body": [
       "val ${1:frase} = \"${2:Olá}, \\${${3:nome}}!\";"
+    ]
+  },
+  "Intervalo": {
+    "prefix": [
+      "forrange",
+      "intervalo"
+    ],
+    "description": "Conta de início até fim - 1 com for (i in a..b).",
+    "body": [
+      "for (${1:i} in ${2:0}..${3:10}) {",
+      "    ${0:print(${1:i});}",
+      "}"
+    ]
+  },
+  "Ler linhas da entrada": {
+    "prefix": [
+      "lerlinha",
+      "readline",
+      "stdin"
+    ],
+    "description": "Lê a entrada padrão linha por linha com io::read_line (std/io).",
+    "body": [
+      "import \"std/io.assis\";",
+      "",
+      "fn main() {",
+      "    let ${1:linha} = new String();",
+      "    while (io::read_line(${1:linha})) {",
+      "        ${0:print(${1:linha});}",
+      "    }",
+      "}"
+    ]
+  },
+  "Argumentos do programa": {
+    "prefix": [
+      "args",
+      "argv",
+      "argumentos"
+    ],
+    "description": "Lê os argumentos da linha de comando com io::argc/io::argv e sai com código de erro (std/io).",
+    "body": [
+      "import \"std/io.assis\";",
+      "",
+      "fn main(): int {",
+      "    if (io::argc() < 2) {",
+      "        print(\"uso: ${1:programa} <${2:arquivo}>\");",
+      "        return 1;",
+      "    }",
+      "    let ${2:arquivo} = new String();",
+      "    io::argv(1, ${2:arquivo});",
+      "    ${0:print(${2:arquivo});}",
+      "    return 0;",
+      "}"
+    ]
+  },
+  "Ler arquivo de texto": {
+    "prefix": [
+      "lerarquivo",
+      "readfile"
+    ],
+    "description": "Lê um arquivo inteiro em um String com fs::read_text (std/fs).",
+    "body": [
+      "import \"std/fs.assis\";",
+      "",
+      "fn main(): int {",
+      "    let ${1:texto} = new String();",
+      "    if (!fs::read_text(\"${2:dados.txt}\", ${1:texto})) {",
+      "        print(\"não consegui ler ${2:dados.txt}; código\", fs::error());",
+      "        return 1;",
+      "    }",
+      "    ${0:print(${1:texto});}",
+      "    return 0;",
+      "}"
+    ]
+  },
+  "Gravar arquivo de texto": {
+    "prefix": [
+      "gravar",
+      "writefile"
+    ],
+    "description": "Grava texto em um arquivo com fs::write_text e acrescenta com fs::append_text (std/fs).",
+    "body": [
+      "import \"std/fs.assis\";",
+      "",
+      "fn main(): int {",
+      "    if (!fs::write_text(\"${1:saida.txt}\", \"${2:primeira linha}\\n\")) {",
+      "        print(\"não consegui gravar; código\", fs::error());",
+      "        return 1;",
+      "    }",
+      "    fs::append_text(\"${1:saida.txt}\", \"${3:mais uma linha}\\n\");$0",
+      "    return 0;",
+      "}"
+    ]
+  },
+  "Percorrer pasta": {
+    "prefix": [
+      "pasta",
+      "listdir"
+    ],
+    "description": "Lista os arquivos de uma pasta com fs::open_dir (std/fs).",
+    "body": [
+      "import \"std/fs.assis\";",
+      "",
+      "fn main() {",
+      "    own pasta = fs::open_dir(\"${1:.}\");",
+      "    let nome = new String();",
+      "    while (pasta.next(nome)) {",
+      "        ${0:print(fs::size(nome), nome);}",
+      "    }",
+      "}"
+    ]
+  },
+  "Ler JSON": {
+    "prefix": [
+      "json"
+    ],
+    "description": "Lê um documento JSON com json::parse e consulta campos (std/json).",
+    "body": [
+      "import \"std/json.assis\";",
+      "",
+      "fn main() {",
+      "    own doc = json::parse(\"{\\\"${1:nome}\\\": \\\"${2:Ana}\\\", \\\"${3:idade}\\\": ${4:31}}\");",
+      "    if (!doc.ok()) { print(\"JSON inválido no byte\", doc.error_at()); return; }",
+      "    val raiz = doc.root();",
+      "    let texto = new String();",
+      "    doc.string(doc.get(raiz, \"${1:nome}\"), texto);",
+      "    print(texto, doc.int_or(doc.get(raiz, \"${3:idade}\"), 0));$0",
+      "}"
+    ]
+  },
+  "Ler CSV": {
+    "prefix": [
+      "csv",
+      "tabela"
+    ],
+    "description": "Lê CSV com table::parse_csv e percorre as linhas (std/table).",
+    "body": [
+      "import \"std/table.assis\";",
+      "",
+      "fn main() {",
+      "    own t = table::parse_csv(\"${1:nome;idade\\nAna;31\\n}\", '${2:;}');",
+      "    if (!t.ok()) { print(\"CSV inválido no byte\", t.error_at()); return; }",
+      "    for (linha in 1..t.rows()) {",
+      "        ${0:print(t.field(linha, 0), t.field(linha, 1));}",
+      "    }",
+      "}"
+    ]
+  },
+  "Ordenar lista": {
+    "prefix": [
+      "ordenar",
+      "sort"
+    ],
+    "description": "Ordena um Array no lugar com list::sort ou com uma regra em list::sort_by (std/list).",
+    "body": [
+      "import \"std/list.assis\";",
+      "",
+      "fn main() {",
+      "    let ${1:xs} = [${2:5, 3, 8, 1}];",
+      "    list::sort(${1:xs});",
+      "    list::sort_by(${1:xs}, (a, b) => a > b);$0",
+      "    print(${1:xs}[0]);",
+      "}"
+    ]
+  },
+  "Sortear número": {
+    "prefix": [
+      "sortear",
+      "random",
+      "aleatorio"
+    ],
+    "description": "Sorteia com a aleatoriedade do sistema (seguro para tokens) via random::system_range (std/random).",
+    "body": [
+      "import \"std/random.assis\";",
+      "",
+      "fn main() {",
+      "    val ${1:n} = random::system_range(${2:1}, ${3:7});",
+      "    ${0:print(${1:n});}",
+      "}"
+    ]
+  },
+  "Casas decimais": {
+    "prefix": [
+      "casas",
+      "fixed",
+      "decimais"
+    ],
+    "description": "Mostra um f64 com casas decimais fixas usando fmt::append_fixed (std/fmt).",
+    "body": [
+      "import \"std/fmt.assis\";",
+      "",
+      "fn main() {",
+      "    let s = new String();",
+      "    fmt::append_fixed(s, ${1:2.0 / 3.0}, ${2:2});",
+      "    ${0:print(s);}",
+      "}"
     ]
   }
 }

@@ -44,6 +44,19 @@ test('mensagens reais do compilador recebem explicação e perdem a dica genéri
     assert.equal(help.explain('mensagem desconhecida', 'dica').hint, 'dica');
 });
 
+test('código do compilador explica a categoria quando nenhuma regra serve', () => {
+    const unknown = help.explain('algo novo que nenhuma regra conhece', 'dica', 'A400');
+    assert.equal(unknown.rule, undefined); assert.equal(unknown.category.name, 'ownership e empréstimos');
+    assert.match(unknown.explanation, /move/); assert.equal(unknown.hint, 'dica');
+    const specific = help.explain('uso de proprietário movido ou liberado: a', undefined, 'A400');
+    assert.equal(specific.rule.id, 'e-movido'); assert.equal(specific.explanation, specific.rule.explanation);
+    assert.equal(help.explain('x', undefined, 'A001').explanation, undefined);
+    assert.equal(help.category('$comment'), undefined); assert.equal(help.category(undefined), undefined);
+    const lexer = fs.readFileSync(path.resolve(__dirname, '../../src/lexer.h'), 'utf8');
+    for (const code of new Set(lexer.match(/"A\d{3}"/g).map(c => c.slice(1, -1)))) assert(help.category(code), `${code} sem categoria em diagnostics.json`);
+    assert.match(fs.readFileSync(path.resolve(__dirname, '../../docs/guia/ERROS-COMUNS.md'), 'utf8'), /<a id="codigos"><\/a>/);
+});
+
 test('correções rápidas produzem o texto esperado', () => {
     const lines = ['fn main(): int {', '    let p: Ponto = new Ponto(1, 2);', '    val x: int = 1;', '    x = 2;', '    print(legado(1));', '}'];
     const apply = fix => { const copy = [...lines]; copy[fix.line] = copy[fix.line].slice(0, fix.start) + fix.text + copy[fix.line].slice(fix.end); return copy[fix.line]; };
@@ -70,4 +83,13 @@ test('snippets têm descrição e o passo a passo aponta para arquivos existente
         if (step.media?.markdown) assert(fs.existsSync(path.join(root, step.media.markdown)), step.media.markdown);
     }
     assert(manifest.contributes.commands.some(c => c.command === 'assisscript.openGuide'));
+});
+
+test('capítulos do seletor do guia existem e cobrem todos os capítulos', () => {
+    const source = fs.readFileSync(path.resolve(__dirname, '../src/extension.js'), 'utf8');
+    const listed = new Set([...source.matchAll(/'(guia\/[^'#]+\.md)'/g)].map(m => m[1]));
+    const docs = path.resolve(__dirname, '../../docs');
+    for (const page of listed) assert(fs.existsSync(path.join(docs, page)), page);
+    for (const chapter of fs.readdirSync(path.join(docs, 'guia')).filter(f => /^\d\d-/.test(f)))
+        assert(listed.has('guia/' + chapter), `${chapter} fora do seletor de capítulos`);
 });

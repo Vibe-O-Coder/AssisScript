@@ -25,7 +25,8 @@ O passo a passo **Primeiros passos com AssisScript** está em Ajuda > Introduç�
 ### Explica a linguagem enquanto você escreve
 
 Passe o mouse sobre qualquer palavra-chave (`own`, `borrow`, `safe`, `pure`,
-`closure`, `match`, `class`...) para ver:
+`closure`, `match`, `class`, `for`/`in`, `trait`, `String`, `Result`,
+`Option`...) para ver:
 
 - o que ela significa, em linguagem simples;
 - um exemplo curto que compila;
@@ -39,7 +40,10 @@ comentário `///` também mostram assinatura e documentação.
 
 Os erros do compilador aparecem enquanto você digita. Os mais comuns ganham uma
 linha **Como resolver** e um link para a página de
-**Erros comuns** do guia (clique no código do erro).
+**Erros comuns** do guia (clique no código do erro). Os demais mostram a
+categoria do código (`A100` sintaxe, `A200` nomes, `A300` safe/pure, `A400`
+ownership, `A500` tipos) com uma orientação geral e o link para a tabela de
+códigos.
 
 Com o cursor sobre o erro, `Ctrl+.` oferece correções rápidas:
 
@@ -61,10 +65,13 @@ Digite o prefixo e escolha a sugestão. Cada modelo tem uma descrição.
 | `let`, `val`, `const`, `own` | Declarações |
 | `struct`, `valuestruct`, `enum`, `match` | Tipos compostos |
 | `class`, `extends`, `metodo`, `metodomut` | Classes e métodos |
-| `if`, `ifelse`, `for`, `foreach`, `while` | Controle de fluxo |
-| `array`, `hashmap` | Coleções |
+| `if`, `ifelse`, `ifv`, `for`, `forin`, `forrange`, `while`, `matchv`, `defer` | Controle de fluxo |
+| `array`, `hashmap`, `stringmap`, `deque`, `interp` | Coleções e texto |
 | `closure`, `closuremut` | Closures |
+| `trait`, `implements` | Traits |
 | `result`, `test`, `namespace`, `import` | Erros, testes e módulos |
+| `lerlinha`, `args`, `lerarquivo`, `gravar`, `pasta` | Entrada, argumentos, arquivos e pastas (`std/io`, `std/fs`) |
+| `json`, `csv`, `ordenar`, `casas`, `sortear`, `sha256`, `agora` | JSON, CSV, ordenação, casas decimais, sorteio, hash e data |
 
 ### Guia offline
 

@@ -35,4 +35,4 @@ fn main(): int {
 Até a 3.3.0-alpha.17 todo erro de fonte saía como A001. Ferramentas que
 testavam `code == "A001"` devem aceitar `A001` e `A100` a `A500`.
 
-A linguagem não possui try/catch, propagação automática, destrutores ou liberação por escopo. Resultados e recursos devem ser liberados em cada caminho. Falta de memória continua fatal; ponteiros brutos exigem disciplina de propriedade. Este modelo é explícito e permite recuperar erros de entrada sem abortar o processo.
+A linguagem não possui try/catch nem exceções. `Result`/`Option` com `?` propagam a falha para quem chamou, e valores `own` são liberados no fim do escopo; ponteiros brutos em `unsafe` continuam manuais. Falta de memória continua fatal; ponteiros brutos exigem disciplina de propriedade. Este modelo é explícito e permite recuperar erros de entrada sem abortar o processo.

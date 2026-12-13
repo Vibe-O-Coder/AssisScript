@@ -56,6 +56,54 @@ fn com_desconto(preco: int, pct: int): int {
 }
 ```
 
+## Mensagens de erro
+
+Cada erro mostra arquivo, linha, coluna, um **código** e uma ajuda:
+
+<!-- check: skip -->
+```text
+conta.assis:3:24: A500: operação de ponto flutuante exige tipos iguais e operador aritmético/comparação
+      print(preco * 3);
+                  ^
+  Ajuda: Confira os tipos na declaração e na assinatura da função. ...
+```
+
+O código diz a categoria: `A100` sintaxe, `A200` nomes e módulos, `A300`
+`safe`/`pure`, `A400` ownership, `A500` tipos, `A001` outros e `A002`
+ambiente/linha de comando. A tabela com o que fazer em cada caso está em
+[Erros comuns](ERROS-COMUNS.md#codigos). Editores e scripts podem pedir o
+erro em JSON com `assis check arquivo.assis --diagnostics=json`.
+
+## Desempenho
+
+`assis build` e `assis run` já otimizam: não existe modo "release" separado.
+No x86-64 (Linux, Windows e macOS Intel), funções com números, `bool`,
+`f64`, campos, listas e métodos passam por um gerador em forma SSA, que guarda
+valores em registradores, junta cálculos repetidos e tira leituras de dentro
+de laços. O resto do programa usa o gerador antigo; os dois convivem no mesmo
+executável. ARM64 usa só o gerador antigo por enquanto.
+
+Opções para comparar e investigar:
+
+| Opção | Para quê |
+|---|---|
+| `--no-ssa` | Gera tudo pelo gerador antigo. Útil para confirmar se uma diferença de resultado vem do gerador novo. |
+| `--no-opt` | Desliga todas as otimizações. |
+| `ASSIS_SSA_WHY=1 assis build ...` | Lista, no terminal de erro, as funções que ficaram no gerador antigo e por quê. |
+| `ASSIS_SSA_DUMP=1 assis build ...` | Mostra o código SSA das funções otimizadas (para quem trabalha no compilador). |
+
+<!-- check: skip -->
+```sh
+assis build fib.assis -o fib            # otimizado (padrão)
+assis build fib.assis --no-ssa -o fib2  # gerador antigo, para comparar
+ASSIS_SSA_WHY=1 assis build app.assis -o app
+```
+
+Se `--no-ssa` mudar o resultado de um programa, é um erro do compilador:
+guarde o arquivo e abra uma issue. As medições contra C (gcc -O2) estão em
+[DESEMPENHO-BACKEND-2026-12.md](../DESEMPENHO-BACKEND-2026-12.md) e em
+`benchmarks/c-comparativo`.
+
 ## Extensão do VS Code
 
 Instale o `.vsix` da raiz do repositório (Extensões > `...` > **Instalar do
@@ -69,9 +117,9 @@ para editar e rodar.
 | Explicação de palavras-chave | Passe o mouse sobre `own`, `borrow`, `safe`, `closure`, `match`... Aparece uma explicação curta, um exemplo e um link para o capítulo deste guia. |
 | Documentação de funções | Hover em funções da stdlib, métodos de `Array`/`HashMap` e funções suas com `///`. |
 | Erros enquanto digita | O compilador verifica o arquivo após uma pausa na digitação. |
-| Explicação de erros | Os erros mais comuns ganham uma explicação em linguagem simples e um link para [Erros comuns](ERROS-COMUNS.md). |
+| Explicação de erros | Os erros mais comuns ganham uma explicação em linguagem simples e um link para [Erros comuns](ERROS-COMUNS.md). Os outros mostram a categoria do código (`A100` a `A500`) e levam à tabela de códigos. |
 | Correções rápidas | Na lâmpada (Ctrl+.): trocar `let` por `own`, `val` por `let`, corrigir a declaração de `main`, envolver uma chamada em `unsafe { }`. |
-| Modelos (snippets) | Digite `main`, `fn`, `pure`, `struct`, `class`, `enum`, `match`, `for`, `closure`, `test`... |
+| Modelos (snippets) | Digite `main`, `fn`, `pure`, `struct`, `class`, `enum`, `match`, `for`, `closure`, `test`, `trait`, `interp`... e, para a biblioteca padrão, `lerlinha`, `args`, `lerarquivo`, `gravar`, `pasta`, `json`, `csv`, `ordenar`, `sortear`, `casas`. |
 | Navegação | F12 vai à definição; Ctrl+Shift+O lista funções e classes. |
 | Ajuda de parâmetros | Aparece ao digitar `(` numa chamada. |
 | Executar | Botão ▶ no topo do editor, ou **AssisScript: Compilar e executar**. Ctrl+Shift+B compila. |

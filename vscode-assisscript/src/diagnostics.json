@@ -4,6 +4,37 @@
     "Confira o trecho indicado e consulte o manual offline e a documentação da biblioteca no VS Code.",
     "Encerre o empréstimo anterior em um bloco antes de mutar, mover ou liberar o proprietário."
   ],
+  "codes": {
+    "$comment": "Categoria de cada código do compilador (src/lexer.h diagnostic_code). Usada quando nenhuma regra explica a mensagem; o link vai para ERROS-COMUNS.md#codigos.",
+    "A100": {
+      "name": "sintaxe",
+      "explanation": "Erro de escrita do código: falta `;`, `}` ou `)`, há um caractere fora do lugar ou um `${` sem `}`. Olhe o ponto indicado e a linha anterior."
+    },
+    "A200": {
+      "name": "nomes e módulos",
+      "explanation": "Um nome não foi encontrado ou não pode ser usado aqui: confira a grafia, o `import \"std/...\"` da biblioteca e se o membro é `public`."
+    },
+    "A300": {
+      "name": "safe, pure e efeitos",
+      "explanation": "O código chama algo que não cabe no nível de efeito da função: uma função `pure` com efeito, ou uma chamada insegura fora de `unsafe { }`."
+    },
+    "A400": {
+      "name": "ownership e empréstimos",
+      "explanation": "Um recurso foi usado depois de `move`, mudado enquanto estava emprestado ou emprestado para fora da função. Veja quem é o dono em cada linha (capítulo 5 do guia)."
+    },
+    "A500": {
+      "name": "tipos e chamadas",
+      "explanation": "Os tipos não combinam: números de tipos diferentes (`f64 * int`), argumento errado, valor imutável reatribuído ou trait não implementado. Converta com `f64(...)`, `int(...)` ou ajuste a assinatura."
+    },
+    "A001": {
+      "name": "outros",
+      "explanation": ""
+    },
+    "A002": {
+      "name": "ambiente e linha de comando",
+      "explanation": "O problema não está no código: arquivo não encontrado, opção inválida ou compilador indisponível."
+    }
+  },
   "rules": [
     {
       "id": "e-nao-safe",
