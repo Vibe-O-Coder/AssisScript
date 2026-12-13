@@ -238,7 +238,7 @@ class GenMem:
                               f'viaold({m})', f'int({sv}[({m}) & 1])',
                               f'ev(emk(({m}) & 7, {self.f_expr(scope, d - 1)}))', f'ev(erec(emk(({m}) & 7, 1.5), ({m}) & 3))',
                               f'run(x => x * 3 + {self.var(scope, "int") or "1"}, {m})', f'apply(twice, {m})',
-                              f'wsum(wmk({m}, {self.f_expr(scope, d - 1)}))', f'eqv(eqmk({m}))', f'qsum(aq[(({m}) & 1023) % len(aq)])',
+                              f'wsum(wmk({m}, {self.f_expr(scope, d - 1)}))', f'eqv(eqmk({m}))', f'qsum(aq[(({m}) & 1023) % len(aq)])', f'wsum(aw[(({m}) & 1023) % len(aw)])', f'tb(({m}) & 1023)',
                               f'aq[(({m}) & 1023) % (len(aq) + {self.pick([0, 0, 1])})].a',
                               'many(' + ', '.join(self.int_expr(scope, 0) for _ in range(8)) + ')'])
         if k < 0.84:
@@ -339,7 +339,7 @@ class GenMem:
             scope.append((name, 'S'))
             return [f'{pad}borrow {name}: slice<byte> = {value};']
         if k < 0.42:
-            return [f'{pad}a.push({self.int_expr(scope, 2)}); d.push({self.f_expr(scope, 2)}); aq.push(new Q({self.int_expr(scope, 1)}, {self.f_expr(scope, 1)}));']
+            return [f'{pad}a.push({self.int_expr(scope, 2)}); d.push({self.f_expr(scope, 2)}); aq.push(new Q({self.int_expr(scope, 1)}, {self.f_expr(scope, 1)})); aw.push(wmk({self.int_expr(scope, 1)}, 0.25));']
         if k < 0.50:
             return [f'{pad}if (len(a) > 0) {{ a[({self.int_expr(scope, 2)} & 1023) % len(a)] {self.pick(["=", "+=", "^="])} {self.int_expr(scope, 2)}; }}']
         if k < 0.53:
@@ -425,6 +425,8 @@ class GenMem:
             'fn erec(e: E, n: int): E { if (n <= 0) { return e; } val r: E = erec(e, n - 1); return emk(ev(r) & 15, 0.5); }',
             'pure fn twice(x: int): int { return x * 2; }',
             'value struct W { let q: Q; let k: i32; let r: Q; }',
+            'value struct T3 { let a: int; let b: int; let c: int; }',
+            'fn tb(k: int): int { own p: *T3 = alloc<T3>(3); p[k % 3] = new T3(k, k + 1, k + 2); val t: T3 = p[k % 3]; return t.a + t.b + t.c + len(p); }',
             'enum EQ { One(Q); Two(int, Q); Nada; }',
             'fn wmk(k: int, f: f64): W { return new W(new Q(k, f), i32(k * 3), new Q(k + 1, f * 2.0)); }',
             'fn wsum(w: W): int { return qsum(w.q) + int(w.k) + w.r.a + int(w.r.b); }',
@@ -439,7 +441,7 @@ class GenMem:
             'fn main(): int {',
             f'    own a: Array<int> = [{self.r.randint(0, 9)}, {self.r.randint(0, 9)}]; own d: Array<f64> = [0.5];',
             f'    own n: Node = new Node({self.r.randint(-50, 50)}); own l: Leaf = new Leaf({self.r.randint(-50, 50)});',
-            f'    own aq: Array<Q> = [new Q({self.r.randint(-9, 9)}, 0.5)];',
+            f'    own aq: Array<Q> = [new Q({self.r.randint(-9, 9)}, 0.5)]; own aw: Array<W> = [wmk({self.r.randint(-9, 9)}, 0.5)];',
             f'    borrow s: slice<byte> = utf8("{self.pick(["hello, world", "abcdefghijklmnop", "AssisScript 3.3"])}");',
         ]
         scope = []

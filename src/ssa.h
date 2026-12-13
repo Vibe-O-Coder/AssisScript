@@ -2145,7 +2145,7 @@ static void ssa_emit_value(int id){
             bool uns=ssa_unsigned(v->ty);
             if(!uns&&constant&&k){ssa_get(RAX,v->a);immediate_operation(op,k);x_normalize(v->ty,RAX);ssa_put(id,RAX);return;}
             ssa_get(RCX,v->b);ssa_get(RAX,v->a);
-            INS(0x48,0x85,0xc9);trap_if(0x84,op=='/'?2:8,v->site);
+            if(!(constant&&k)){INS(0x48,0x85,0xc9);trap_if(0x84,op=='/'?2:8,v->site);}
             if(uns){INS(0x31,0xd2,0x48,0xf7,0xf1);if(op=='%')movreg(RAX,RDX);}
             else{
                 int safe=new_label(),done=new_label();
@@ -2326,10 +2326,11 @@ static void ssa_emit(Function *f){
         }
         case SJ_BRANCH:ssa_emit_condition_branch(b,next);break;
         case SJ_RET:ssa_emit_return(b);ssa_epilogue();break;
-        case SJ_TRAP:panic_at(b->reason,b->site);break;
+        case SJ_TRAP:panic_at(b->reason,b->site?b->site:f->t);break;
         default:fatal("SSA: bloco sem terminador");
         }
     }
+    for(int i=0;i<cold_traps.n;i++){ColdTrap *trap=cold_traps.v[i];if(!trap->site)trap->site=f->t;}
     emit_cold_traps();cold_active=false;S=NULL;
 }
 static const char *ssa_kind_name(int kind){
