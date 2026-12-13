@@ -96,7 +96,8 @@ funções se chamam livremente.
 - **Emissão** com comparação fundida ao desvio, rotação de laço e as mesmas
   checagens frias e motivos de erro (divisão por zero, deslocamento, pilha).
 
-Desligado com `--no-opt`, `--symbols`, `--no-ssa` e nos alvos ARM64/página.
+Desligado com `--no-opt`, `--symbols`, `--no-ssa` e no alvo página (o ARM64
+entrou depois; veja "Backend SSA no ARM64").
 `ASSIS_SSA_DUMP=1` mostra a SSA alocada; `ASSIS_SSA_REGS=n` reduz os
 registradores para testar vagas no quadro. `tests/test-ssa.py` compara
 programas aleatórios entre SSA, `--no-ssa` e `--no-opt`.
@@ -241,3 +242,37 @@ arquivos (`File`), valores de runtime (`readln`, argumentos), `value struct`
 com mais de 16 escalares e closures que recebem fatias.
 `ASSIS_SSA_WHY=1` mostra a linha de `src/ssa.h` que recusou cada função
 (com `bvN`, o tipo de valor do IR que faltou).
+
+## Backend SSA no ARM64
+
+Linux ARM64 e macOS ARM64 usam a mesma SSA do x86_64: construção, passes e
+alocação são os de `src/ssa.h`, que agora recebe os registradores do alvo
+(`ssa_arg_regs`, `ssa_callee_regs`, `ssa_any_regs`, `ssa_xmm_regs`,
+`ssa_xcallee_regs`). Só a emissão é própria, em `src/ssa_arm64.h`.
+
+- **Registradores.** Argumentos entre funções SSA em x4–x9; inteiros e
+  referências em x4–x15 e, para valores vivos através de chamadas, x19–x26 e
+  x28 (salvos pela própria função). `f64` em d2–d7 e d16–d31, e em d8–d15
+  quando atravessa uma chamada (no x86_64 esse caso vai para o quadro).
+  Rascunho: x0–x3, x16, x17, d0, d1. x18 (plataforma) e x27 (estado do
+  runtime) não são tocados.
+- **ABI.** Igual à do gerador ARM64: a entrada pela pilha (16 bytes por
+  argumento) carrega os argumentos nos registradores e cai na entrada SSA;
+  o resultado volta em x0 (`f64` como bits). Funções SSA e do gerador
+  acumulador se chamam livremente.
+- **Emissão.** Comparação fundida ao desvio (`b.cond` direto para o bloco),
+  formas imediatas de `add`/`sub`/`cmp`, endereçamento `[base, índice, lsl]`,
+  checagens frias compartilhadas no fim da função, rotação de laço.
+  Conversões com saturação reaproveitam `a_cast` do gerador ARM64, então o
+  resultado é o mesmo do `--no-ssa`.
+- **Cobertura.** `ssa_arm64_supported` aceita só os tipos de valor que o
+  emissor conhece; qualquer valor novo (criado para o x86_64) deixa a função
+  inteira no gerador acumulador. Hoje as mesmas funções entram na SSA nos
+  dois alvos (exemplos e benchmarks de `benchmarks/c-comparativo`).
+
+Teste sem máquina ARM: `python3 tests/test-ssa.py --alvo linux-arm64
+--executor qemu-aarch64-static` (o CI roda `tests/test-ssa.py` nativo nos
+jobs ARM64). Sob qemu (que só aproxima o custo por instrução), o ganho
+sobre `--no-ssa` foi: objects 21,6x, calls 11,2x, loop 6,2x, sha256 5,9x,
+hash 4,7x, array 4,0x, sieve 3,1x, sort 2,8x, matmul 2,8x, fib 2,3x, mandel
+1,7x, strmap 1,1x.
