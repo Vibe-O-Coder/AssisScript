@@ -166,6 +166,9 @@ class Gen:
         lines = [
             'pure fn rec(n: int, acc: int): int { if (n <= 0) { return acc; } return rec(n - 1, acc + n * 3); }',
             'pure fn fibr(n: int): int { if (n < 2) { return n; } return fibr(n - 1) + fibr(n - 2); }',
+            # Self calls through +: before an observable effect (kept) and after one (accumulated).
+            'fn after(n: int): int { if (n <= 0) { return 1; } let r: int = n * 2 + after(n - 1); print(r); return r; }',
+            'fn before(n: int, k: int): int { if (n <= 0) { return k; } print(n); if (n == 3) { return before(n - 2, k * 2); } return n * k + before(n - 1, k + 1); }',
         ]
         self.functions = [('rec', ['int', 'int'], 'int')]
         for i in range(self.r.randint(1, 5)):
@@ -176,7 +179,8 @@ class Gen:
             body += self.statement(scope, 2, False, None, 1)
         printed = [n for n, _ in scope][:6] or ['0']
         main = ['fn main(): int {'] + body + [f'    print({", ".join(printed)});',
-                f'    print(fibr({self.r.randint(0, 15)}), rec({self.r.randint(0, 50)}, 1));']
+                f'    print(fibr({self.r.randint(0, 15)}), rec({self.r.randint(0, 50)}, 1));',
+                f'    print(after({self.r.randint(0, 6)}), before({self.r.randint(0, 9)}, {self.r.randint(-3, 3)}));']
         for name, params, result in self.functions[1:]:
             args = [self.int_expr(scope, 2) if t == 'int' else self.bool_expr(scope, 2) for t in params]
             main.append(f'    print({name}({", ".join(args)}));')
@@ -225,7 +229,7 @@ class GenMem:
         if k < 0.80:
             q = self.var(scope, 'P')
             if q:
-                return self.pick([f'{q}.x', f'int({q}.w)', f'pdot({q}, {self.int_expr(scope, d - 1)})', f'pdot(pmove({q}, {self.int_expr(scope, d - 1)}), 2)', f'n.take({q})'])
+                return self.pick([f'{q}.x', f'int({q}.w)', f'pdot({q}, {self.int_expr(scope, d - 1)})', f'pdot(pmove({q}, {self.int_expr(scope, d - 1)}), 2)'])
         if k < 0.84:
             return self.pick(['n.v', 'n.score(' + self.int_expr(scope, d - 1) + ')', 'call(l, ' + self.int_expr(scope, d - 1) + ')', 'call(n, 3)', 'int(n.b)', 'int(n.w)'])
         if k < 0.90:
@@ -288,6 +292,10 @@ class GenMem:
             if q and self.r.random() < 0.5:
                 value = self.pick([self.p_new(scope), f'pmove({q}, {self.int_expr(scope, 1)})', self.pick([n for n, t in scope if t == 'P'])])
                 return [f'{pad}{q} = {value};']
+            if q and self.r.random() < 0.4:
+                name = f'x{len(scope)}'
+                scope.append((name, 'int'))
+                return [f'{pad}let {name}: int = n.take({q});']
             name = f'x{len(scope)}'
             value = self.p_new(scope)
             scope.append((name, 'P'))
@@ -315,6 +323,15 @@ class GenMem:
             return [f'{pad}n.bump({self.int_expr(scope, 2)}); l.bump({self.int_expr(scope, 1)});']
         if k < 0.65:
             return [f'{pad}n.f = n.f * {self.f_expr(scope, 1)} + 1.0;']
+        if k < 0.70 and self.r.random() < 0.4:
+            # Counted loop over arrays: range checks hoisted out of the loop.
+            n = len(scope)
+            j0 = self.pick(['0', '0', '1', '-1', f'({self.int_expr(scope, 1)} & 3)'])
+            lim = self.pick(['len(a)', 'len(a) + 1', 'len(d)', str(self.r.randint(0, 12)), f'({self.int_expr(scope, 1)} & 15)'])
+            ba, bd = self.pick(['', '1 + ', '2 + ']), self.pick(['', '', '1 + '])
+            scope.append((f's{n}', 'int'))
+            return [f'{pad}let s{n}: int = 0; let j{n}: int = {j0};',
+                    f'{pad}while (j{n} < {lim}) {{ s{n} += a[{ba}j{n}] * 3; d[{bd}j{n}] = d[{bd}j{n}] + 1.5; j{n} += 1; }}']
         if k < 0.75 and depth > 0:
             c = f'i{len(scope)}'
             inner = scope + [(c, 'int')]

@@ -177,4 +177,39 @@ Resultado: `objects` caiu de 0,26 s para 0,035 s (5,3x para 0,7x do C
 `value struct` com `int`, `f64` e `i32`, passado e devolvido por funções e
 métodos.
 
-Próximas etapas: `print` de `f64` e textos, e iteração de `HashMap`.
+## Backend SSA (etapa 4): laços e alocação
+
+- **Campos em registrador nos laços.** Um campo de objeto escrito dentro de
+  um laço (mesma base, definida fora e não nula) vira um valor SSA: uma
+  leitura antes do laço, phis dentro e a escrita em cada saída. Vale quando
+  nada mais no laço pode ler ou escrever esse campo (chamadas, ponteiros
+  brutos, outra base no mesmo deslocamento). `Array.push` num laço deixa de
+  ler e gravar `_length`, `_capacity` e `_data` na memória a cada volta.
+- **Alias.** Os buffers internos das coleções e os de `alloc<T>(n)` recém
+  criados nunca se sobrepõem a campos; liberar um buffer não invalida o que
+  já foi lido.
+- **Checagens de limite.** Some a checagem dominada por `i < n` com `i >= 0`
+  provado (laço que começa em constante não negativa e soma 1). Num laço
+  contado `while (j < n) { ... a[base + j] ... j += 1; }` cuja única saída é
+  o cabeçalho e que não tem chamadas nem outras falhas possíveis, as
+  checagens do primeiro e do último índice vão para antes do laço. Se dois
+  acessos diferentes do mesmo laço estourarem, a linha do erro pode ser a do
+  outro acesso.
+- **Recursão com acumulador.** `return f(a)` e `return x + f(a)` (inteiro de
+  64 bits) dentro de `f` viram um salto para um cabeçalho com os parâmetros
+  como phis e um acumulador; `fib` passa a fazer uma chamada por volta.
+  Como na chamada de cauda simples, uma recursão assim não esgota mais a
+  pilha no build otimizado (`--no-opt` mantém a recursão).
+  `tests/test-v32.js` testa o estouro de pilha com `1 + 2 * rec(n - 1)`.
+- **Alocação de registradores.** Cada valor tem segmentos de vida por bloco,
+  então dois valores dividem um registrador nos buracos um do outro (o
+  caminho de saída de um laço, por exemplo); dicas pelo phi que o valor
+  alimenta e pelo primeiro operando; `lea` para somas de três operandos.
+
+O laço interno de `matmul` caiu de 17 para 10 instruções, e a soma de
+`array` de 6 para 5. O que falta em `array` é o crescimento do buffer: o
+runtime copia para um bloco novo em vez de usar `mremap` como o `realloc`
+do C (com `reserve` antes, o `push` fica no tempo do C).
+
+Próximas etapas: `realloc` no runtime, `print` de `f64` e textos, e
+iteração de `HashMap`.
