@@ -162,7 +162,7 @@ static void resolve_node(Node *n,Function *f){
         else if(first->kind==N_BOOL)n->decl=collection_type(type_bool,type_void,false,n->t);
         else if(first->kind==N_STR)n->decl=collection_type(type_str,type_void,false,n->t);
     }
-    if(n->kind==N_LET||n->kind==N_NEW||n->kind==N_IS||n->kind==N_CAST||(n->kind==N_BUILTIN&&(n->op==T_BUFFER||n->op==T_TRY_BUFFER)))n->decl=resolve_type(n->decl,parameters,arguments,n->t);
+    if(n->kind==N_LET||n->kind==N_NEW||n->kind==N_IS||n->kind==N_CAST||(n->kind==N_BUILTIN&&(n->op==T_BUFFER||n->op==T_TRY_BUFFER||n->op==T_GROW)))n->decl=resolve_type(n->decl,parameters,arguments,n->t);
     if(n->kind==N_NAME&&n->specialized){
         Function *generic=find_generic_function(n->t->text);
         if(!generic){if(find_fn(n->t->text))error(n->t,"função não genérica não aceita argumentos de tipo");error(n->t,"função genérica desconhecida: %s",n->t->text);}

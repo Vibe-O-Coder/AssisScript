@@ -288,6 +288,12 @@ static void backend_emit_runtime(BackendValue *v){
         if(v->mode==BM_SLICE){int valid=new_label();INS(0x48,0x3b,0x56,0x08);branch_if(0x86,valid);panic_at(4,v->site);mark(valid,&code);INS(0x48,0x8b,0x36);}
         else if(v->mode==BM_BUFFER){int valid=new_label();INS(0x48,0x3b,0x56,0xf0);branch_if(0x86,valid);panic_at(4,v->site);mark(valid,&code);}
         rt_call(v->op==T_FILE_READ?RT_file_read:v->op==T_FILE_WRITE?RT_file_write:v->op==T_WRITE_BYTES?RT_stdout_write:RT_arg_copy);return;
+    case T_GROW:{
+        backend_emit_value(v->a);INS(0x50);backend_emit_value(v->arguments.v[1]);
+        int valid=new_label();immediate(RCX,(uint64_t)INT64_MAX/(unsigned)value_size(v->element));INS(0x48,0x39,0xc8);branch_if(0x86,valid);panic_at(4,v->site);mark(valid,&code);
+        if(value_size(v->element)>1){INS(0x48,0x69,0xc0);u32(&code,(uint32_t)value_size(v->element));}
+        movreg(RSI,RAX);INS(0x5f);site(RDX,v->site);rt_call(RT_realloc);return;
+    }
     case T_READ:
         backend_emit_value(v->a);INS(0x50);backend_emit_value(v->arguments.v[1]);movreg(RSI,RAX);INS(0x5f);
         if(v->mode==BM_BUFFER){int valid=new_label();INS(0x48,0x3b,0x77,0xf0);branch_if(0x86,valid);panic_at(4,v->site);mark(valid,&code);}site(RDX,v->site);rt_call(RT_read);return;
