@@ -336,7 +336,7 @@ static void y_value(int id){
         return;
     }
     case SV_NULLCHK:y_cbz(y_reg_of(v->a,0),y_trap(1,v->site));return;
-    case SV_BOUNDCHK:y_cmp_value(y_reg_of(v->a,0),v->b);y_bcond(2,y_trap(9,v->site));return;
+    case SV_BOUNDCHK:y_cmp_value(y_reg_of(v->a,0),v->b);y_bcond(2,y_trap(v->op?v->op:9,v->site));return;
     case SV_DROP:y_get(0,v->a);a_release(v->ty);return;
     case SV_ALLOC:{
         BackendValue *c=v->bv;
