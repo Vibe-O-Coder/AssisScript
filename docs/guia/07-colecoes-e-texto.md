@@ -48,6 +48,24 @@ fn main() {
 - `set(chave, valor)` grava; `get(chave)` lê e falha se a chave não existir.
 - `get_or(chave, padrao)` devolve `padrao` quando a chave não existe.
 - `has(chave)`, `remove(chave)` e `keys()` completam o básico.
+- `for (chave in mapa)` percorre as chaves (em ordem não especificada), e
+  `for (v in mapa.values())` percorre os valores. O laço usa uma cópia das
+  chaves, então pode alterar o mapa dentro dele:
+
+```assis
+fn main() {
+    let estoque = new HashMap<int, int>();
+    estoque.set(10, 3);
+    estoque.set(20, 0);
+    for (id in estoque) {
+        if (estoque.get(id) == 0) { estoque.remove(id); }
+    }
+    print(len(estoque));
+}
+```
+
+- `keys()` e `values()` devolvem um `Array` novo com dono: guarde com
+  `own chaves = mapa.keys()` ou use direto no `for`.
 
 ### Chaves de texto: `HashMap<String, V>`
 
