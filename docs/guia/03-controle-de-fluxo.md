@@ -95,7 +95,9 @@ fn main() {
 - A variável do laço é nova a cada volta e não pode ser reatribuída.
 - A coleção fica emprestada durante o laço: `notas.push(...)` dentro dele é
   recusado, para o laço não crescer para sempre.
-- `HashMap` ainda não pode ser percorrido assim.
+- Com `HashMap`, `for (chave in mapa)` percorre as chaves, em ordem não
+  especificada. O laço usa uma cópia delas, então o corpo pode alterar o mapa
+  (capítulo 7).
 
 ## Operadores
 

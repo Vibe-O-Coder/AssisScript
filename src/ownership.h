@@ -12,7 +12,9 @@ static void owned_type(Type t,Token *where){
     if(equal_type(t,type_file))return;
     if(t.depth){if(t.depth!=1||!plain_type(pointed(t))||equal_type(pointed(t),type_str)||function_value(pointed(t)))error(where,"own buffer aceita elementos int, byte ou bool");return;}
     Collection *c=collection_of(t);
-    if(c){if(!plain_type(c->key)||(c->map&&!plain_type(c->value)))error(where,"own coleção exige elementos escalares ou text de vida externa");return;}
+    /* The trusted collection templates build keys()/values() in an own local
+     * for every element type; the caller's binding is still checked here. */
+    if(c){if((!plain_type(c->key)||(c->map&&!plain_type(c->value)))&&!(where&&where->file&&where->file->internal))error(where,"own coleção exige elementos escalares ou text de vida externa");return;}
     Class *cls=object(t)?find_class(t.name):NULL;
     if(!cls)error(where,"own aceita buffers, coleções escalares e structs; classes exigem contrato de destruição");
     if(!cls->record)for(int i=0;i<cls->methods.n;i++){Function *f=cls->methods.v[i];if(!f->receiver_mode)error(where,"classes own exigem contrato de receptor em todos os métodos");}
@@ -173,7 +175,7 @@ static void memory_expr(Node *n){
             if(v&&!v->deferred){
                 Collection *c=collection_of(n->a->a->ty);const char *name=n->a->t->text;
                 if((!c&&!n->fn->receiver_mode)||(c&&(name[0]=='_'||same(name,"dispose"))))error(n->t,"método não permitido em referência gerenciada");
-                bool read=c?(same(name,"get")||same(name,"get_or")||same(name,"contains")||same(name,"has")):n->fn->receiver_mode==2;
+                bool read=c?(same(name,"get")||same(name,"get_or")||same(name,"contains")||same(name,"has")||same(name,"keys")||same(name,"values")):n->fn->receiver_mode==2;
                 if(!read){if(n->a->a->ownership==2)error(n->t,"mutação exige acesso exclusivo");memory_access(v,n->t,true,true);reserved=memory_handle(v);reservation=memory_temps.n;}
                 loan_add(v,2,n->t,true);
             }
@@ -184,6 +186,11 @@ static void memory_expr(Node *n){
             loan_add(reserved,3,n->t,true);
         }
         loans_end(old);
+        /* keys()/values() of the intrinsic collections return own since the
+         * iteration gap was closed; legacy callers that keep the result in a
+         * plain let and free it by hand stay valid. safe_node rejects the
+         * marked node, so checked code still needs an own binding. */
+        if(r->result_mode==1&&n->ownership!=1&&n->fn&&n->fn->owner&&collection_of(n->a->a->ty)){n->legacy_own=true;n->ownership=0;return;}
         if(r->result_mode==1&&n->ownership!=1)error(n->t,"referência gerenciada não pode escapar: resultado own exige vínculo own local, transferência ou free explícito");
         n->ownership=r->result_mode;return;
     }

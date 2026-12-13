@@ -150,7 +150,8 @@ class Readability(unittest.TestCase):
         self.accepted('fn main() { val in = 3; print(in); }', '3\n')
         self.rejected('fn main() { let xs = [1, 2]; for (x in xs) { xs.push(x); } }', 'há borrow ativo')
         self.rejected('fn main() { for (x in 0..2) { x = 5; } }', 'imutável')
-        self.rejected('fn main() { let m = new HashMap<int, int>(); for (k in m) { print(k); } }', 'ainda não pode ser percorrido')
+        self.accepted('fn main() { let m = new HashMap<int, int>(); m.set(3, 4); for (k in m) { print(k, m.get(k)); } }', '3 4\n')
+        self.rejected('fn main() { let x = 3; for (k in x) { print(k); } }', 'len recebe')
 
     def test_diagnostic_codes_and_hints_by_category(self):
         import json
