@@ -283,6 +283,32 @@ class StringsTraits(unittest.TestCase):
         self.rejected(self.GENERIC + 'class A implements Comparavel { fn init(self) {} }\nfn main() {}\n',
                       'trait genérico Comparavel exige argumentos de tipo')
 
+    def test_generic_classes_implement_traits(self):
+        # Caixa<int>, Caixa<f64> e Caixa<bool> implementam Forma e
+        # Comparavel<int>; despacho por Array<Forma>, bounds e métodos padrão.
+        self.both('trait Forma {\n    fn area(self): int;\n    fn nome(self): String { return "forma"; }\n    fn crescer(mut self, n: int);\n}\ntrait Comparavel<T> { fn compare(self, other: T): int; }\nclass Quadrado implements Forma {\n    let l: int;\n    fn init(mut self, l: int) { self.l = l; }\n    fn area(self): int { return self.l * self.l; }\n    fn nome(self): String { return "quadrado"; }\n    fn crescer(mut self, n: int) { self.l += n; }\n}\nclass Caixa<T> implements Forma, Comparavel<int> {\n    let v: T; let lado: int;\n    fn init(mut self, v: T, lado: int) { self.v = v; self.lado = lado; }\n    fn area(self): int { return self.lado * 2; }\n    fn crescer(mut self, n: int) { self.lado += n; }\n    fn compare(self, other: int): int { return self.lado - other; }\n    fn valor(self): T { return self.v; }\n}\nfn total(formas: Array<Forma>): int {\n    let t = 0;\n    for (f in formas) { t += f.area(); }\n    return t;\n}\nfn maior<T: Forma>(a: T, b: T): int { if (a.area() > b.area()) { return a.area(); } return b.area(); }\nfn comparar<T: Comparavel<int>>(x: T, y: int): int { return x.compare(y); }\nfn main() {\n    val formas: Array<Forma> = [];\n    formas.push(new Quadrado(3));\n    formas.push(new Caixa<int>(7, 5));\n    formas.push(new Caixa<f64>(1.5, 10));\n    print(total(formas));\n    for (f in formas) { print(f.nome()); }\n    print(total(formas));\n    val a = new Caixa<bool>(true, 4);\n    val b = new Caixa<bool>(false, 6);\n    a.crescer(10);\n    print(maior(a, b), comparar(a, 1), a.valor(), a.nome());\n}\n', '39\nquadrado\nforma\nforma\n39\n28 13 true forma\n')
+        # Só uma classe genérica implementa, nunca instanciada ou instanciada uma vez.
+        self.both('trait K { fn v(self): int; }\n'
+                  'class G<T> implements K { let x: T; let n: int; fn init(mut self, x: T, n: int) { self.x = x; self.n = n; } fn v(self): int { return self.n; } }\n'
+                  'fn ler(k: K): int { return k.v(); }\n'
+                  'fn main() { val a = new G<int>(1, 40); val b = new G<f64>(0.5, 2); print(ler(a) + ler(b)); }\n', '42\n')
+        self.both('trait K { fn v(self): int; }\n'
+                  'class G<T> implements K { let n: int; fn init(mut self) { self.n = 1; } fn v(self): int { return self.n; } }\n'
+                  'fn ler(k: K): int { return k.v(); }\n'
+                  'fn main() { print(1); }\n', '1\n')
+        self.rejected('trait K { fn v(self): int; }\nclass G<T> implements K { let x: T; fn init(mut self, x: T) { self.x = x; } }\nfn main() { print(1); }',
+                      'G não implementa K.v')
+        self.rejected('trait K { fn v(self): int; }\nclass G<T> implements K { let x: T; fn init(mut self, x: T) { self.x = x; } fn v(self): bool { return true; } }\n'
+                      'fn main() { val g = new G<int>(1); print(g.v()); }', 'v deve retornar int como em K')
+        self.rejected('trait Comparavel<T> { fn compare(self, other: T): int; }\n'
+                      'class G<T> implements Comparavel<T> { let x: T; fn init(mut self, x: T) { self.x = x; } fn compare(self, other: T): int { return 0; } }\n'
+                      'fn main() { print(1); }', 'ainda não implementa Comparavel<T> com o próprio parâmetro T')
+
+    def test_generic_traits_use_other_generic_traits(self):
+        # Comparavel<T> dentro de Ordem<T> e do próprio Comparavel<T>; um
+        # parâmetro trait genérico depois de outro (b: Comparavel<int>) não é bound.
+        self.both('trait Comparavel<T> {\n    fn compare(self, other: T): int;\n    fn igual(self, outro: Comparavel<T>, x: T): bool { return self.compare(x) == outro.compare(x); }\n}\ntrait Ordem<T> {\n    fn chave(self): int;\n    fn antes(self, outro: Comparavel<T>, x: T): bool { return outro.compare(x) > self.chave(); }\n}\nclass Nota implements Comparavel<int>, Ordem<int> {\n    let v: int;\n    fn init(mut self, v: int) { self.v = v; }\n    fn compare(self, other: int): int { return self.v - other; }\n    fn chave(self): int { return 0; }\n}\nfn diferenca(x: int, c: Comparavel<int>): int { return c.compare(x); }\nfn main() {\n    val n = new Nota(5);\n    val m = new Nota(5);\n    print(n.antes(n, 3), n.antes(n, 9), n.igual(m, 1), diferenca(2, n));\n}\n', 'true false true 3\n')
+
     def test_trait_rejections(self):
         self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} }\nfn main() {}', 'A não implementa N.nome')
         self.rejected('trait N { fn nome(self): String; }\nclass A implements N { fn init(self) {} fn nome(self): int { return 1; } }\nfn main() {}', 'nome deve retornar String como em N')

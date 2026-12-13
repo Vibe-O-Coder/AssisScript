@@ -341,7 +341,7 @@
     },
     "trait": {
       "title": "trait: métodos que vários tipos prometem ter",
-      "summary": "Lista de assinaturas `fn m(self): T;` (obrigatórias) e métodos com corpo (padrão). Uma `class X implements Trait` escreve os obrigatórios. Um valor do tipo trait (`f: Forma`, `Array<Forma>`) aceita objetos de qualquer classe que implementa; `<T: Forma>` restringe um generic. Traits podem ser genéricos: `trait Comparavel<T>` com `class Nota implements Comparavel<Nota>`.",
+      "summary": "Lista de assinaturas `fn m(self): T;` (obrigatórias) e métodos com corpo (padrão). Uma `class X implements Trait` escreve os obrigatórios. Um valor do tipo trait (`f: Forma`, `Array<Forma>`) aceita objetos de qualquer classe que implementa; `<T: Forma>` restringe um generic. Traits podem ser genéricos: `trait Comparavel<T>` com `class Nota implements Comparavel<Nota>`. Classes genéricas também implementam: `class Caixa<T> implements Forma`.",
       "example": "trait Forma {\n    fn area(self): int;\n    fn nome(self): String { return \"forma\"; }\n}",
       "doc": "guia/12-traits.md"
     },

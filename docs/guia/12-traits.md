@@ -178,10 +178,46 @@ fn main() {
   com `Nota` falha, porque `Nota` implementa `Comparavel<int>`, não
   `Comparavel<Nota>`.
 - `trait Par<A, B>` aceita vários parâmetros: `Par<int, String>`.
+- Um trait genérico pode usar outro (ou ele mesmo) nos métodos:
+  `fn antes(self, outro: Comparavel<T>, x: T): bool`.
 - Um trait genérico sempre recebe argumentos: `implements Comparavel` sem
   `<...>` é erro.
 - Num módulo, escreva `public trait Comparavel<T>`; quem importa usa
   `ordem::Comparavel<Ponto>`, mesmo com `Ponto` privado no próprio módulo.
+
+## Classes genéricas também implementam
+
+Uma `class Caixa<T>` pode declarar `implements`. Cada `Caixa<int>`,
+`Caixa<String>`... implementa o trait, e todas entram numa mesma lista
+`Array<Forma>` ou num parâmetro `f: Forma`:
+
+```assis
+trait Forma {
+    fn area(self): int;
+    fn nome(self): String { return "forma"; }
+}
+
+class Moldura<T> implements Forma {
+    let conteudo: T;
+    let lado: int;
+    fn init(mut self, conteudo: T, lado: int) { self.conteudo = conteudo; self.lado = lado; }
+    fn area(self): int { return self.lado * self.lado; }
+}
+
+fn main() {
+    val formas: Array<Forma> = [];
+    formas.push(new Moldura<int>(7, 2));
+    formas.push(new Moldura<bool>(true, 3));
+    let total = 0;
+    for (f in formas) { total += f.area(); }
+    print(total, formas[0].nome());
+}
+```
+
+- Métodos padrão do trait valem para todas as instâncias.
+- Com trait genérico, use argumentos concretos: `class Caixa<T> implements
+  Comparavel<int>` funciona; `implements Comparavel<T>` (com o próprio `T` da
+  classe) ainda não.
 
 ## Erros comuns
 
@@ -205,8 +241,8 @@ diferente), `parâmetro x de f deve ser int` (parâmetro diferente),
 
 ## Limites atuais
 
-- Classes genéricas (`class Caixa<T>`) ainda não implementam traits.
-- Um trait genérico não usa outro trait genérico dentro dos próprios métodos.
+- Uma classe genérica não implementa um trait genérico com o próprio
+  parâmetro (`class Caixa<T> implements Comparavel<T>`); use um tipo concreto.
 - Tipos que já existem (`int`, `String`) não recebem traits novos.
 
 ## Próximo passo
