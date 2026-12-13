@@ -25,7 +25,7 @@ fn main() {
 
 | Função | Resultado |
 |---|---|
-| `equals(a, b)` / `equals_ignore_case(a, b)` | mesmos bytes (o segundo ignora maiúsculas ASCII) |
+| `equals(a, b)` / `equals_ignore_case(a, b)` | mesmos bytes (o segundo ignora maiúsculas ASCII; para todo o Unicode, veja [casing](BIBLIOTECA-casing.md)) |
 | `compare(a, b)` | -1, 0 ou 1, em ordem de bytes (= ordem de code points) |
 | `starts_with(s, p)` / `ends_with(s, p)` | prefixo / sufixo |
 | `find(s, parte)` / `find_from(s, parte, inicio)` / `find_last(s, parte)` | offset ou -1 |

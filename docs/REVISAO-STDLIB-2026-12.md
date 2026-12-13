@@ -62,7 +62,7 @@ hex/Base64/percent-encoding e data civil ISO-8601/HTTP, todos da frente
 | Prioridade | Item | Por quê / o que bloqueia |
 |---|---|---|
 | P1 | Iteração de `HashMap` intrínseco em safe | Precisa do compilador (`keys()` não devolve `own`); `StringMap`/`OrderedMap` cobrem até lá. |
-| P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | O navegador vai precisar para busca e formulários. Exige tabelas geradas do Unicode. |
+| P2 | `unicode`: maiúsculas/minúsculas fora do ASCII, normalização | **Caixa feita** em `std/casing` (Unicode 17, tabelas geradas de UCD fixado). Falta normalização NFC/NFD. |
 
 ## Conclusão da revisão (12 de dezembro de 2026)
 
