@@ -30,12 +30,15 @@ static void ssa_arm64_select(void){
 /* Every value kind and form this emitter knows. Anything else (a kind added
  * later for x86_64 only, say) keeps the function in the accumulator. */
 static bool ssa_arm64_supported(void){
+    /* Aggregates in registers (flat functions and calls, try_new) are x86_64 only. */
+    if(S->flat)return false;
     for(int i=0;i<S->values.n;i++){
         SsaValue *v=SV(i);if(v->dead||v->replaced>=0||(v->block>=0&&!SB(v->block)->reachable))continue;
+        if(v->flat||(v->kind==SV_ALLOC&&v->op))return false;
         switch(v->kind){
         case SV_CONST:case SV_PARAM:case SV_PHI:case SV_BIN:case SV_NEG:case SV_NOT:case SV_LNOT:case SV_STR:
         case SV_CAST:case SV_LOAD:case SV_STORE:case SV_NULLCHK:case SV_BOUNDCHK:case SV_DROP:case SV_ALLOC:case SV_RTALLOC:break;
-        case SV_CALL:if(v->nargs>6&&!v->mode&&v->callee->ssa)return false;if(v->mode>1)return false;break;
+        case SV_CALL:if(v->mode!=SC_DIRECT&&v->mode!=SC_VIRTUAL)return false;if(!v->callee||(v->nargs>6&&v->mode==SC_DIRECT&&v->callee->ssa))return false;break;
         case SV_PRINT:for(int a=0;a<v->nargs;a++){int t=SV(v->args[a])->type;if(t!=ST_STR&&t!=ST_F64&&t!=ST_BOOL&&t!=ST_REF&&t!=ST_INT)return false;if(t==ST_STR&&SV(v->args[a])->kind!=SV_STR)return false;}break;
         default:return false;   /* includes kinds added later (SV_ADDR, SV_PTRADD, SV_PART...) */
         }

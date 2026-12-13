@@ -215,6 +215,34 @@ do C (com `reserve` antes, o `push` fica no tempo do C).
 Próximas etapas: `realloc` no runtime, `print` de `f64` e textos, e
 iteração de `HashMap`.
 
+## Backend SSA (etapa 5): fatias, agregados fora de linha e cobertura
+
+- **Fatias.** `slice<T>` vira um par (ponteiro, tamanho) de valores SSA:
+  `utf8("...")`, `slice_of`, `len`, índice e `print` de texto. Recortes
+  mantêm as duas checagens do gerador antigo (falha 9).
+- **Agregados fora de linha.** Funções que recebem ou devolvem `value struct`
+  ou fatia ganham corpo próprio: os escalares vão nos registradores de
+  argumento (até 6) e o resultado (até 8 escalares) volta em RAX, RDX, RCX,
+  RSI, RDI, R8, R9 e R10. A entrada pela pilha (gerador antigo, ponteiros
+  de função, vtables) carrega os campos pelos ponteiros de sempre e grava o
+  resultado pelo ponteiro oculto. Chamadas a funções que ficaram no gerador
+  antigo e chamadas virtuais com agregados usam temporários na pilha.
+- **Mais construções na SSA.** `print(f64)`, `move()` de local e de campo,
+  closures e ponteiros de função, `enum` por valor (palavras de 64 bits com a
+  tag primeiro) e `match`, `try_new`, `value struct` dentro de `value struct`
+  e de variantes (até 16 escalares), arrays de `value struct`, funções
+  `extern` e chamadas com mais de seis argumentos.
+
+Resultado (razão AssisScript / C -O2, melhor de 5): array 2,3x → 1,8x,
+sha256 2,2x → 1,9x, strmap 1,5x → 0,9x; as demais cargas ficaram iguais.
+Quase todo o prelúdio (String, StringMap, parse, fmt) agora passa pela SSA.
+
+Ainda no gerador antigo: o tipo `text` legado e locais de texto, `f32`,
+arquivos (`File`), valores de runtime (`readln`, argumentos), `value struct`
+com mais de 16 escalares e closures que recebem fatias.
+`ASSIS_SSA_WHY=1` mostra a linha de `src/ssa.h` que recusou cada função
+(com `bvN`, o tipo de valor do IR que faltou).
+
 ## Backend SSA no ARM64
 
 Linux ARM64 e macOS ARM64 usam a mesma SSA do x86_64: construção, passes e
