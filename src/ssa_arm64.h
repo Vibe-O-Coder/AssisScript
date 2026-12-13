@@ -39,6 +39,7 @@ static bool ssa_arm64_supported(void){
         case SV_CALL:
             if(v->mode<SC_DIRECT||v->mode>SC_INDIRECT||v->scale>8)return false;
             if((v->mode==SC_DIRECT||v->mode==SC_VIRTUAL)&&!v->callee)return false;
+            if(v->flat&&!v->callee)return false;   /* flat closure / function pointer: x86_64 only */
             if(v->mode==SC_DIRECT&&v->callee->ssa&&v->nargs>6)return false;
             break;
         case SV_PRINT:for(int a=0;a<v->nargs;a++){int t=SV(v->args[a])->type;if(t!=ST_STR&&t!=ST_F64&&t!=ST_BOOL&&t!=ST_REF&&t!=ST_INT)return false;}break;
