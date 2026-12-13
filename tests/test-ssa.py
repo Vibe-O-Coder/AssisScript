@@ -235,7 +235,12 @@ class GenMem:
             m = self.int_expr(scope, d - 1)
             return self.pick([f'ssum({sv})', f'len({sv})', f'sfirst({sv}, ({m}) & 3)', f'scount({sv}, byte(({m}) & 127), 0)',
                               f'qsum(qstep(new Q({m}, {self.f_expr(scope, d - 1)}), ({m}) & 3))', f'rsum(rdeep(({m}) & 7, {self.f_expr(scope, d - 1)}))', f'qsum(n.half({m}))', f'qsum(half2(l, {m}))', f'qsum(qdeep(new Q({m}, {self.f_expr(scope, d - 1)}), ({m}) & 7))', f'n.eat({sv})', f'eat2(l, {sv})',
-                              f'viaold({m})', f'int({sv}[({m}) & 1])'])
+                              f'viaold({m})', f'int({sv}[({m}) & 1])',
+                              f'ev(emk(({m}) & 7, {self.f_expr(scope, d - 1)}))', f'ev(erec(emk(({m}) & 7, 1.5), ({m}) & 3))',
+                              f'run(x => x * 3 + {self.var(scope, "int") or "1"}, {m})', f'apply(twice, {m})',
+                              f'wsum(wmk({m}, {self.f_expr(scope, d - 1)}))', f'eqv(eqmk({m}))', f'qsum(aq[(({m}) & 1023) % len(aq)])',
+                              f'aq[(({m}) & 1023) % (len(aq) + {self.pick([0, 0, 1])})].a',
+                              'many(' + ', '.join(self.int_expr(scope, 0) for _ in range(8)) + ')'])
         if k < 0.84:
             return self.pick(['n.v', 'n.score(' + self.int_expr(scope, d - 1) + ')', 'call(l, ' + self.int_expr(scope, d - 1) + ')', 'call(n, 3)', 'int(n.b)', 'int(n.w)'])
         if k < 0.90:
@@ -334,7 +339,7 @@ class GenMem:
             scope.append((name, 'S'))
             return [f'{pad}borrow {name}: slice<byte> = {value};']
         if k < 0.42:
-            return [f'{pad}a.push({self.int_expr(scope, 2)}); d.push({self.f_expr(scope, 2)});']
+            return [f'{pad}a.push({self.int_expr(scope, 2)}); d.push({self.f_expr(scope, 2)}); aq.push(new Q({self.int_expr(scope, 1)}, {self.f_expr(scope, 1)}));']
         if k < 0.50:
             return [f'{pad}if (len(a) > 0) {{ a[({self.int_expr(scope, 2)} & 1023) % len(a)] {self.pick(["=", "+=", "^="])} {self.int_expr(scope, 2)}; }}']
         if k < 0.53:
@@ -414,12 +419,27 @@ class GenMem:
             'fn rdeep(k: int, x: f64): R { if (k <= 0) { return new R(k, x, i32(7), true); } val r: R = rdeep(k - 1, x * 1.5); return new R(r.a + k, r.b - 0.25, r.c * i32(3) + i32(k), !r.d); }',
             'fn rsum(r: R): int { return r.a * 1000 + int(r.b * 10.0) + int(r.c) + (if (r.d) 1 else 0); }',
             'fn half2(borrow x: Node, k: int): Q { return x.half(k); }',
+            'enum E { A(int); B(f64, i32); C; D(bool, int, u16); }',
+            'fn ev(e: E): int { match (e) { A(x) { return x; } B(f, w) { return int(f * 4.0) + int(w); } C { return -7; } D(b, x, u) { if (b) { return x + int(u); } return x - int(u); } } return 0; }',
+            'fn emk(k: int, f: f64): E { if (k % 4 == 0) { return new E.A(k); } if (k % 4 == 1) { return new E.B(f, i32(k - 3)); } if (k % 4 == 2) { return new E.C(); } return new E.D(k > 5, k * 3, u16(k + 60000)); }',
+            'fn erec(e: E, n: int): E { if (n <= 0) { return e; } val r: E = erec(e, n - 1); return emk(ev(r) & 15, 0.5); }',
+            'pure fn twice(x: int): int { return x * 2; }',
+            'value struct W { let q: Q; let k: i32; let r: Q; }',
+            'enum EQ { One(Q); Two(int, Q); Nada; }',
+            'fn wmk(k: int, f: f64): W { return new W(new Q(k, f), i32(k * 3), new Q(k + 1, f * 2.0)); }',
+            'fn wsum(w: W): int { return qsum(w.q) + int(w.k) + w.r.a + int(w.r.b); }',
+            'fn eqv(e: EQ): int { match (e) { One(q) { return qsum(q); } Two(k, q) { return k + q.a; } Nada { return 3; } } return 0; }',
+            'fn eqmk(k: int): EQ { if (k % 3 == 0) { return new EQ.One(new Q(k, 1.25)); } if (k % 3 == 1) { return new EQ.Two(k * 2, new Q(-k, 0.5)); } return new EQ.Nada(); }',
+            'fn many(a: int, b: int, c: int, d: int, e: int, f: int, g: int, h: int): int { return a - b * 2 + c * 3 - d + e * 5 - f + g * 7 - h; }',
+            'fn apply(f: pure fn(int): int, x: int): int { return f(x) + 1; }',
+            'fn run(borrow c: closure(int): int, x: int): int { return c(x) * 10 + 1; }',
             'fn qdeep(q: Q, k: int): Q { if (k <= 0) { return q; } val r: Q = qdeep(new Q(q.a + k, q.b * 0.5 + 1.0), k - 1); return new Q(r.a * 3 - k, r.b + f64(k)); }',
-            'fn viaold(k: int): int { val t = "xyz"; own lf: Leaf = new Leaf(k); borrow s: slice<byte> = utf8("hello, world"); val q: Q = qstep(new Q(k, 1.5), k & 3); print(smid(s, k & 7, 3)); return ssum(smid(s, k & 7, 3)) + q.a + int(q.b) + len(t) + rsum(rdeep(k & 3, 2.0)) + qsum(half2(lf, k)); }',
+            'fn viaold(k: int): int { val t = "xyz"; own lf: Leaf = new Leaf(k); borrow s: slice<byte> = utf8("hello, world"); val q: Q = qstep(new Q(k, 1.5), k & 3); print(smid(s, k & 7, 3)); return ssum(smid(s, k & 7, 3)) + q.a + int(q.b) + len(t) + rsum(rdeep(k & 3, 2.0)) + qsum(half2(lf, k)) + ev(erec(emk(k, 2.5), 2)) + run(x => x + k, 2) + apply(twice, k); }',
             'fn total(borrow v: Array<int>, k: int): int { let t: int = 0; let i: int = 0; while (i < len(v)) { t += v[i] * k; i += 1; } return t; }',
             'fn main(): int {',
             f'    own a: Array<int> = [{self.r.randint(0, 9)}, {self.r.randint(0, 9)}]; own d: Array<f64> = [0.5];',
             f'    own n: Node = new Node({self.r.randint(-50, 50)}); own l: Leaf = new Leaf({self.r.randint(-50, 50)});',
+            f'    own aq: Array<Q> = [new Q({self.r.randint(-9, 9)}, 0.5)];',
             f'    borrow s: slice<byte> = utf8("{self.pick(["hello, world", "abcdefghijklmnop", "AssisScript 3.3"])}");',
         ]
         scope = []

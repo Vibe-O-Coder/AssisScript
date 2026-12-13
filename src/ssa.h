@@ -41,10 +41,13 @@
 #include <setjmp.h>
 enum { SV_CONST,SV_PARAM,SV_PHI,SV_BIN,SV_NEG,SV_NOT,SV_LNOT,SV_CALL,SV_PRINT,SV_STR,
     SV_CAST,SV_LOAD,SV_STORE,SV_NULLCHK,SV_BOUNDCHK,SV_DROP,SV_ALLOC,SV_RTALLOC,
-    SV_ADDR,SV_PTRADD,SV_PART };
+    SV_ADDR,SV_PTRADD,SV_PART,SV_BITS };
 enum { ST_INT,ST_BOOL,ST_VOID,ST_STR,ST_F64,ST_REF };
 enum { SJ_NONE,SJ_JUMP,SJ_BRANCH,SJ_RET,SJ_TRAP };
 enum { SM_FIELD,SM_ELEM,SM_RAW };
+/* SV_CALL.mode: direct, through the vtable slot `op`, through a closure,
+ * through a function pointer (the last two have no callee). */
+enum { SC_DIRECT,SC_VIRTUAL,SC_CLOSURE,SC_INDIRECT };
 typedef struct {int *v,n,cap;} IntVec;
 static void ipush(IntVec *x,int value){
     if(x->n==x->cap){x->cap=x->cap?x->cap*2:8;x->v=realloc(x->v,(size_t)x->cap*sizeof(int));if(!x->v)fatal("memória insuficiente");}
@@ -96,7 +99,7 @@ static int ssa_type_of(Type t){
     case TY_BOOL:return ST_BOOL;
     case TY_F64:return ST_F64;
     case TY_VOID:return ST_VOID;
-    case TY_NULL:return ST_REF;
+    case TY_NULL:case TY_FN:return ST_REF;
     case TY_OBJ:if(inline_type(t))ssa_bail();return ST_REF;
     default:ssa_bail_kind=1000+t.kind;ssa_bail();return ST_VOID;
     }
@@ -251,7 +254,10 @@ static int ssa_trap_block(int reason,Token *site){int b=ssa_block();ssa_start(b)
  * scalar fields is a tuple of SSA values, one per field (at most 8); a local
  * of that type is one SSA variable per field. It never touches memory unless
  * it is stored into an object, an array or a pointer. */
-typedef struct {int n,offset[8];Type ty[8];} SsaLayout;
+/* tagged: an enum by value, kept as raw qwords (tag first): its variants
+ * share the words, each field in its own word (see layout_value). */
+#define SSA_PARTS 16
+typedef struct {int n,offset[SSA_PARTS];Type ty[SSA_PARTS];bool tagged;} SsaLayout;
 /* Values kept as a tuple of SSA values: value structs and slices. */
 static bool ssa_agg(Type t){return slice_type(t)||(!t.depth&&value_type(t));}
 static void ssa_layout(Type t,SsaLayout *L);
@@ -284,7 +290,7 @@ static int ssa_result_vars(Type t){SsaLayout L;ssa_layout(t,&L);int base=S->var_
 /* out (optional): receives the fields of a value struct result; such a
  * call must be inlined too. */
 static int ssa_call_aggs(SsaFrame *F,Function *callee,int n,int *args,int **aggs,int *out,int type,Token *site,int *cur,bool dynamic,int slot){
-    if(callee->callback||callee->foreign)ssa_bail();
+    if(callee->callback||(callee->foreign&&(aggs||out)))ssa_bail();
     if(out?!ssa_value_result(callee):ssa_type_of(callee->result)!=type)ssa_bail();
     int receiver=callee->owner?1:0;bool inlined=!dynamic&&ssa_can_inline(F,callee);
     SsaLayout R={0};if(out)ssa_layout(callee->result,&R);
@@ -296,7 +302,6 @@ static int ssa_call_aggs(SsaFrame *F,Function *callee,int n,int *args,int **aggs
         if(aggs&&aggs[i]){if(!ssa_agg(p->ty))ssa_bail();flat=true;continue;}
         if(inline_type(p->ty)||ssa_type_of(p->ty)!=SV(args[i])->type)ssa_bail();
     }
-    if(n>6&&!inlined&&!flat)ssa_bail();
     if(inlined){
         SsaFrame G={0};ssa_frame_init(&G,callee);G.parent=F;G.depth=F->depth+1;if(!((SsaFunction*)callee->ssa)->aggregate)ssa_inline_budget-=callee->ssa_size;
         if(receiver){G.self_var=ssa_new_var(ST_REF);ssa_write(G.self_var,*cur,args[0]);}
@@ -389,6 +394,17 @@ static void ssa_mk_store(SsaAddr *ad,Type ty,int value,int block){
     x->nargs=1;x->args=mem(sizeof(int));x->args[0]=value;
 }
 static int ssa_log2(int size){return size==1?0:size==2?1:size==4?2:size==8?3:-1;}
+/* Element i of `size` bytes as index*scale (scale 1, 2, 4 or 8). */
+static void ssa_scaled(int i,int size,int block,int *index,int *scale){
+    int s=size%8==0?8:size%4==0?4:size%2==0?2:1;*scale=s;
+    *index=size==s?i:ssa_binary('*',type_i64,type_i64,i,ssa_const(ST_INT,(uint64_t)(size/s)),NULL,block);
+}
+/* Elements in a buffer of `bytes` bytes (unsigned, as the old emitter). */
+static int ssa_count_of(int bytes,int size,int block){
+    if(size==1)return bytes;
+    if(ssa_log2(size)>0)return ssa_binary(T_SHR,ssa_u64,ssa_u64,bytes,ssa_const(ST_INT,(uint64_t)ssa_log2(size)),NULL,block);
+    return ssa_binary('/',ssa_u64,ssa_u64,bytes,ssa_const(ST_INT,(uint64_t)size),NULL,block);
+}
 static void ssa_address(SsaFrame *F,BackendValue *v,int *cur,SsaAddr *out){
     switch(v->kind){
     case BV_ADDR_FIELD:{
@@ -398,12 +414,12 @@ static void ssa_address(SsaFrame *F,BackendValue *v,int *cur,SsaAddr *out){
         out->base=b;out->index=-1;out->scale=1;out->disp=v->offset;out->mem=object(base->type)?SM_FIELD:SM_RAW;return;
     }
     case BV_ADDR_INDEX:{
-        int size=value_size(v->element);if(ssa_log2(size)<0||inline_type(v->element))ssa_bail();
+        int size=value_size(v->element);if(inline_type(v->element)&&!ssa_agg(v->element))ssa_bail();
         if(v->mode==BM_SLICE){
             /* A slice may point anywhere (buffers, collection data, text). */
-            SsaLayout L;int parts[8];ssa_aggregate(F,v->a,cur,&L,parts);int i=ssa_operand(F,v->b,cur);if(SV(i)->type!=ST_INT)ssa_bail();
+            SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,v->a,cur,&L,parts);int i=ssa_operand(F,v->b,cur);if(SV(i)->type!=ST_INT)ssa_bail();
             if(v->checked)ssa_boundchk(i,parts[1],v->site,*cur);
-            out->base=parts[0];out->index=i;out->scale=size;out->disp=0;out->mem=SM_RAW;return;
+            out->base=parts[0];ssa_scaled(i,size,*cur,&out->index,&out->scale);out->disp=0;out->mem=SM_RAW;return;
         }
         int b=ssa_operand(F,v->a,cur),i=ssa_operand(F,v->b,cur);
         if(SV(b)->type!=ST_REF||SV(i)->type!=ST_INT)ssa_bail();
@@ -414,23 +430,22 @@ static void ssa_address(SsaFrame *F,BackendValue *v,int *cur,SsaAddr *out){
                 SsaAddr h={b,-1,1,SM_FIELD,8};ssa_boundchk(i,ssa_mk_load(&h,type_i64,*cur),v->site,*cur);
             }
             SsaAddr d={b,-1,1,SM_FIELD,24};int data=ssa_mk_load(&d,data_type,*cur);
-            out->base=data;out->index=i;out->scale=size;out->disp=0;out->mem=SM_ELEM;return;
+            out->base=data;ssa_scaled(i,size,*cur,&out->index,&out->scale);out->disp=0;out->mem=SM_ELEM;return;
         }
         if(v->mode==BM_BUFFER){
             if(v->checked){
                 ssa_nullchk(b,v->site,*cur);
                 SsaAddr h={b,-1,1,SM_FIELD,-16};int bytes=ssa_mk_load(&h,type_i64,*cur);
-                int count=size>1?ssa_binary(T_SHR,ssa_u64,ssa_u64,bytes,ssa_const(ST_INT,(uint64_t)ssa_log2(size)),NULL,*cur):bytes;
-                ssa_boundchk(i,count,v->site,*cur);
+                ssa_boundchk(i,ssa_count_of(bytes,size,*cur),v->site,*cur);
             }
-            out->base=b;out->index=i;out->scale=size;out->disp=0;out->mem=SM_ELEM;return;
+            out->base=b;ssa_scaled(i,size,*cur,&out->index,&out->scale);out->disp=0;out->mem=SM_ELEM;return;
         }
         if(v->checked)ssa_nullchk(b,v->site,*cur);
         /* The buffers of the intrinsic collections (`self._data[i]`) come
          * only from alloc: they never overlap an object's fields (see also
          * ssa_fresh_buffers). */
         bool own=(v->a->kind==BV_LOAD&&v->a->a->kind==BV_ADDR_FIELD&&collection_of(v->a->a->a->type));
-        out->base=b;out->index=i;out->scale=size;out->disp=0;out->mem=own?SM_ELEM:SM_RAW;return;
+        out->base=b;ssa_scaled(i,size,*cur,&out->index,&out->scale);out->disp=0;out->mem=own?SM_ELEM:SM_RAW;return;
     }
     case BV_ADDR_DEREF:{
         int b=ssa_operand(F,v->a,cur);if(SV(b)->type!=ST_REF)ssa_bail();ssa_nullchk(b,v->site,*cur);
@@ -439,22 +454,78 @@ static void ssa_address(SsaFrame *F,BackendValue *v,int *cur,SsaAddr *out){
     default:ssa_bail_kind=v->kind;ssa_bail();
     }
 }
+static void ssa_drop(int value,Type ty,int block);
+/* try_new: reserve first (null on refusal, SV_ALLOC.op 1), then evaluate
+ * every argument once; on refusal the owned ones are dropped in reverse. */
+static int ssa_try_construct(SsaFrame *F,BackendValue *v,int *cur){
+    Class *c=v->layout;int n=v->arguments.n;bool fields=v->tagged||c->record||c->closure;
+    if(fields&&v->fields.n<n)ssa_bail();
+    int obj=ssa_new(SV_ALLOC,ST_REF,*cur);SsaValue *x=SV(obj);x->bv=v;x->site=v->site;x->op=1;x->ty=v->type;S->leaf=false;
+    int *args=mem((size_t)(n+1)*sizeof(int));args[0]=obj;int **aggs=NULL;
+    for(int i=0;i<n;i++){
+        BackendValue *arg=v->arguments.v[i];
+        if(ssa_agg(arg->type)){
+            if(!aggs)aggs=mem((size_t)(n+1)*sizeof(int*));
+            aggs[i+1]=mem(SSA_PARTS*sizeof(int));SsaLayout L;ssa_aggregate(F,arg,cur,&L,aggs[i+1]);args[i+1]=-1;continue;
+        }
+        if(inline_type(arg->type))ssa_bail();
+        args[i+1]=fields?ssa_operand_as(F,arg,cur,((Field*)v->fields.v[i])->ty):ssa_operand(F,arg,cur);
+    }
+    int ok=ssa_block(),failed=ssa_block(),join=ssa_block();
+    ssa_branch(*cur,ssa_binary(T_NE,type_bool,v->type,obj,ssa_const(ST_REF,0),NULL,*cur),ok,failed);
+    int at=ok;ssa_start(ok);
+    if(fields){
+        for(int i=0;i<n;i++){
+            Field *field=v->fields.v[i];
+            if(aggs&&aggs[i+1]){
+                if(!ssa_agg(field->ty))ssa_bail();SsaLayout L;ssa_layout(field->ty,&L);
+                for(int k=0;k<L.n;k++){SsaAddr ad={obj,-1,1,SM_FIELD,field->offset+L.offset[k]};ssa_mk_store(&ad,L.ty[k],aggs[i+1][k],at);}
+                continue;
+            }
+            if(inline_type(field->ty))ssa_bail();SsaAddr ad={obj,-1,1,SM_FIELD,field->offset};ssa_mk_store(&ad,field->ty,args[i+1],at);
+        }
+    }else if(v->callee)ssa_call_aggs(F,v->callee,n+1,args,aggs,NULL,ST_VOID,v->site,&at,false,0);
+    else if(n)ssa_bail();
+    ssa_jump(at,join);
+    ssa_start(failed);
+    for(int i=n-1;i>=0;i--){
+        bool owned=fields?((Field*)v->fields.v[i])->owned:v->callee&&((Var*)v->callee->params.v[i])->ownership==1;
+        if(owned&&args[i+1]>=0)ssa_drop(args[i+1],((BackendValue*)v->arguments.v[i])->type,failed);
+    }
+    ssa_jump(failed,join);
+    ssa_start(join);*cur=join;free(args);return obj;
+}
 static int ssa_construct(SsaFrame *F,BackendValue *v,int *cur){
     Class *c=v->layout;
-    if(v->op==T_TRY_NEW||!c||c->value||c->closure||v->temp)ssa_bail();
+    if(!c||c->value)ssa_bail();
+    if(v->temp)ssa_bail();
+    if(v->op==T_TRY_NEW)return ssa_try_construct(F,v,cur);
     int obj=ssa_new(SV_ALLOC,ST_REF,*cur);SsaValue *x=SV(obj);x->bv=v;x->site=v->site;x->nonnull=true;x->ty=v->type;S->leaf=false;
     int n=v->arguments.n;
-    if(v->tagged||c->record){
+    if(v->tagged||c->record||c->closure){
         if(v->fields.n<n)ssa_bail();
         for(int i=0;i<n;i++){
-            Field *field=v->fields.v[i];if(inline_type(field->ty))ssa_bail();
-            int a=ssa_operand(F,v->arguments.v[i],cur);SsaAddr ad={obj,-1,1,SM_FIELD,field->offset};ssa_mk_store(&ad,field->ty,a,*cur);
+            Field *field=v->fields.v[i];
+            if(ssa_agg(field->ty)){
+                SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,v->arguments.v[i],cur,&L,parts);
+                for(int k=0;k<L.n;k++){SsaAddr ad={obj,-1,1,SM_FIELD,field->offset+L.offset[k]};ssa_mk_store(&ad,L.ty[k],parts[k],*cur);}
+                continue;
+            }
+            if(inline_type(field->ty))ssa_bail();
+            int a=ssa_operand_as(F,v->arguments.v[i],cur,field->ty);SsaAddr ad={obj,-1,1,SM_FIELD,field->offset};ssa_mk_store(&ad,field->ty,a,*cur);
         }
         return obj;
     }
-    int *args=mem((size_t)(n+1)*sizeof(int));args[0]=obj;
-    for(int i=0;i<n;i++)args[i+1]=ssa_operand(F,v->arguments.v[i],cur);
-    if(v->callee)ssa_call(F,v->callee,n+1,args,ST_VOID,v->site,cur,false,0);
+    int *args=mem((size_t)(n+1)*sizeof(int));args[0]=obj;int **aggs=NULL;
+    for(int i=0;i<n;i++){
+        BackendValue *arg=v->arguments.v[i];
+        if(ssa_agg(arg->type)){
+            if(!aggs)aggs=mem((size_t)(n+1)*sizeof(int*));
+            aggs[i+1]=mem(SSA_PARTS*sizeof(int));SsaLayout L;ssa_aggregate(F,arg,cur,&L,aggs[i+1]);args[i+1]=-1;continue;
+        }
+        args[i+1]=ssa_operand(F,arg,cur);
+    }
+    if(v->callee)ssa_call_aggs(F,v->callee,n+1,args,aggs,NULL,ST_VOID,v->site,cur,false,0);
     else if(n)ssa_bail();
     free(args);return obj;
 }
@@ -462,13 +533,26 @@ static void ssa_layout(Type t,SsaLayout *L){
     if(slice_type(t)){
         /* A slice is (pointer to the first element, count). */
         Type data=slice_element(t);if(inline_type(data))ssa_bail();data.depth++;
-        L->n=2;L->offset[0]=0;L->ty[0]=data;L->offset[1]=8;L->ty[1]=type_i64;return;
+        L->n=2;L->offset[0]=0;L->ty[0]=data;L->offset[1]=8;L->ty[1]=type_i64;L->tagged=false;return;
     }
     if(!value_type(t))ssa_bail();
-    value_size(t);Class *c=find_class(t.name);if(c->tagged)ssa_bail();
+    int size=value_size(t);Class *c=find_class(t.name);L->tagged=c->tagged;
+    if(c->tagged){
+        if(size>64||size%8)ssa_bail();
+        L->n=size/8;for(int k=0;k<L->n;k++){L->offset[k]=8*k;L->ty[k]=ssa_u64;}
+        return;
+    }
     L->n=0;
     for(int i=0;i<c->fields.n;i++){
-        Field *f=c->fields.v[i];if(L->n>=8||inline_type(f->ty)||f->owned)ssa_bail();ssa_type_of(f->ty);
+        Field *f=c->fields.v[i];if(f->owned)ssa_bail();
+        if(ssa_agg(f->ty)){
+            /* A nested value struct or slice: its scalars at their offsets. */
+            SsaLayout M;ssa_layout(f->ty,&M);if(M.tagged||L->n+M.n>SSA_PARTS)ssa_bail();
+            for(int k=0;k<M.n;k++){L->offset[L->n]=f->offset+M.offset[k];L->ty[L->n]=M.ty[k];L->n++;}
+            continue;
+        }
+        if(L->n>=SSA_PARTS||inline_type(f->ty))ssa_bail();
+        ssa_type_of(f->ty);
         if(ssa_type_of(f->ty)==ST_VOID)ssa_bail();
         L->offset[L->n]=f->offset;L->ty[L->n]=f->ty;L->n++;
     }
@@ -483,8 +567,40 @@ static int ssa_agg_var(SsaFrame *F,Var *local,SsaLayout *L){
     ssa_bail();return -1;
 }
 static int ssa_agg_field(SsaLayout *L,int offset,Type ty){
+    if(L->tagged)ssa_bail();
     for(int k=0;k<L->n;k++)if(L->offset[k]==offset&&ssa_same_kind(L->ty[k],ty))return k;
     ssa_bail();return -1;
+}
+/* Same bits as another kind of value (int <-> f64, reference or bool). */
+static int ssa_bits(int x,int type,int block){
+    if(SV(x)->type==type)return x;
+    if(SV(x)->kind==SV_CONST)return ssa_const(type,SV(x)->imm);
+    int v=ssa_new(SV_BITS,type,block);SV(v)->a=x;SV(v)->ty=type==ST_INT?ssa_u64:type==ST_F64?(Type){TY_F64,0,NULL,NULL}:type==ST_BOOL?type_bool:pointer(type_u8);return v;
+}
+static Type ssa_unsigned_of(Type t){
+    switch(scalar_bytes(t)){case 1:return type_u8;case 2:return (Type){TY_U16,0,NULL,NULL};case 4:return (Type){TY_U32,0,NULL,NULL};default:return ssa_u64;}
+}
+/* A scalar field as the qword of a tagged value: narrow integers with
+ * their upper bytes clear, as the old emitter's sized stores leave them. */
+static int ssa_to_word(int x,Type ty,int block){
+    int type=ssa_type_of(ty);if(SV(x)->type!=type)ssa_bail();
+    if(type==ST_INT)return ssa_narrow(ty)?ssa_cast(T_NUMTYPE,ssa_unsigned_of(ty),ty,x,block):x;
+    return ssa_bits(x,ST_INT,block);
+}
+static int ssa_from_word(int w,Type ty,int block){
+    int type=ssa_type_of(ty);
+    if(type==ST_INT)return ssa_narrow(ty)?ssa_cast(T_NUMTYPE,ty,ssa_u64,w,block):w;
+    if(type==ST_VOID)ssa_bail();
+    return ssa_bits(w,type,block);
+}
+/* The word of a field of a tagged value (its own qword). */
+static int ssa_tag_word(SsaLayout *L,int offset,Type ty){
+    if(offset%8||offset<8||offset/8>=L->n||inline_type(ty)||value_size(ty)>8)ssa_bail();
+    return offset/8;
+}
+/* `p.x` where p is a value held in SSA variables. */
+static bool ssa_value_field(BackendValue *address){
+    return address->kind==BV_ADDR_FIELD&&!address->a->type.depth&&value_type(address->a->type);
 }
 /* base + index*size as a reference (the address of an element). */
 static int ssa_ptradd(int base,int index,int size,Type ty,int block){
@@ -497,10 +613,33 @@ static void ssa_aggregate(SsaFrame *F,BackendValue *v,int *cur,SsaLayout *L,int 
     case BV_LOCAL:{int base=ssa_agg_var(F,v->local,L);for(int k=0;k<L->n;k++)out[k]=ssa_read(base+k,*cur);return;}
     case BV_MATERIALIZE:{SsaLayout M;ssa_aggregate(F,v->a,cur,&M,out);return;}
     case BV_CONSTRUCT:{
-        Class *c=v->layout;if(!c||!c->value||v->tagged||v->op==T_TRY_NEW||v->fields.n<v->arguments.n)ssa_bail();
+        Class *c=v->layout;if(!c||!c->value||v->op==T_TRY_NEW||v->fields.n<v->arguments.n)ssa_bail();
         for(int k=0;k<L->n;k++)out[k]=ssa_const(ssa_type_of(L->ty[k]),0);
+        if(L->tagged){
+            if(!v->tagged)ssa_bail();
+            out[0]=ssa_const(ST_INT,(uint64_t)(int64_t)v->offset);
+            for(int i=0;i<v->arguments.n;i++){
+                Field *f=v->fields.v[i];
+                if(ssa_agg(f->ty)){
+                    /* A value or slice inside a variant: one word per scalar. */
+                    SsaLayout M;int parts[SSA_PARTS];ssa_aggregate(F,v->arguments.v[i],cur,&M,parts);
+                    for(int k=0;k<M.n;k++)out[ssa_tag_word(L,f->offset+M.offset[k],M.ty[k])]=ssa_to_word(parts[k],M.ty[k],*cur);
+                    continue;
+                }
+                int k=ssa_tag_word(L,f->offset,f->ty);
+                int x=ssa_operand_as(F,v->arguments.v[i],cur,f->ty);out[k]=ssa_to_word(x,f->ty,*cur);
+            }
+            return;
+        }
+        if(v->tagged)ssa_bail();
         for(int i=0;i<v->arguments.n;i++){
-            Field *f=v->fields.v[i];int k=ssa_agg_field(L,f->offset,f->ty);
+            Field *f=v->fields.v[i];
+            if(ssa_agg(f->ty)){
+                SsaLayout M;int parts[SSA_PARTS];ssa_aggregate(F,v->arguments.v[i],cur,&M,parts);
+                for(int k=0;k<M.n;k++)out[ssa_agg_field(L,f->offset+M.offset[k],M.ty[k])]=parts[k];
+                continue;
+            }
+            int k=ssa_agg_field(L,f->offset,f->ty);
             int x=ssa_operand_as(F,v->arguments.v[i],cur,f->ty);if(SV(x)->type!=ssa_type_of(f->ty))ssa_bail();out[k]=x;
         }
         return;
@@ -513,21 +652,31 @@ static void ssa_aggregate(SsaFrame *F,BackendValue *v,int *cur,SsaLayout *L,int 
     case BV_SLICE:{
         /* source[start, count]: start <= length and count <= length - start
          * (trap 9 as the old emitter), then a new pointer. */
-        int size=value_size(v->element),shift=ssa_log2(size),data,length;if(shift<0||v->mode==BM_COLLECTION)ssa_bail();
-        if(v->mode==BM_SLICE){SsaLayout M;int parts[8];ssa_aggregate(F,v->a,cur,&M,parts);data=parts[0];length=parts[1];}
+        int size=value_size(v->element),data,length;if(v->mode==BM_COLLECTION)ssa_bail();
+        if(v->mode==BM_SLICE){SsaLayout M;int parts[SSA_PARTS];ssa_aggregate(F,v->a,cur,&M,parts);data=parts[0];length=parts[1];}
         else{
             data=ssa_operand(F,v->a,cur);if(SV(data)->type!=ST_REF)ssa_bail();ssa_nullchk(data,v->site,*cur);
             SsaAddr h={data,-1,1,SM_FIELD,-16};int bytes=ssa_mk_load(&h,type_i64,*cur);
-            length=shift?ssa_binary(T_SHR,ssa_u64,ssa_u64,bytes,ssa_const(ST_INT,(uint64_t)shift),NULL,*cur):bytes;
+            length=ssa_count_of(bytes,size,*cur);
         }
         int start=ssa_operand(F,v->arguments.v[1],cur),count=ssa_operand(F,v->arguments.v[2],cur);
         if(SV(start)->type!=ST_INT||SV(count)->type!=ST_INT)ssa_bail();
         ssa_boundchk(start,ssa_binary('+',type_i64,type_i64,length,ssa_const(ST_INT,1),NULL,*cur),v->site,*cur);
         int rest=ssa_binary('-',type_i64,type_i64,length,start,NULL,*cur);
         ssa_boundchk(count,ssa_binary('+',type_i64,type_i64,rest,ssa_const(ST_INT,1),NULL,*cur),v->site,*cur);
-        out[0]=ssa_ptradd(data,start,size,L->ty[0],*cur);out[1]=count;return;
+        int index,scale;ssa_scaled(start,size,*cur,&index,&scale);
+        out[0]=ssa_ptradd(data,index,scale,L->ty[0],*cur);out[1]=count;return;
     }
     case BV_LOAD:{
+        if(ssa_value_field(v->a)){
+            /* p.inner of a value held in SSA variables: its scalars. */
+            SsaLayout P;int parts[SSA_PARTS];ssa_aggregate(F,v->a->a,cur,&P,parts);
+            for(int k=0;k<L->n;k++){
+                int off=v->a->offset+L->offset[k];
+                out[k]=P.tagged?ssa_from_word(parts[ssa_tag_word(&P,off,L->ty[k])],L->ty[k],*cur):parts[ssa_agg_field(&P,off,L->ty[k])];
+            }
+            return;
+        }
         SsaAddr ad;ssa_address(F,v->a,cur,&ad);
         for(int k=0;k<L->n;k++){SsaAddr e=ad;e.disp+=L->offset[k];out[k]=ssa_mk_load(&e,L->ty[k],*cur);}
         return;
@@ -535,10 +684,7 @@ static void ssa_aggregate(SsaFrame *F,BackendValue *v,int *cur,SsaLayout *L,int 
     default:ssa_bail();
     }
 }
-/* `p.x` where p is a value struct held in SSA variables. */
-static bool ssa_value_field(BackendValue *address){
-    return address->kind==BV_ADDR_FIELD&&!address->a->type.depth&&value_type(address->a->type);
-}
+
 static int ssa_scalar(SsaFrame *F,IRExpr *e,int *cur){
     int type=ssa_type_of(e->type);
     switch(e->kind){
@@ -562,7 +708,22 @@ static int ssa_scalar(SsaFrame *F,IRExpr *e,int *cur){
     default:ssa_bail();return -1;
     }
 }
+/* Call through a closure (slot 0 of its vtable, the closure as receiver) or
+ * a function pointer: SV_CALL without callee, mode SC_CLOSURE/SC_INDIRECT. */
+static int ssa_call_target(SsaFrame *F,BackendValue *v,int *cur){
+    if(inline_type(v->type)||v->temp)ssa_bail();
+    int type=ssa_type_of(v->type),n=v->arguments.n+1;int *args=mem((size_t)n*sizeof(int));
+    args[0]=ssa_operand(F,v->a,cur);if(SV(args[0])->type!=ST_REF)ssa_bail();
+    for(int i=0;i<v->arguments.n;i++){
+        BackendValue *arg=v->arguments.v[i];if(inline_type(arg->type))ssa_bail();
+        args[i+1]=ssa_operand(F,arg,cur);if(SV(args[i+1])->type==ST_VOID)ssa_bail();
+    }
+    ssa_nullchk(args[0],v->site,*cur);
+    int x=ssa_new(SV_CALL,type,*cur);SsaValue *c=SV(x);c->site=v->site;c->nargs=n;c->args=args;
+    c->mode=v->mode==BC_CLOSURE?SC_CLOSURE:SC_INDIRECT;c->op=0;c->ty=v->type;S->leaf=false;return x;
+}
 static int ssa_call_value(SsaFrame *F,BackendValue *v,int *cur,int *out){
+        if(!out&&(v->mode==BC_CLOSURE||v->mode==BC_INDIRECT))return ssa_call_target(F,v,cur);
         if(!v->callee)ssa_bail();
         bool receiver=v->mode==BC_VIRTUAL||v->mode==BC_SUPER;
         if(!receiver&&(v->mode!=BC_DIRECT||v->callee->owner))ssa_bail();
@@ -573,7 +734,7 @@ static int ssa_call_value(SsaFrame *F,BackendValue *v,int *cur,int *out){
             BackendValue *arg=v->arguments.v[i];int at=i+(receiver?1:0);
             if(ssa_agg(arg->type)){
                 if(!aggs)aggs=mem((size_t)n*sizeof(int*));
-                aggs[at]=mem(8*sizeof(int));SsaLayout L;ssa_aggregate(F,arg,cur,&L,aggs[at]);args[at]=-1;
+                aggs[at]=mem(SSA_PARTS*sizeof(int));SsaLayout L;ssa_aggregate(F,arg,cur,&L,aggs[at]);args[at]=-1;
             }else args[at]=ssa_operand(F,arg,cur);
         }
         if(receiver){if(SV(args[0])->type!=ST_REF)ssa_bail();ssa_nullchk(args[0],v->site,*cur);}
@@ -610,10 +771,16 @@ static int ssa_value(SsaFrame *F,BackendValue *v,int *cur){
         int a=ssa_operand(F,v->a,cur);return ssa_cast(v->op,v->type,v->a->type,a,*cur);
     }
     case BV_CALL:return ssa_call_value(F,v,cur,NULL);
+    case BV_FUNCTION:{
+        if(!v->callee||ssa_type_of(v->type)!=ST_REF)ssa_bail();
+        int a=ssa_new(SV_ADDR,ST_REF,*cur);SsaValue *x=SV(a);x->callee=v->callee;x->op=v->mode;x->nonnull=true;x->ty=v->type;return a;
+    }
     case BV_LOAD:{
         if(inline_type(v->type))ssa_bail();
         if(ssa_value_field(v->a)){
-            SsaLayout L;int parts[8];ssa_aggregate(F,v->a->a,cur,&L,parts);return parts[ssa_agg_field(&L,v->a->offset,v->type)];
+            SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,v->a->a,cur,&L,parts);
+            if(L.tagged)return ssa_from_word(parts[ssa_tag_word(&L,v->a->offset,v->type)],v->type,*cur);
+            return parts[ssa_agg_field(&L,v->a->offset,v->type)];
         }
         if(v->a->kind==BV_ADDR_LOCAL)return ssa_read(ssa_var(F,v->a->local),*cur);
         SsaAddr ad;ssa_address(F,v->a,cur,&ad);return ssa_mk_load(&ad,v->type,*cur);
@@ -625,13 +792,13 @@ static int ssa_value(SsaFrame *F,BackendValue *v,int *cur){
         SsaAddr ad;ssa_address(F,v->a,cur,&ad);int x=ssa_mk_load(&ad,v->type,*cur);ssa_mk_store(&ad,v->type,ssa_const(ST_REF,0),*cur);return x;
     }
     case BV_LENGTH:{
-        if(slice_type(v->a->type)){SsaLayout L;int parts[8];ssa_aggregate(F,v->a,cur,&L,parts);return parts[1];}
+        if(slice_type(v->a->type)){SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,v->a,cur,&L,parts);return parts[1];}
         int b=ssa_operand(F,v->a,cur);if(SV(b)->type!=ST_REF)ssa_bail();
         if(collection_of(v->a->type)){ssa_nullchk(b,v->site,*cur);SsaAddr h={b,-1,1,SM_FIELD,8};return ssa_mk_load(&h,type_i64,*cur);}
         if(v->a->type.depth&&!slice_type(v->a->type)){
-            int size=value_size(pointed(v->a->type)),shift=ssa_log2(size);if(shift<0)ssa_bail();
+            int size=value_size(pointed(v->a->type));
             ssa_nullchk(b,v->site,*cur);SsaAddr h={b,-1,1,SM_FIELD,-16};int bytes=ssa_mk_load(&h,type_i64,*cur);
-            return shift?ssa_binary(T_SHR,ssa_u64,ssa_u64,bytes,ssa_const(ST_INT,(uint64_t)shift),NULL,*cur):bytes;
+            return ssa_count_of(bytes,size,*cur);
         }
         ssa_bail();return -1;
     }
@@ -649,7 +816,11 @@ static int ssa_value(SsaFrame *F,BackendValue *v,int *cur){
     }
     case BV_ARRAY:{
         int obj=ssa_operand(F,v->a,cur);
-        for(int i=0;i<v->arguments.n;i++){int args[2]={obj,ssa_operand(F,v->arguments.v[i],cur)};ssa_call(F,v->callee,2,args,ST_VOID,v->site,cur,false,0);}
+        for(int i=0;i<v->arguments.n;i++){
+            BackendValue *e=v->arguments.v[i];
+            if(ssa_agg(e->type)){int parts[SSA_PARTS],*aggs[2]={NULL,parts},args[2]={obj,-1};SsaLayout L;ssa_aggregate(F,e,cur,&L,parts);ssa_call_aggs(F,v->callee,2,args,aggs,NULL,ST_VOID,v->site,cur,false,0);continue;}
+            int args[2]={obj,ssa_operand(F,e,cur)};ssa_call(F,v->callee,2,args,ST_VOID,v->site,cur,false,0);
+        }
         return obj;
     }
     default:ssa_bail_kind=v->kind;ssa_bail();return -1;
@@ -664,7 +835,7 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
     case BI_SITE:case BI_SCOPE_BEGIN:case BI_SCOPE_END:return;
     case BI_STORE_LOCAL:{
         if(ssa_agg(op->local->ty)){
-            SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,op->value,cur,&L,parts);
             int base=ssa_agg_var(F,op->local,&L);for(int k=0;k<L.n;k++)ssa_write(base+k,*cur,parts[k]);return;
         }
         int var=ssa_var(F,op->local),x=ssa_operand_as(F,op->value,cur,op->local->ty);
@@ -681,7 +852,7 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
         }
         if(ssa_agg(op->type)){
             if(op->replace||op->op!='=')ssa_bail();
-            SsaAddr ad;ssa_address(F,op->address,cur,&ad);SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            SsaAddr ad;ssa_address(F,op->address,cur,&ad);SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,op->value,cur,&L,parts);
             for(int k=0;k<L.n;k++){SsaAddr e=ad;e.disp+=L.offset[k];ssa_mk_store(&e,L.ty[k],parts[k],*cur);}
             return;
         }
@@ -708,7 +879,7 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
         /* `preserve` keeps the result while cleanups run: an SSA value
          * already survives them. */
         if(op->value&&F->result_agg>=0){
-            SsaLayout L;int parts[8];ssa_aggregate(F,op->value,cur,&L,parts);
+            SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,op->value,cur,&L,parts);
             for(int k=0;k<L.n;k++)ssa_write(F->result_agg+k,*cur,parts[k]);
             return;
         }
@@ -723,7 +894,7 @@ static void ssa_instruction(SsaFrame *F,BackendInstruction *op,int *cur){
             if(v->kind==BV_STRING){int x=ssa_new(SV_STR,ST_STR,-1);SV(x)->text=v->text;SV(x)->length=v->length;args[m++]=x;}
             else if(slice_type(v->type)){
                 Type e=slice_element(v->type);if(e.depth||(e.kind!=TY_U8&&e.kind!=TY_I8))ssa_bail();
-                SsaLayout L;int parts[8];ssa_aggregate(F,v,cur,&L,parts);args[m++]=parts[0];args[m++]=parts[1];flat=true;
+                SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,v,cur,&L,parts);args[m++]=parts[0];args[m++]=parts[1];flat=true;
             }
             else{int x=ssa_operand(F,v,cur);if(SV(x)->type==ST_VOID)ssa_bail();args[m++]=x;}
         }
@@ -747,26 +918,39 @@ static void ssa_translate(SsaFrame *F,BackendFunction *bf,int from){
             if(F->parent)ssa_jump(cur,F->cont);
             else if(F->result_agg>=0){
                 SB(cur)->term=SJ_RET;
-                SB(cur)->ret=ssa_read(F->result_agg,cur);for(int q=1;q<S->result_parts;q++)SB(cur)->xret[q-1]=ssa_read(F->result_agg+q,cur);
+                if(S->result_parts<=8){SB(cur)->ret=ssa_read(F->result_agg,cur);for(int q=1;q<S->result_parts;q++)SB(cur)->xret[q-1]=ssa_read(F->result_agg+q,cur);}
             }
             else{SB(cur)->term=SJ_RET;SB(cur)->ret=F->result_var>=0?ssa_read(F->result_var,cur):-1;}
             break;
         case BT_TAIL:{
             /* Every argument first, then the parameters (aggregates by field). */
-            int n=b->arguments.n;int *args=mem((size_t)(n?n:1)*8*sizeof(int));
+            int n=b->arguments.n;int *args=mem((size_t)(n?n:1)*SSA_PARTS*sizeof(int));
             for(int k=0;k<n;k++){
                 Var *p=bf->source->params.v[k];
-                if(ssa_agg(p->ty)){SsaLayout L;ssa_aggregate(F,b->arguments.v[k],&cur,&L,args+8*k);}
-                else args[8*k]=ssa_operand_as(F,b->arguments.v[k],&cur,p->ty);
+                if(ssa_agg(p->ty)){SsaLayout L;ssa_aggregate(F,b->arguments.v[k],&cur,&L,args+SSA_PARTS*k);}
+                else args[SSA_PARTS*k]=ssa_operand_as(F,b->arguments.v[k],&cur,p->ty);
             }
             for(int k=0;k<n;k++){
                 Var *p=bf->source->params.v[k];
-                if(ssa_agg(p->ty)){SsaLayout L;int base=ssa_agg_var(F,p,&L);for(int q=0;q<L.n;q++){if(SV(args[8*k+q])->type!=S->var_types.v[base+q])ssa_bail();ssa_write(base+q,cur,args[8*k+q]);}continue;}
-                int var=ssa_var(F,p);if(SV(args[8*k])->type!=S->var_types.v[var])ssa_bail();ssa_write(var,cur,args[8*k]);
+                if(ssa_agg(p->ty)){SsaLayout L;int base=ssa_agg_var(F,p,&L);for(int q=0;q<L.n;q++){if(SV(args[SSA_PARTS*k+q])->type!=S->var_types.v[base+q])ssa_bail();ssa_write(base+q,cur,args[SSA_PARTS*k+q]);}continue;}
+                int var=ssa_var(F,p);if(SV(args[SSA_PARTS*k])->type!=S->var_types.v[var])ssa_bail();ssa_write(var,cur,args[SSA_PARTS*k]);
             }
             free(args);ssa_jump(cur,F->body);break;
         }
         case BT_TRAP:case BT_UNREACHABLE:SB(cur)->term=SJ_TRAP;SB(cur)->site=b->site;break;
+        case BT_MATCH:{
+            /* The tag is the first qword of a tagged object; no arm: trap 10. */
+            int tag,at;
+            if(ssa_agg(b->condition->type)){SsaLayout L;int parts[SSA_PARTS];ssa_aggregate(F,b->condition,&cur,&L,parts);if(!L.tagged)ssa_bail();tag=parts[0];}
+            else{int x=ssa_operand(F,b->condition,&cur);if(SV(x)->type!=ST_REF)ssa_bail();SsaAddr h={x,-1,1,SM_FIELD,0};tag=ssa_mk_load(&h,type_i64,cur);}
+            at=cur;
+            for(int j=0;j<b->cases.n;j++){
+                BackendCase *choice=b->cases.v[j];int next=ssa_block();
+                int same=ssa_binary(T_EQ,type_bool,type_i64,tag,ssa_const(ST_INT,(uint64_t)(int64_t)choice->tag),NULL,at);
+                ssa_branch(at,same,F->map[choice->target],next);ssa_start(next);at=next;
+            }
+            SB(at)->term=SJ_TRAP;SB(at)->reason=10;SB(at)->site=b->site;break;
+        }
         default:ssa_bail();
         }
     }
@@ -787,7 +971,7 @@ static bool ssa_traps(SsaValue *v){
 }
 static bool ssa_calls(SsaValue *v){return v->kind==SV_CALL||v->kind==SV_PRINT||v->kind==SV_DROP||v->kind==SV_ALLOC||v->kind==SV_RTALLOC;}
 static bool ssa_pure(SsaValue *v){return !ssa_calls(v)&&v->kind!=SV_STORE&&v->kind!=SV_PART&&!ssa_traps(v);}
-static bool ssa_arith(SsaValue *v){return (v->kind==SV_BIN||v->kind==SV_NEG||v->kind==SV_NOT||v->kind==SV_LNOT||v->kind==SV_CAST||v->kind==SV_PTRADD||v->kind==SV_ADDR)&&!ssa_traps(v);}
+static bool ssa_arith(SsaValue *v){return (v->kind==SV_BIN||v->kind==SV_NEG||v->kind==SV_NOT||v->kind==SV_LNOT||v->kind==SV_CAST||v->kind==SV_PTRADD||v->kind==SV_ADDR||v->kind==SV_BITS)&&!ssa_traps(v);}
 static void ssa_operands(SsaValue *v,IntVec *out){
     out->n=0;if(v->a>=0)ipush(out,v->a);if(v->b>=0)ipush(out,v->b);for(int i=0;i<v->nargs;i++)ipush(out,v->args[i]);
 }
@@ -872,7 +1056,7 @@ static void ssa_gvn(void){
         for(int k=0;k<b->insts.n;k++){
             int id=b->insts.v[k];SsaValue *x=SV(id);
             if(x->dead||x->replaced>=0)continue;
-            if(!(x->kind==SV_BIN||x->kind==SV_NEG||x->kind==SV_NOT||x->kind==SV_LNOT||x->kind==SV_CAST||x->kind==SV_PTRADD||x->kind==SV_NULLCHK||x->kind==SV_BOUNDCHK))continue;
+            if(!(x->kind==SV_BIN||x->kind==SV_NEG||x->kind==SV_NOT||x->kind==SV_LNOT||x->kind==SV_CAST||x->kind==SV_PTRADD||x->kind==SV_BITS||x->kind==SV_NULLCHK||x->kind==SV_BOUNDCHK))continue;
             int a=ssa_resolve(x->a),c=ssa_resolve(x->b);
             if(x->kind==SV_NULLCHK&&(SV(a)->nonnull||(SV(a)->kind==SV_CONST&&SV(a)->imm))){x->dead=true;continue;}
             /* Constants that only became known after phi removal. */
@@ -1383,7 +1567,7 @@ static SsaFunction *ssa_build(Function *f,bool inlining){
     }
     if(value_result){SsaLayout L;ssa_layout(f->result,&L);g->result_parts=L.n;if(!slice_type(f->result))g->aggregate=true;}
     else g->result_parts=g->result_type!=ST_VOID;
-    g->inline_only=aggregate&&scalars>6;g->flat=aggregate&&!g->inline_only;
+    g->inline_only=aggregate&&(scalars>6||g->result_parts>8);g->flat=aggregate&&!g->inline_only;
     if(g->inline_only)g->aggregate=true;
     /* An inline-only function is only expanded from its pass 1 body. */
     if(g->inline_only&&inlining){S=outer;ssa_bail_line=0;return NULL;}
@@ -1902,13 +2086,21 @@ static void ssa_emit_value(int id){
     SsaValue *v=SV(id);
     if(v->kind!=SV_PART)ssa_last_call=v->kind==SV_CALL?id:-1;
     switch(v->kind){
-    case SV_ADDR:{if(!ssa_needs_location(v))return;load_label(string_label(v->text,v->length));ssa_put(id,RAX);return;}
+    case SV_ADDR:{
+        if(!ssa_needs_location(v))return;
+        load_label(v->callee?(v->op?v->callee->callback_label:v->callee->label):string_label(v->text,v->length));ssa_put(id,RAX);return;
+    }
     case SV_PTRADD:{
         if(!ssa_needs_location(v))return;
         int w=v->reg>=0?v->reg:RAX,base=ssa_reg_of(v->a,RCX);uint64_t k;
         if(ssa_is_const(v->b,&k)&&x_fits32((uint64_t)((int64_t)k*v->scale)))x_memop(0,8,false,0x8d,-1,w,base,-1,1,(int32_t)((int64_t)k*v->scale));
         else x_memop(0,8,false,0x8d,-1,w,base,ssa_reg_of(v->b,RDX),v->scale,0);
         ssa_put(id,w);return;
+    }
+    case SV_BITS:{
+        if(!ssa_needs_location(v))return;
+        if(v->type==ST_F64){int w=v->reg>=0?v->reg:0;ssa_get(RAX,v->a);x_movq_x_g(w,RAX);ssa_xput(id,w);return;}
+        int w=v->reg>=0?v->reg:RAX;ssa_get(w,v->a);ssa_put(id,w);return;
     }
     case SV_PART:if(ssa_last_call!=v->op)fatal("SSA: parte de resultado longe da chamada");return;   /* written by its call */
     case SV_PARAM:case SV_PHI:case SV_CONST:case SV_STR:return;
@@ -2021,13 +2213,15 @@ static void ssa_emit_value(int id){
     case SV_DROP:ssa_get(RAX,v->a);gen_release(v->ty);return;
     case SV_ALLOC:{
         BackendValue *c=v->bv;
-        immediate(RDI,(uint64_t)c->layout->size);site(RSI,v->site);rt_call(RT_alloc);
+        immediate(RDI,(uint64_t)c->layout->size);site(RSI,v->site);rt_call(v->op?RT_try_alloc:RT_alloc);
+        int refused=-1;if(v->op){INS(0x48,0x85,0xc0);refused=new_label();branch_if(0x84,refused);}
         if(c->tagged){INS(0x48,0xc7,0x00);u32(&code,(uint32_t)c->offset);}
         else{
             movreg(RDX,RAX);load_label(c->layout->label);INS(0x48,0x89,0x02);
             for(int i=0;i<c->fields.n;i++){Field *f=c->fields.v[i];if(equal_type(f->ty,type_str)){load_label(string_label("",0));INS(0x48,0x89,0x82);u32(&code,(uint32_t)f->offset);}}
             movreg(RAX,RDX);
         }
+        if(refused>=0)mark(refused,&code);
         ssa_put(id,RAX);return;
     }
     case SV_RTALLOC:{
@@ -2050,7 +2244,8 @@ static void ssa_emit_value(int id){
             u8(&code,0xe8);fix(&code,callee->ssa_label,true);
         }else{
             for(int i=0;i<n;i++)ssa_push(v->args[i]);
-            if(v->mode){load_stack(RAX,(n-1)*8);call_virtual(v->op);}else call_label(callee->label);
+            if(v->mode==SC_INDIRECT){load_stack(RAX,(n-1)*8);INS(0xff,0xd0);}
+            else if(v->mode){load_stack(RAX,(n-1)*8);call_virtual(v->op);}else call_label(callee->label);
             clean_stack(n);
         }
         if(v->type!=ST_VOID)ssa_put(id,RAX);
@@ -2138,7 +2333,7 @@ static void ssa_emit(Function *f){
     emit_cold_traps();cold_active=false;S=NULL;
 }
 static const char *ssa_kind_name(int kind){
-    static const char *names[]={"const","param","phi","bin","neg","not","lnot","call","print","str","cast","load","store","nullchk","boundchk","drop","alloc","rtalloc","addr","ptradd","part"};
+    static const char *names[]={"const","param","phi","bin","neg","not","lnot","call","print","str","cast","load","store","nullchk","boundchk","drop","alloc","rtalloc","addr","ptradd","part","bits"};
     return kind>=0&&kind<(int)(sizeof(names)/sizeof(*names))?names[kind]:"?";
 }
 static void ssa_dump(Function *f){
