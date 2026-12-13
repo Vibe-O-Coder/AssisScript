@@ -32,17 +32,23 @@ static void ssa_arm64_select(void){
 static bool ssa_arm64_supported(void){
     for(int i=0;i<S->values.n;i++){
         SsaValue *v=SV(i);if(v->dead||v->replaced>=0||(v->block>=0&&!SB(v->block)->reachable))continue;
-        if(v->kind==SV_PRINT&&v->mode)return false;   /* assert message on stderr: x86_64 only */
-        if(ssa_f32(v->ty)||ssa_f32(v->aty))return false;   /* f32 as bits in a general register: x86_64 only */
         if(v->kind==SV_ADDR&&v->type!=ST_REF&&v->type!=ST_STR)return false;   /* c_callback as an integer */
         switch(v->kind){
         case SV_CONST:case SV_PARAM:case SV_PHI:case SV_BIN:case SV_NEG:case SV_NOT:case SV_LNOT:case SV_STR:
         case SV_CAST:case SV_LOAD:case SV_STORE:case SV_NULLCHK:case SV_BOUNDCHK:case SV_DROP:case SV_ALLOC:case SV_RTALLOC:
-        case SV_ADDR:case SV_PTRADD:case SV_PART:case SV_BITS:break;
+        case SV_ADDR:case SV_PTRADD:case SV_PART:case SV_BITS:case SV_STRLEN:case SV_STREQ:case SV_ISA:case SV_FRAME:break;
+        case SV_RT:
+            switch(v->op){
+            case T_NOW:case T_CIVIL:case T_ARGC:case T_IO_ERROR:case T_SLEEP:case T_FILE_REMOVE:case T_FILE_SYNC:case T_ARG_LEN:case T_FILE_CLOSE:
+            case T_FILE_OPEN:case T_FILE_REPLACE:case T_FILE_READ:case T_FILE_WRITE:case T_ARG_COPY:case T_WRITE_BYTES:case T_GROW:case T_READ:break;
+            default:return false;
+            }
+            if(v->nargs>4)return false;
+            break;
         case SV_CALL:
-            if(v->mode<SC_DIRECT||v->mode>SC_INDIRECT||v->scale>8)return false;
+            if(v->mode<SC_DIRECT||v->mode>SC_INDIRECT)return false;
             if((v->mode==SC_DIRECT||v->mode==SC_VIRTUAL)&&!v->callee)return false;
-            if(v->flat&&!v->callee)return false;   /* flat closure / function pointer: x86_64 only */
+            if(v->scale>8&&!(v->flat&&(v->mode||!v->callee->ssa)))return false;   /* register results: x0-x3, x10-x13 */
             if(v->mode==SC_DIRECT&&v->callee->ssa&&v->nargs>6)return false;
             break;
         case SV_PRINT:for(int a=0;a<v->nargs;a++){int t=SV(v->args[a])->type;if(t!=ST_STR&&t!=ST_F64&&t!=ST_BOOL&&t!=ST_REF&&t!=ST_INT)return false;}break;
@@ -78,6 +84,8 @@ static void y_norm(Type t,int r){
     if(!ssa_narrow(t))return;int bits=scalar_bytes(t)*8;bool sign=t.kind==TY_I8||t.kind==TY_I16||t.kind==TY_I32;
     a_ins((sign?0x93400000u:0xd3400000u)|((unsigned)(bits-1)<<10)|((unsigned)r<<5)|(unsigned)r);
 }
+static Function *y_fn;
+static void y_site(int reg,Token *t){a_site(reg,t?t:y_fn->t);}
 static void y_cset(int reg,int cc){a_ins(0x9a9f07e0u|((unsigned)(cc^1)<<12)|(unsigned)reg);}
 /* ---- value locations ---- */
 /* GPR value, or the bits of an f64 value. */
@@ -133,7 +141,7 @@ static int y_compare(SsaValue *c){
 /* [base + index*scale + disp] access of `ty` with register `reg` (a d
  * register when fp). */
 static void y_access(bool store,Type ty,bool fp,int reg,int base,int index,int scale,int32_t disp){
-    int size=floating(ty)?8:value_size(ty);uint32_t op;
+    int size=ssa_f64(ty)?8:value_size(ty);uint32_t op;
     if(fp)op=store?0xfc000000u:0xfc400000u;
     else if(store)op=size==8?0xf8000000u:size==4?0xb8000000u:size==2?0x78000000u:0x38000000u;
     else{
@@ -232,6 +240,7 @@ static void y_condition_branch(SsaBlock *b,int next){
 /* ---- values ---- */
 static void y_binary(int id){
     SsaValue *v=SV(id);int op=v->op;uint64_t k=0;bool constant=ssa_is_const(v->b,&k);
+    if(ssa_f32(v->aty)){if(!ssa_needs_location(v))return;y_get(0,v->a);y_get(1,v->b);a_operation(op,v->aty,v->aty,v->site);y_put(id,0);return;}
     if(ssa_compare(op)){if(!ssa_needs_location(v))return;int cc=y_compare(v);int w=v->reg>=0?v->reg:0;y_cset(w,cc);y_put(id,w);return;}
     if(v->type==ST_F64){
         if(!ssa_needs_location(v))return;
@@ -300,22 +309,29 @@ static void y_return(SsaBlock *b){
     y_get(0,b->ret);a_push(0);for(int k=0;k<n;k++){y_get(0,b->xret[k]);a_push(0);}
     for(int k=n;k>=0;k--)a_pop(y_ret_regs[k]);
 }
+/* The call of a stack ABI call: by label, through the vtable of the receiver
+ * (deepest argument; slot 0 for a closure) or through a function pointer. */
+static void y_call_target(int mode,int slot,int n,Function *callee){
+    if(mode==SC_INDIRECT){a_mem(true,0,31,(n-1)*16,8);a_ins(0xd63f0000);}
+    else if(mode){a_mem(true,0,31,(n-1)*16,8);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)slot*8);a_mem(true,0,2,0,8);a_rr(0x8b000000u,0,0,2);a_ins(0xd63f0000);}
+    else a_call(callee->label);
+}
 /* A flat call through the stack ABI (accumulator callee, vtable): each
  * aggregate goes in a temporary above the arguments, passed by address, and
  * an aggregate result comes back through a hidden pointer pushed first. */
 static void y_flat_stack_call(SsaValue *v,int id){
-    Function *callee=v->callee;int receiver=callee->owner?1:0,nlog=callee->params.n+receiver;
+    Function *callee=v->callee;int receiver=callee?(callee->owner?1:0):1,nlog=callee?callee->params.n+receiver:(int)v->imm;
     int *temp=mem((size_t)(nlog?nlog:1)*sizeof(int)),total=0,result_at=-1;
     for(int i=0;i<nlog;i++){
-        temp[i]=-1;if(i<receiver)continue;Type t=((Var*)callee->params.v[i-receiver])->ty;
+        temp[i]=-1;if(i<receiver)continue;Type t=ssa_flat_param(v,i,receiver);
         if(ssa_agg(t)){temp[i]=total;total+=ssa_round8(value_size(t));}
     }
-    bool agg_result=ssa_agg(callee->result);if(agg_result){result_at=total;total+=ssa_round8(value_size(callee->result));}
+    bool agg_result=callee&&ssa_agg(callee->result);if(agg_result){result_at=total;total+=ssa_round8(value_size(callee->result));}
     total=y_round16(total);
     if(total)a_add(31,31,-(int64_t)total);
     for(int i=0,at=0;i<nlog;i++){
         if(temp[i]<0){at++;continue;}
-        Type t=((Var*)callee->params.v[i-receiver])->ty;SsaLayout L;ssa_layout(t,&L);int size=ssa_round8(value_size(t));
+        Type t=ssa_flat_param(v,i,receiver);SsaLayout L;ssa_layout(t,&L);int size=ssa_round8(value_size(t));
         a_add(3,31,temp[i]);
         for(int o=0;o<size;o+=8)a_mem(false,31,3,o,8);
         for(int k=0;k<L.n;k++,at++){
@@ -328,11 +344,10 @@ static void y_flat_stack_call(SsaValue *v,int id){
     if(agg_result){a_add(0,31,result_at);a_push(0);pushed++;}
     for(int i=0,at=0;i<nlog;i++){
         if(temp[i]<0){y_get(0,v->args[at++]);a_push(0);pushed++;continue;}
-        SsaLayout L;ssa_layout(((Var*)callee->params.v[i-receiver])->ty,&L);at+=L.n;
+        SsaLayout L;ssa_layout(ssa_flat_param(v,i,receiver),&L);at+=L.n;
         a_add(0,31,temp[i]+16*pushed);a_push(0);pushed++;
     }
-    if(v->mode){a_mem(true,0,31,(nlog-1)*16,8);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->op*8);a_mem(true,0,2,0,8);a_rr(0x8b000000u,0,0,2);a_ins(0xd63f0000);}
-    else a_call(callee->label);
+    y_call_target(v->mode,v->op,nlog,callee);
     a_clean(pushed);
     if(agg_result){
         /* x0 = the hidden pointer: each scalar straight to its part. */
@@ -357,10 +372,7 @@ static void y_call(int id){
         a_call(callee->ssa_label);
     }else{
         for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
-        if(v->mode==SC_INDIRECT){a_mem(true,0,31,(n-1)*16,8);a_ins(0xd63f0000);}
-        else if(v->mode){
-            a_mem(true,0,31,(n-1)*16,8);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->op*8);a_mem(true,0,2,0,8);a_rr(0x8b000000u,0,0,2);a_ins(0xd63f0000);
-        }else a_call(callee->label);
+        y_call_target(v->mode,v->op,n,callee);
         a_clean(n);
     }
     if(v->scale){y_take_results(id,v->scale);return;}
@@ -386,15 +398,46 @@ static void y_flat_entry(Function *f){
     a_mov(0,15);a_mov(31,29);a_ins(0xa8c17bfd);a_ins(0xd65f03c0);
 }
 static void y_print(SsaValue *v){
-    int n=v->nargs,count=v->flat?(int)v->imm:n;for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
+    int n=v->nargs,count=v->flat?(int)v->imm:n,fd=v->mode?v->mode:1;for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
     for(int i=0,at=0;i<count;i++){
-        if(i&&v->op!=T_WRITE){a_imm(0,32);a_imm(1,1);a_rt(RT_print_char);}
+        if(i&&v->op!=T_WRITE){a_imm(0,32);a_imm(1,(uint64_t)fd);a_rt(RT_print_char);}
         Type t=v->tys[i];
-        if(slice_type(t)){a_mem(true,1,31,(n-1-at)*16,8);a_mem(true,2,31,(n-2-at)*16,8);a_imm(0,1);a_rt(RT_write);at+=2;continue;}
-        int type=SV(v->args[at])->type;a_mem(true,0,31,(n-1-at)*16,8);a_imm(1,1);at++;
+        if(slice_type(t)){a_mem(true,1,31,(n-1-at)*16,8);a_mem(true,2,31,(n-2-at)*16,8);a_imm(0,(uint64_t)fd);a_rt(RT_write);at+=2;continue;}
+        int type=SV(v->args[at])->type;a_mem(true,0,31,(n-1-at)*16,8);at++;
+        if(ssa_f32(t)){a_cast(t,(Type){TY_F64,0,NULL,NULL});a_imm(1,(uint64_t)fd);a_rt(RT_print_float);continue;}
+        a_imm(1,(uint64_t)fd);
         a_rt(type==ST_STR?RT_print_str:type==ST_F64?RT_print_float:type==ST_BOOL?RT_print_bool:type==ST_REF?RT_print_ptr:ssa_unsigned(t)?RT_print_uint:RT_print_int);
     }
-    a_clean(n);if(v->op!=T_WRITE){a_imm(0,10);a_imm(1,1);a_rt(RT_print_char);}
+    a_clean(n);if(v->op!=T_WRITE){a_imm(0,10);a_imm(1,(uint64_t)fd);a_rt(RT_print_char);}
+}
+/* Runtime intrinsics: arguments in x0-x3 as arm64_emit.h's a_runtime leaves
+ * them (a slice's count in x3, checked before the call replaces x3 with the
+ * runtime state). */
+static void y_runtime(int id){
+    SsaValue *v=SV(id);int n=v->nargs;
+    for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
+    for(int i=n-1;i>=0;i--)a_pop(i);
+    size_t rt;
+    switch(v->op){
+    case T_NOW:rt=RT_now;break;case T_CIVIL:rt=RT_civil;break;case T_ARGC:rt=RT_argc;break;case T_IO_ERROR:rt=RT_io_error;break;
+    case T_SLEEP:rt=RT_sleep;break;case T_FILE_REMOVE:rt=RT_file_remove;break;case T_FILE_SYNC:rt=RT_file_sync;break;
+    case T_ARG_LEN:rt=RT_arg_len;break;case T_FILE_CLOSE:rt=RT_file_close;break;case T_FILE_OPEN:rt=RT_file_open;break;case T_FILE_REPLACE:rt=RT_file_replace;break;
+    case T_FILE_READ:case T_FILE_WRITE:case T_ARG_COPY:case T_WRITE_BYTES:
+        if(v->mode==BM_SLICE){a_cmp(2,3);y_bcond(8,y_trap(4,v->site));}
+        else if(v->mode==BM_BUFFER){a_mem(true,3,1,-16,8);a_cmp(2,3);y_bcond(8,y_trap(4,v->site));}
+        rt=v->op==T_FILE_READ?RT_file_read:v->op==T_FILE_WRITE?RT_file_write:v->op==T_WRITE_BYTES?RT_stdout_write:RT_arg_copy;break;
+    case T_GROW:{
+        int size=value_size(v->aty);a_imm(2,(uint64_t)INT64_MAX/(unsigned)size);a_cmp(1,2);y_bcond(8,y_trap(4,v->site));
+        if(size>1){a_imm(2,(uint64_t)size);a_rr(0x9b007c00u,1,1,2);}
+        y_site(2,v->site);rt=RT_realloc;break;
+    }
+    case T_READ:
+        if(v->mode==BM_BUFFER){a_mem(true,3,0,-16,8);a_cmp(1,3);y_bcond(8,y_trap(4,v->site));}
+        y_site(2,v->site);rt=RT_read;break;
+    default:fatal("SSA ARM64: intrínseco inválido");return;
+    }
+    a_rt(rt);
+    if(v->type!=ST_VOID)y_put(id,0);
 }
 static void y_value(int id){
     SsaValue *v=SV(id);
@@ -422,8 +465,36 @@ static void y_value(int id){
         int w=v->reg>=0?v->reg:0;y_get(w,v->a);y_put(id,w);return;
     }
     case SV_PART:if(y_last_call!=v->op)fatal("SSA: parte de resultado longe da chamada");return;   /* written by its call */
+    case SV_RT:y_runtime(id);return;
+    case SV_FRAME:{if(!ssa_needs_location(v))return;int w=v->reg>=0?v->reg:0;a_add(w,29,ssa_disp((int)v->imm));y_put(id,w);return;}
+    case SV_ISA:{
+        if(!ssa_needs_location(v))return;
+        Vec *m=&v->bv->matches;int yes=new_label(),no=new_label(),done=new_label();
+        y_get(2,v->a);y_cbz(2,no);a_mem(true,3,2,0,8);
+        for(int i=0;i<m->n;i++){a_address(1,((Class*)m->v[i])->label);a_cmp(1,3);y_bcond(0,yes);}
+        mark(no,&code);a_imm(0,0);a_branch(done);
+        mark(yes,&code);if(v->type==ST_BOOL)a_imm(0,1);else a_mov(0,2);
+        mark(done,&code);y_put(id,0);return;
+    }
+    case SV_STRLEN:{
+        if(!ssa_needs_location(v))return;
+        int done=new_label(),loop=new_label();y_get(1,v->a);a_imm(0,0);y_cbz(1,done);
+        mark(loop,&code);a_ins(0x38606822u);y_cbz(2,done);a_add(0,0,1);a_branch(loop);   /* ldrb w2,[x1,x0] */
+        mark(done,&code);y_put(id,0);return;
+    }
+    case SV_STREQ:{
+        if(!ssa_needs_location(v))return;
+        int yes=new_label(),no=new_label(),loop=new_label(),done=new_label();
+        y_get(1,v->a);y_get(2,v->b);
+        a_cmp(1,2);y_bcond(0,yes);y_cbz(1,no);y_cbz(2,no);
+        mark(loop,&code);a_ins(0x38401420u);a_ins(0x38401443u);a_cmp(0,3);y_bcond(1,no);y_cbz(0,yes);a_branch(loop);   /* ldrb w0,[x1],#1; ldrb w3,[x2],#1 */
+        mark(yes,&code);a_imm(0,v->op==T_EQ?1:0);a_branch(done);
+        mark(no,&code);a_imm(0,v->op==T_EQ?0:1);
+        mark(done,&code);y_put(id,0);return;
+    }
     case SV_NEG:case SV_NOT:case SV_LNOT:{
         if(!ssa_needs_location(v))return;
+        if(ssa_f32(v->ty)){y_get(0,v->a);a_unary('-',v->ty);y_put(id,0);return;}
         if(v->type==ST_F64){int w=v->reg>=0?v->reg:0,a=y_dreg_of(v->a,0);a_ins(0x1e614000u|((unsigned)a<<5)|(unsigned)w);y_dput(id,w);return;}
         int a=y_reg_of(v->a,0),w=v->reg>=0?v->reg:0;
         if(v->kind==SV_LNOT)a_ins(0xd2400000u|((unsigned)a<<5)|(unsigned)w);
@@ -434,6 +505,7 @@ static void y_value(int id){
     case SV_CAST:{
         if(!ssa_needs_location(v))return;
         int fc=SV(v->a)->type,tc=v->type;
+        if(ssa_f32(v->ty)||ssa_f32(v->aty)){y_get(0,v->a);a_cast(v->aty,v->ty);y_put(id,0);return;}
         if(v->op!=T_BOOL&&tc==ST_INT&&(fc==ST_INT||fc==ST_BOOL)){int a=y_reg_of(v->a,0),w=v->reg>=0?v->reg:0;a_mov(w,a);y_norm(v->ty,w);y_put(id,w);return;}
         if(v->op!=T_BOOL&&tc==ST_F64&&fc==ST_INT){int a=y_reg_of(v->a,0),w=v->reg>=0?v->reg:0;a_ins((v->aty.kind==TY_U64&&!v->aty.depth?0x9e630000u:0x9e620000u)|((unsigned)a<<5)|(unsigned)w);y_dput(id,w);return;}
         y_get(0,v->a);a_cast(v->aty,v->ty);y_put(id,0);return;
@@ -451,7 +523,7 @@ static void y_value(int id){
         int base,index;int32_t disp;y_memory_operand(v,&base,&index,&disp);
         int value=v->args[0];SsaValue *x=SV(value);
         if(x->type==ST_F64&&x->kind!=SV_CONST&&x->reg>=0)y_access(true,v->ty,true,x->reg,base,index,v->scale,disp);
-        else{Type ty=v->ty;if(floating(ty))ty=type_i64;y_access(true,ty,false,y_reg_of(value,0),base,index,v->scale,disp);}
+        else{Type ty=v->ty;if(ssa_f64(ty))ty=type_i64;y_access(true,ty,false,y_reg_of(value,0),base,index,v->scale,disp);}
         return;
     }
     case SV_NULLCHK:y_cbz(y_reg_of(v->a,0),y_trap(1,v->site));return;
@@ -459,7 +531,7 @@ static void y_value(int id){
     case SV_DROP:y_get(0,v->a);a_release(v->ty);return;
     case SV_ALLOC:{
         BackendValue *c=v->bv;
-        a_imm(0,(uint64_t)c->layout->size);a_site(1,v->site);a_rt(v->op?RT_try_alloc:RT_alloc);
+        a_imm(0,(uint64_t)c->layout->size);y_site(1,v->site);a_rt(v->op?RT_try_alloc:RT_alloc);
         int refused=-1;if(v->op){refused=new_label();y_cbz(0,refused);}
         if(c->tagged){a_imm(1,(uint64_t)c->offset);a_mem(false,1,0,0,8);}
         else{
@@ -476,7 +548,7 @@ static void y_value(int id){
             if(v->op==T_TRY_BUFFER){a_imm(0,UINT64_MAX);a_branch(sized);}else a_panic(4,v->site);
             mark(valid,&code);if(value_size(v->ty)>1){a_imm(1,(uint64_t)value_size(v->ty));a_rr(0x9b007c00u,0,0,1);}mark(sized,&code);
         }
-        a_site(1,v->site);a_rt(v->op==T_TRY_BUFFER?RT_try_alloc:RT_alloc);y_put(id,0);return;
+        y_site(1,v->site);a_rt(v->op==T_TRY_BUFFER?RT_try_alloc:RT_alloc);y_put(id,0);return;
     }
     case SV_CALL:y_call(id);return;
     case SV_PRINT:y_print(v);return;
@@ -484,7 +556,7 @@ static void y_value(int id){
     }
 }
 static void ssa_emit_arm64(Function *f){
-    S=f->ssa;y_ntraps=0;
+    S=f->ssa;y_ntraps=0;y_fn=f;
     unsigned bytes=ssa_frame_bytes();
     /* Stack ABI entry: arguments pushed left to right, 16 bytes each. */
     if(S->flat)y_flat_entry(f);
