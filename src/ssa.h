@@ -1068,13 +1068,169 @@ static void ssa_fresh_buffers(void){
         if((v->kind==SV_LOAD||v->kind==SV_STORE)&&v->mem==SM_RAW&&!v->dead&&v->replaced<0&&SV(ssa_resolve(v->a))->kind==SV_RTALLOC)v->mem=SM_ELEM;
     }
 }
+/* ---- range checks hoisted out of counted loops ----
+ * In `while (j < n) { ... a[base + j] ... j += 1; }` whose only exit is the
+ * header and whose only possible failures are such checks, the checks on
+ * every j in [j0, n) are the checks of the first and the last index: they
+ * run once before the loop (lows first, then highs, in program order). */
+static int ssa_counted_index(int idx,int j,const char *in){
+    /* The loop-invariant base of idx == base + j (or -1 when idx == j). */
+    idx=ssa_resolve(idx);if(idx==j)return -1;
+    SsaValue *x=SV(idx);if(x->kind!=SV_BIN||x->op!='+'||x->ty.kind!=TY_I64||x->ty.depth)return -2;
+    int a=ssa_resolve(x->a),b=ssa_resolve(x->b);
+    if(a==j&&ssa_outside(b,in))return b;
+    if(b==j&&ssa_outside(a,in))return a;
+    return -2;
+}
+static void ssa_hoist_ranges(void){
+    ssa_dominators();
+    SsaLoop *loops=NULL;int nloops=ssa_find_loops(&loops),nb=S->blocks.n;char *in=mem((size_t)nb);
+    for(int l=0;l<nloops;l++){
+        SsaLoop *L=&loops[l];int h=L->header,pre=-1,outside=0,latch=-1,latches=0;
+        memset(in,0,(size_t)nb);for(int i=0;i<L->body.n;i++)in[L->body.v[i]]=1;
+        SsaBlock *hb=SB(h);
+        for(int p=0;p<hb->preds.n;p++){int q=hb->preds.v[p];if(!in[q]){outside++;pre=q;}else{latches++;latch=q;}}
+        if(outside!=1||latches!=1||SB(pre)->nsucc!=1||hb->term!=SJ_BRANCH||!in[hb->succ[0]]||in[hb->succ[1]])continue;
+        SsaValue *c=SV(ssa_resolve(hb->cond));
+        if(c->kind!=SV_BIN||c->op!='<'||c->aty.kind!=TY_I64||c->aty.depth)continue;
+        int j=ssa_resolve(c->a),n=ssa_resolve(c->b);SsaValue *phi=SV(j);
+        if(phi->kind!=SV_PHI||phi->block!=h||phi->nargs!=2||!ssa_outside(n,in))continue;
+        int j0=-1,step=-1;for(int p=0;p<2;p++){if(hb->preds.v[p]==pre)j0=ssa_resolve(phi->args[p]);else step=ssa_resolve(phi->args[p]);}
+        uint64_t one;SsaValue *st=SV(step);
+        if(j0<0||step<0||st->kind!=SV_BIN||st->op!='+'||ssa_resolve(st->a)!=j||!ssa_is_const(ssa_resolve(st->b),&one)||one!=1||!ssa_outside(j0,in))continue;
+        /* Only the header leaves the loop; nothing else can fail or be seen. */
+        bool ok=true;IntVec checks={0};
+        for(int i=0;i<L->body.n&&ok;i++){
+            int bid=L->body.v[i];SsaBlock *b=SB(bid);
+            for(int k=0;k<b->nsucc;k++){int t=b->succ[k];if(!in[t]&&!(bid==h&&k==1))ok=false;}
+            for(int k=0;k<b->insts.n&&ok;k++){
+                int id=b->insts.v[k];SsaValue *v=SV(id);if(v->dead||v->replaced>=0)continue;
+                if(ssa_calls(v))ok=false;
+                else if(v->kind==SV_NULLCHK){if(!ssa_outside(ssa_resolve(v->a),in))ok=false;}
+                else if(v->kind==SV_BOUNDCHK){
+                    int base=ssa_counted_index(v->a,j,in);
+                    if(base==-2||!ssa_outside(ssa_resolve(v->b),in)||!ssa_dominates(bid,latch))ok=false;else ipush(&checks,id);
+                }else if(ssa_traps(v))ok=false;
+            }
+        }
+        if(!ok||!checks.n){free(checks.v);continue;}
+        /* pre -> (j0 < n ? C : J), C -> J, J -> header; constants fold the test. */
+        uint64_t x0,xn;bool known=ssa_is_const(j0,&x0)&&ssa_is_const(n,&xn)&&(int64_t)x0<(int64_t)xn;
+        int C=pre;
+        if(!known){
+            int J=ssa_block(),Cb=ssa_block();SsaBlock *jb=SB(J),*cb=SB(Cb);jb->reachable=jb->sealed=cb->reachable=cb->sealed=true;
+            SB(pre)->nsucc=0;
+            int test=ssa_binary('<',type_bool,type_i64,j0,n,NULL,pre);
+            SB(pre)->term=SJ_BRANCH;SB(pre)->cond=test;SB(pre)->succ[0]=Cb;SB(pre)->succ[1]=J;SB(pre)->nsucc=2;
+            ipush(&cb->preds,pre);cb->term=SJ_JUMP;cb->succ[0]=J;cb->nsucc=1;
+            ipush(&jb->preds,pre);ipush(&jb->preds,Cb);jb->term=SJ_JUMP;jb->succ[0]=h;jb->nsucc=1;
+            for(int p=0;p<hb->preds.n;p++)if(hb->preds.v[p]==pre)hb->preds.v[p]=J;
+            int at=-1;for(int q=0;q<S->order.n;q++)if(S->order.v[q]==pre){at=q;break;}
+            ipush(&S->order,0);ipush(&S->order,0);for(int q=S->order.n-1;q>at+2;q--)S->order.v[q]=S->order.v[q-2];
+            S->order.v[at+1]=Cb;S->order.v[at+2]=J;
+            C=Cb;
+        }
+        int last=ssa_binary('-',type_i64,type_i64,n,ssa_const(ST_INT,1),NULL,C);
+        for(int pass=0;pass<2;pass++)for(int q=0;q<checks.n;q++){
+            SsaValue *v=SV(checks.v[q]);int base=ssa_counted_index(v->a,j,in),at=pass?last:j0;
+            int idx=base<0?at:ssa_binary('+',type_i64,type_i64,base,at,NULL,C);
+            ssa_boundchk(idx,ssa_resolve(v->b),v->site,C);
+        }
+        for(int q=0;q<checks.n;q++)SV(checks.v[q])->dead=true;
+        free(checks.v);
+        /* The CFG changed: the remaining loops are found again next time. */
+        if(!known)break;
+    }
+    free(in);ssa_free_loops(loops,nloops);
+}
+/* ---- self tail calls, also through an integer `+` (accumulator) ----
+ * `return f(a)` and `return x + f(a)` / `return f(a) + x` (64-bit int) in f
+ * become a jump back to a header that holds the parameters as phis and an
+ * accumulator; every other `return r` returns acc + r. fib keeps one call. */
+static void ssa_replace_uses(int from,int to,int skip_phi){
+    for(int i=0;i<S->values.n;i++){
+        SsaValue *v=SV(i);if(i==skip_phi||v->dead)continue;
+        if(v->a==from)v->a=to;if(v->b==from)v->b=to;for(int k=0;k<v->nargs;k++)if(v->args[k]==from)v->args[k]=to;
+    }
+    for(int i=0;i<S->blocks.n;i++){SsaBlock *b=SB(i);if(b->cond==from)b->cond=to;if(b->ret==from)b->ret=to;}
+}
+static int ssa_count_uses(int x){
+    int n=0;
+    for(int i=0;i<S->values.n;i++){SsaValue *v=SV(i);if(v->dead||v->replaced>=0||v->block<0||!SB(v->block)->reachable)continue;if(v->a==x)n++;if(v->b==x)n++;for(int k=0;k<v->nargs;k++)if(v->args[k]==x)n++;}
+    for(int i=0;i<S->blocks.n;i++){SsaBlock *b=SB(i);if(!b->reachable)continue;if(b->cond==x)n++;if(b->ret==x)n++;}
+    return n;
+}
+static bool ssa_wide_int(Type t){return (t.kind==TY_I64||t.kind==TY_U64)&&!t.depth;}
+/* The self call ending block b's return: call id, and the other operand of
+ * the `+` in *other (-1 for a plain tail call). */
+static int ssa_tail_call(int bid,int *other){
+    SsaBlock *b=SB(bid);if(b->term!=SJ_RET||b->ret<0)return -1;
+    int r=ssa_resolve(b->ret),call=-1;*other=-1;SsaValue *R=SV(r);
+    if(R->kind==SV_CALL)call=r;
+    else if(R->kind==SV_BIN&&R->op=='+'&&R->type==ST_INT&&ssa_wide_int(R->ty)&&R->block==bid){
+        int a=ssa_resolve(R->a),c=ssa_resolve(R->b);
+        int pick[2]={c,a},rest[2]={a,c};
+        for(int k=0;k<2&&call<0;k++){SsaValue *x=SV(pick[k]);if(x->kind==SV_CALL&&x->block==bid&&rest[k]!=pick[k]&&ssa_count_uses(pick[k])==1){call=pick[k];*other=rest[k];}}
+    }
+    if(call<0)return -1;
+    SsaValue *x=SV(call);if(x->callee!=S->source||x->mode||x->block!=bid||x->nargs!=S->nparams)return -1;
+    /* Nothing observable may follow the call in its block. */
+    bool after=false;
+    for(int k=0;k<b->insts.n;k++){
+        int id=b->insts.v[k];SsaValue *v=SV(id);if(v->dead||v->replaced>=0)continue;
+        if(id==call){after=true;continue;}
+        if(after&&id!=r&&!ssa_pure(v))return -1;
+        if(after&&*other>=0&&ssa_resolve(*other)==id)return -1;
+    }
+    return call;
+}
+static void ssa_tail_recursion(void){
+    Function *f=S->source;if(f->owner||S->result_type!=ST_INT||!ssa_wide_int(f->result)||S->nparams>6)return;
+    int tails=0;
+    for(int i=0;i<S->blocks.n;i++){if(!SB(i)->reachable)continue;int other;if(ssa_tail_call(i,&other)>=0)tails++;}
+    if(!tails)return;
+    for(int p=0;p<S->nparams;p++)if(S->params[p]<0)return;
+    /* entry keeps the parameters; header H takes the rest of entry. */
+    int e=S->entry,h=ssa_block();SsaBlock *E=SB(e),*H=SB(h);H->reachable=H->sealed=true;
+    int n=0;for(int k=0;k<E->insts.n;k++){int id=E->insts.v[k];if(SV(id)->kind==SV_PARAM)E->insts.v[n++]=id;else{ipush(&H->insts,id);SV(id)->block=h;}}E->insts.n=n;
+    H->term=E->term;H->cond=E->cond;H->ret=E->ret;H->nsucc=E->nsucc;H->site=E->site;H->reason=E->reason;
+    for(int k=0;k<E->nsucc;k++){H->succ[k]=E->succ[k];SsaBlock *t=SB(E->succ[k]);for(int q=0;q<t->preds.n;q++)if(t->preds.v[q]==e)t->preds.v[q]=h;}
+    E->term=SJ_JUMP;E->nsucc=1;E->succ[0]=h;E->cond=E->ret=-1;ipush(&H->preds,e);
+    {int at=-1;for(int q=0;q<S->order.n;q++)if(S->order.v[q]==e){at=q;break;}ipush(&S->order,0);for(int q=S->order.n-1;q>at+1;q--)S->order.v[q]=S->order.v[q-1];S->order.v[at+1]=h;}
+    int phis[6],acc=ssa_new(SV_PHI,ST_INT,h);
+    for(int p=0;p<S->nparams;p++){int x=S->params[p];phis[p]=ssa_new(SV_PHI,SV(x)->type,h);SV(phis[p])->ty=SV(x)->ty;}
+    for(int p=0;p<S->nparams;p++)ssa_replace_uses(S->params[p],phis[p],-1);
+    IntVec accs={0},args[6]={{0}};ipush(&accs,ssa_const(ST_INT,0));for(int p=0;p<S->nparams;p++)ipush(&args[p],S->params[p]);
+    int count=S->blocks.n;
+    for(int i=0;i<count;i++){
+        SsaBlock *b=SB(i);if(!b->reachable||i==e||b->term!=SJ_RET)continue;
+        int other,call=ssa_tail_call(i,&other);
+        if(call>=0){
+            SsaValue *x=SV(call);
+            int next=other<0?acc:ssa_binary('+',type_i64,type_i64,acc,ssa_resolve(other),NULL,i);
+            for(int p=0;p<S->nparams;p++)ipush(&args[p],ssa_resolve(x->args[p]));
+            ipush(&accs,next);
+            x->dead=true;if(ssa_resolve(b->ret)!=call)SV(ssa_resolve(b->ret))->dead=true;
+            b->term=SJ_JUMP;b->ret=-1;b->nsucc=1;b->succ[0]=h;ipush(&H->preds,i);
+        }else if(b->ret>=0){
+            int sum=ssa_binary('+',type_i64,type_i64,acc,ssa_resolve(b->ret),NULL,i);b->ret=sum;
+        }
+    }
+    SsaValue *A=SV(acc);A->ty=type_i64;A->nargs=accs.n;A->args=accs.v;
+    for(int p=0;p<S->nparams;p++){SsaValue *q=SV(phis[p]);q->nargs=args[p].n;q->args=args[p].v;}
+    bool calls=false;for(int i=0;i<S->values.n&&!calls;i++){SsaValue *v=SV(i);if(!v->dead&&v->replaced<0&&v->block>=0&&SB(v->block)->reachable&&ssa_calls(v))calls=true;}
+    if(!calls)S->leaf=true;
+}
 static void ssa_optimize(void){
     ssa_fresh_buffers();
+    ssa_tail_recursion();ssa_compact();
     ssa_dominators();
     ssa_gvn();ssa_resolve_operands();ssa_compact();
     ssa_forward_loads();ssa_resolve_operands();ssa_compact();
     ssa_promote();ssa_dominators();ssa_gvn();ssa_resolve_operands();ssa_compact();ssa_bounds();ssa_compact();
     ssa_licm();
+    for(int round=0;round<8;round++){int blocks=S->blocks.n;ssa_hoist_ranges();if(S->blocks.n==blocks)break;}
+    ssa_compact();
 }
 static void ssa_finish(void){
     /* Dead code: pure values without uses, iterated through their operands. */
