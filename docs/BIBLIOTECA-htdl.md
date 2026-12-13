@@ -1,3 +1,5 @@
+> Fonte oficial: [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-). Esta biblioteca é uma cópia sincronizada com `tools/sync-ecosystem.py`; veja o [estado do ecossistema](ecossistema/ESTADO-ATUAL.md).
+
 # htdl — parser HTDL e catálogo estático
 
 Continuação de 02/11/2026: `stage_catalog`/`load_catalog` validam os 23 tipos
