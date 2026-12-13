@@ -26,6 +26,26 @@
       "path": "LICENSE.txt",
       "url": "https://www.unicode.org/license.txt",
       "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "path": "CaseFolding.txt",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt",
+      "mirror": "https://raw.githubusercontent.com/unicode-org/icu/release-78.1/icu4c/source/data/unidata/CaseFolding.txt",
+      "sha256": "ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183"
+    },
+    {
+      "path": "SpecialCasing.txt",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/SpecialCasing.txt",
+      "mirror": "https://raw.githubusercontent.com/unicode-org/icu/release-78.1/icu4c/source/data/unidata/SpecialCasing.txt",
+      "sha256": "efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588"
+    },
+    {
+      "path": "UnicodeData-case.txt",
+      "url": "https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt",
+      "mirror": "https://raw.githubusercontent.com/unicode-org/icu/release-78.1/icu4c/source/data/unidata/UnicodeData.txt",
+      "source_sha256": "2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c",
+      "extract": "tools/generate-case-data.py --extract UnicodeData.txt",
+      "sha256": "90009d58414209596d4b234c62b515158b83121b3fb2ae8c9d04e03f22f74eb5"
     }
   ]
 }

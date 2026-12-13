@@ -643,6 +643,15 @@
         "unicode",
         "binary"
       ]
+    },
+    {
+      "name": "casing",
+      "required": false,
+      "doc": "BIBLIOTECA-casing.md",
+      "description": "Maiúsculas, minúsculas e comparação sem caixa em todo o Unicode 17 (to_upper, to_lower, fold, equals_ignore_case).",
+      "dependencies": [
+        "unicode"
+      ]
     }
   ]
 }

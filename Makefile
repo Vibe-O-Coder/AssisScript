@@ -109,6 +109,9 @@ test-strings-traits: bin/assis
 test-stdlib-data: bin/assis
 	python3 tests/test-stdlib-data.py
 
+test-casing: bin/assis
+	python3 tests/test-casing.py
+
 test-control-flow: bin/assis
 	python3 tests/test-control-flow.py
 

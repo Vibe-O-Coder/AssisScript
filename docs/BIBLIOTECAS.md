@@ -123,6 +123,7 @@ A sintaxe antiga `importa "std/math";` ainda funciona e permite omitir extensão
 - [path](BIBLIOTECA-path.md): Caminhos de arquivo como texto (`base_name`, `extension`, `join`, `normalize`).
 - [date](BIBLIOTECA-date.md): Data e hora civil UTC, ISO-8601 e data do HTTP.
 - [table](BIBLIOTECA-table.md): CSV/TSV em código safe: `parse_csv` para `Table` e `CsvWriter`.
+- [casing](BIBLIOTECA-casing.md): Maiúsculas, minúsculas e comparação sem caixa em todo o Unicode 17.
 - [log](BIBLIOTECA-log.md): Log em stderr com timestamp civil, níveis e filtro.
 - [iteradores](BIBLIOTECA-iteradores.md): Intervalos e pipelines imutáveis sem alocações intermediárias.
 - [eventos](BIBLIOTECA-eventos.md): Fila limitada de uma thread com temporizadores e cancelamento.
