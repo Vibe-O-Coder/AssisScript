@@ -15,7 +15,7 @@ typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owne
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
 struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard; };
-struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe,reached;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir;void *ssa;int ssa_label,ssa_size; };
+struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe,reached;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir;void *ssa;int ssa_label,ssa_size;Vec trait_generics;bool trait_helper; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure,trait;Vec implements,implements_at,trait_methods,trait_defaults; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
 typedef struct {Token *t;Type ty;Node *value;int state;} GlobalConstant;
@@ -602,7 +602,7 @@ static void parse(void){
             Vec previous=type_parameters;parse_type_params(&c->type_params);type_parameters=c->type_params;
             if(accept(T_EXTENDS)){if(record)error(c->t,"struct não admite herança");c->base_name=peek();c->base_type=parse_type();if((c->base_type.kind!=TY_OBJ&&c->base_type.kind!=TY_APPLY)||c->base_type.depth)error(c->base_name,"herança exige classe nominal");}
             if(peek()->kind==T_ID&&same(peek()->text,"implements")){
-                Token *word=take();if(tagged)error(word,"enum ainda não implementa trait");if(record)error(word,"struct não tem métodos e não implementa trait; use class");if(c->type_params.n)error(word,"classe genérica ainda não implementa trait");
+                Token *word=take();if(tagged)error(word,"enum ainda não implementa trait");if(record)error(word,"struct não tem métodos e não implementa trait; use class");
                 do{Token *at=peek();Type t=parse_type();if(t.kind!=TY_OBJ||t.depth)error(at,"implements exige nomes de traits");push(&c->implements,type_copy(t));push(&c->implements_at,at);}while(accept(','));
             }
             expect('{');
@@ -1596,8 +1596,15 @@ static void check(void){
     }
     main_function=test_driver?test_driver:find_fn(ENTRY);if(!main_function&&!library_check)error(tokens.v[0],"falta a entrada: fn main(): int { return 0; }");
     if(main_function&&(main_function->foreign||main_function->params.n||(!isvoid(main_function->result)&&!equal_type(main_function->result,type_i64))))error(main_function->t,"main recebe zero parâmetros e retorna int ou void; extern não pode ser entrada");
-    for(int i=0;i<all_functions.n;i++){
-        checking=all_functions.v[i];bindings.n=0;scope_start=0;loop_depth=0;check_depth=0;
+    /* Trait dispatch helpers with generic implementers go last: every
+     * instance of those classes exists by then (see finish_trait_helper). */
+    Vec helpers={0};
+    for(int pass=0;pass<2;pass++)
+    for(int i=0;i<(pass?helpers.n:all_functions.n);i++){
+        checking=pass?helpers.v[i]:all_functions.v[i];
+        if(!pass&&checking->trait_helper){push(&helpers,checking);continue;}
+        if(pass)finish_trait_helper(checking);
+        bindings.n=0;scope_start=0;loop_depth=0;check_depth=0;
         if(checking->owner&&checking->receiver_mode){Var *v=mem(sizeof(*v));v->t=checking->t;v->ty=class_type(checking->owner);v->ownership=checking->receiver_mode;v->slot=0;v->reg=-1;checking->receiver=v;}
         instantiation_site=checking->site;instantiation_name=checking->generic?checking->generic->t->text:NULL;
         for(int j=0;j<checking->params.n;j++)declare(checking->params.v[j]);
@@ -1607,7 +1614,7 @@ static void check(void){
          * with the ordinary rules so inference never rejects a program. */
         bool declared_pure=checking->pure;if(checking->inferred_pure)checking->pure=false;
         int flow=check_statement(checking->body,false);checking->pure=declared_pure;
-        if(!isvoid(checking->result)&&(flow&FLOW_NORMAL))error(checking->t,"nem todos os caminhos retornam um valor com return");
+        if(!isvoid(checking->result)&&(flow&FLOW_NORMAL)&&!checking->trait_helper)error(checking->t,"nem todos os caminhos retornam um valor com return");
     }
     instantiation_site=NULL;
 }

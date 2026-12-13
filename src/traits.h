@@ -71,6 +71,11 @@ static void parse_generated(const char *text,SourceFile *like){
     current_source=file;source=file->text;filename=file->path;tokens=(Vec){0};cursor=0;lex();parse();
     tokens=saved;cursor=saved_cursor;current_source=previous;source=previous_source;filename=previous_filename;
 }
+typedef struct { char *name;Vec params;int start,end;bool used,exported; } TraitTemplate;
+typedef struct { char *mangled,*template;Vec args; } TraitInstance;      /* args: char* texts */
+typedef struct { Token *param;char *template;Vec args;Token *at; } TraitBound; /* args: char* texts */
+static Vec trait_templates,trait_instances,trait_bounds,trait_arg_tokens,trait_arg_names,trait_template_files;
+static const char *last_segment(const char *name){const char *p=strrchr(name,':');return p?p+1:name;}
 /* Runs after parse, before namespaces are bound. */
 static const char *trait_label(Class *trait){return trait->display?trait->display:trait->t->text;}
 static void label_trait_instances(void);
@@ -78,23 +83,41 @@ static void prepare_traits(void){
     label_trait_instances();
     bool any=false;for(int i=0;i<classes.n;i++)if(((Class*)classes.v[i])->trait)any=true;
     Vec bounded={0};for(int g=0;g<2;g++){Vec group=g?generic_classes:generic_functions;for(int i=0;i<group.n;i++)push(&bounded,group.v[i]);}
+    Vec implementing={0};for(int i=0;i<classes.n;i++)push(&implementing,classes.v[i]);for(int i=0;i<generic_classes.n;i++)push(&implementing,generic_classes.v[i]);
     if(!any){
-        for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(!c->implements.n)continue;Type *t=c->implements.v[0];Token *at=c->implements_at.v[0];
+        for(int i=0;i<implementing.n;i++){Class *c=implementing.v[i];if(!c->implements.n)continue;Type *t=c->implements.v[0];Token *at=c->implements_at.v[0];
             if(find_class(module_name(t->name,at,true))||find_generic_class(module_name(t->name,at,true)))error(at,"%s não é um trait",t->name);error(at,"trait desconhecido: %s",t->name);}
         return;
     }
     int count=classes.n;
-    for(int i=0;i<count;i++){
-        Class *c=classes.v[i];if(c->trait)continue;
+    for(int i=0;i<implementing.n;i++){
+        Class *c=implementing.v[i];if(c->trait)continue;
         for(int j=0;j<c->implements.n;j++){
             Type *t=c->implements.v[j];Token *at=c->implements_at.v[j];Class *trait=trait_early(*t,at);
             if(!trait&&!find_class(module_name(t->name,at,true)))error(at,"trait desconhecido: %s",t->name);
             if(!trait)error(at,"%s não é um trait",t->name);
             for(int k=0;k<j;k++)if(trait==trait_early(*(Type*)c->implements.v[k],c->implements_at.v[k]))error(at,"trait repetido em implements: %s",t->name);
+            if(c->type_params.n){
+                /* Comparavel<T> with the class's own T would need one trait per
+                 * instance; only concrete arguments are supported. */
+                for(int m=0;m<trait_instances.n;m++){
+                    TraitInstance *in=trait_instances.v[m];if(!same(in->mangled,last_segment(t->name)))continue;
+                    for(int a=0;a<in->args.n;a++)for(int q=0;q<c->type_params.n;q++){
+                        const char *param=((TypeParameter*)c->type_params.v[q])->t->text,*arg=in->args.v[a];
+                        for(const char *hit=strstr(arg,param);hit;hit=strstr(hit+1,param)){
+                            size_t len=strlen(param);bool start=hit==arg||!(isalnum((unsigned char)hit[-1])||hit[-1]=='_'),end=!(isalnum((unsigned char)hit[len])||hit[len]=='_');
+                            if(start&&end)error(at,"classe genérica ainda não implementa %s com o próprio parâmetro %s; use um tipo concreto (ex.: %s<int>)",trait_label(trait),param,in->template);
+                        }
+                    }
+                }
+                for(int k=0;k<trait->trait_methods.n;k++){Function *m=trait->trait_methods.v[k];if(!m->body&&!class_declares(c,m->t->text))error(at,"%s não implementa %s.%s",c->t->text,trait_label(trait),m->t->text);}
+            }
             for(int k=0;k<trait->trait_methods.n;k++){
                 Function *m=trait->trait_methods.v[k];if(!m->body||class_declares(c,m->t->text))continue;
                 if(c->record)error(at,"struct não recebe o método padrão %s de %s; escreva o método numa class",m->t->text,trait_label(trait));
-                int saved=cursor;cursor=(int)(intptr_t)trait->trait_defaults.v[k];Function *f=parse_function(c);cursor=saved;push(&c->own_methods,f);
+                /* A generic class parses the default body with its own type
+                 * parameters in scope; instances clone it like any method. */
+                int saved=cursor;Vec previous=type_parameters;type_parameters=c->type_params;cursor=(int)(intptr_t)trait->trait_defaults.v[k];Function *f=parse_function(c);cursor=saved;type_parameters=previous;push(&c->own_methods,f);
             }
         }
     }
@@ -102,15 +125,24 @@ static void prepare_traits(void){
     size_t n=0,cap=256;char *text=mem(cap);text[0]=0;
     for(int i=0;i<count;i++){
         Class *trait=classes.v[i];if(!trait->trait)continue;
-        Vec implementers={0};
+        Vec implementers={0},generics={0};
         for(int j=0;j<count;j++){Class *c=classes.v[j];if(c->trait||c->record)continue;for(int k=0;k<c->implements.n;k++)if(trait_early(*(Type*)c->implements.v[k],c->implements_at.v[k])==trait)push(&implementers,c);}
-        if(!implementers.n)continue;
+        for(int j=0;j<generic_classes.n;j++){Class *c=generic_classes.v[j];if(c->record)continue;for(int k=0;k<c->implements.n;k++)if(trait_early(*(Type*)c->implements.v[k],c->implements_at.v[k])==trait)push(&generics,c);}
+        if(!implementers.n&&!generics.n)continue;
         for(int k=0;k<trait->trait_methods.n;k++){
             Function *m=trait->trait_methods.v[k];char *name=trait_helper_name(trait,m);
             trait_signature(&text,&n,&cap,trait,m,(int)(intptr_t)trait->trait_defaults.v[k],name);trait_text(&text,&n,&cap,"{");
             char args[4096];args[0]=0;
             for(int p=0;p<m->params.n;p++){Var *v=m->params.v[p];if(strlen(args)+strlen(v->t->text)+16>sizeof(args))error(m->t,"assinatura de trait longa demais");if(p)strcat(args,", ");if(v->ownership==1){strcat(args,"move(");strcat(args,v->t->text);strcat(args,")");}else strcat(args,v->t->text);}
             bool returns=!isvoid(m->result);
+            /* Generic implementers: one placeholder branch (is/as the trait
+             * itself), cloned per concrete instance by finish_trait_helpers
+             * once every instance exists. */
+            if(generics.n){
+                char line[8192];
+                snprintf(line,sizeof(line),"if ( self_ is %s ) { %s ( self_ as %s ) . %s ( %s ) ; %s }",trait->t->text,returns?"return":"",trait->t->text,m->t->text,args,returns?"":"return ;");
+                trait_text(&text,&n,&cap,line);
+            }
             for(int j=0;j<implementers.n;j++){
                 Class *c=implementers.v[j];bool last=j==implementers.n-1;
                 char line[8192];
@@ -121,12 +153,34 @@ static void prepare_traits(void){
                 }
                 trait_text(&text,&n,&cap,line);
             }
+            if(generics.n&&!implementers.n)trait_text(&text,&n,&cap,"assert ( false ) ;");
             trait_text(&text,&n,&cap,"}\n");
         }
         if(n&&getenv("ASSIS_TRAIT_DEBUG"))fprintf(stderr,"%s\n",text);
-        if(n){parse_generated(text,trait->t->file);n=0;text=mem(cap=256);text[0]=0;}
+        if(n){
+            int before=all_functions.n;parse_generated(text,trait->t->file);n=0;text=mem(cap=256);text[0]=0;
+            if(generics.n)for(int f=before;f<all_functions.n;f++){Function *h=all_functions.v[f];h->trait_helper=true;h->trait_generics=generics;}
+        }
     }
     (void)bounded;
+}
+/* Called by check() after every other body: generic implementers become one
+ * branch per concrete instance, in front of the placeholder, which is dropped. */
+static void finish_trait_helper(Function *h){
+    Node *body=h->body,*placeholder=body->items.v[0];Vec items={0};
+    Class *last=NULL;
+    for(int g=0;g<h->trait_generics.n;g++){
+        Class *generic=h->trait_generics.v[g];
+        for(int i=0;i<struct_instances.n;i++){
+            Class *c=struct_instances.v[i];if(c->generic!=generic)continue;
+            Node *branch=clone_node(placeholder);branch->a->decl=class_type(c);
+            Node *call=((Node*)branch->b->items.v[0])->a;Node *cast=call->a->a;cast->decl=class_type(c);
+            push(&items,branch);last=c;
+        }
+    }
+    (void)last;
+    for(int i=1;i<body->items.n;i++)push(&items,body->items.v[i]);
+    body->items=items;
 }
 /* After layout: every class that implements a trait has each method with the
  * same signature. */
@@ -156,13 +210,8 @@ static void check_traits(void){
  * with T replaced by the argument. Runs before scan_namespaces, so instances
  * live in the template's namespace (and repeat its `public`); the argument
  * tokens keep their own file, so their names resolve where they were written. */
-typedef struct { char *name;Vec params;int start,end;bool used,exported; } TraitTemplate;
-typedef struct { char *mangled,*template;Vec args; } TraitInstance;      /* args: char* texts */
-typedef struct { Token *param;char *template;Vec args;Token *at; } TraitBound; /* args: char* texts */
-static Vec trait_templates,trait_instances,trait_bounds,trait_arg_tokens,trait_arg_names,trait_template_files;
 static Token *token_clone(Token *t,int kind,const char *text){Token *c=mem(sizeof(*c));*c=*t;c->kind=kind;if(text)c->text=copy(text,strlen(text));return c;}
 static TraitTemplate *trait_template(const char *name){for(int i=0;i<trait_templates.n;i++){TraitTemplate *t=trait_templates.v[i];if(same(t->name,name))return t;}return NULL;}
-static const char *last_segment(const char *name){const char *p=strrchr(name,':');return p?p+1:name;}
 /* Reads `< a, b >` at tokens[*at] (which is '<'); each argument becomes a
  * text and a token list. T_SHR closing two levels is split. */
 static bool trait_args(Vec *in,int *at,Vec *texts,Vec *lists){

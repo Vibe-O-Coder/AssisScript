@@ -63,7 +63,7 @@ static Class *instantiate_class(Class *generic,Vec arguments,Token *where,Collec
     push(&classes,c);(void)class_type(c);
     Token *previous_site=instantiation_site;const char *previous_name=instantiation_name;instantiation_site=where;instantiation_name=generic->t->text;
     int previous_expansion=specialization_expansion;specialization_expansion=expansion;
-    c->base_name=generic->base_name;
+    c->base_name=generic->base_name;c->implements=generic->implements;c->implements_at=generic->implements_at;
     if(c->base_name)c->base_type=resolve_type(generic->base_type,generic->type_params,arguments,c->base_name);
     for(int i=0;i<generic->variants.n;i++){
         Variant *original=generic->variants.v[i],*v=mem(sizeof(*v));v->t=original->t;v->tag=original->tag;
