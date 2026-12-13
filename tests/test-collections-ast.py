@@ -107,10 +107,30 @@ class CollectionsAST(unittest.TestCase):
             'let a:Array<int>=[1];print(espia::<int>(a));'), 'campo privado')
         self.rejected(main('let m:HashMap<int,int>=new HashMap<int,int>();print(m._hash(1));'), 'método privado')
         for source in ['class __assis_Array<T>{}', 'class __assis_Map<K,V>{}',
-                       'fn __assis_falso():int{return 0;}']:
+                       'fn __assis_falso():int{return 0;}',
+                       'fn f():int{let p:*int=__assis_grow<int>(null,4);return 0;}']:
             result = self.invoke('check', '<colecoes>.assis', '--stdin', '--diagnostics=json', input=source + main(''))
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn('reservado', json.loads(result.stderr)['message'])
+
+    def test_array_growth_keeps_contents_across_size_classes(self):
+        # Growth crosses pool classes and large mappings (mremap on Linux,
+        # copy elsewhere); --debug keeps the copying path and leak checks.
+        count = 300000
+        body = ('let a:Array<int>=[];let i:int=0;while(i<%d){a.push(i*3+1);i+=1;}'
+                'let s:int=0;i=0;while(i<len(a)){assert(a[i]==i*3+1);s+=a[i];i+=1;}print(s);'
+                'let b:Array<byte>=[];i=0;while(i<70000){b.push(byte(i%%251));i+=1;}'
+                'let k:int=0;while(k<40000){b.pop();k+=1;}i=0;while(i<50000){b.push(byte(5));i+=1;}'
+                'let t:int=0;i=0;while(i<len(b)){t+=b[i];i+=1;}print(t);'
+                'let w:Array<int>=[];w.reserve(3);w.push(1);w.reserve(5000);w.push(2);w.reserve(10);w.insert(0,9);'
+                'print(w[0]+w[1]+w[2]+len(w));free(a);free(b);free(w);') % count
+        expected = sum(i * 3 + 1 for i in range(count))
+        expected_bytes = sum(i % 251 for i in range(30000)) + 5 * 50000
+        file = self.source(main(body))
+        for flags in [[], ['--debug'], ['--no-opt'], ['--no-opt', '--debug']]:
+            ran = self.invoke('run', file, *flags)
+            self.assertEqual((ran.returncode, ran.stdout, ran.stderr),
+                             (0, f'{expected}\n{expected_bytes}\n15\n', ''), flags)
 
     def test_ownership_and_functional_algorithms_keep_existing_contracts(self):
         self.accepted(main('own m:HashMap<int,int>=new HashMap<int,int>();m.set(1,42);'

@@ -80,6 +80,25 @@ R(free){
     if(s->debug){char*q=(char*)a;for(U i=0;i<p[2];i++)q[i]=(char)0xdd;}
     p[2]=s->pool[p[1]];s->pool[p[1]]=(U)p;return 0;
 }
+/* Same contract as the x86-64 asrt_realloc: keep bytes, zero the new tail,
+ * invalidate the old pointer. Linux grows large mappings with mremap. */
+R(realloc){
+    UNUSED;
+    if((I)b<0||b>0x7fffffffffffffdfUL)error(4,c);
+    if(!a){U p=allocate(b,s);if(!p)error(5,c);return p;}
+    U*p=(U*)a-4;
+    if(p[3]!=0x41534953)error(12,0);
+    U old=p[2];char*q=(char*)a;
+    if(b<=old){for(U i=b;i<old;i++)q[i]=0;p[2]=b;return a;}
+    if(p[1]<10&&b+32<=p[0]){for(U i=old;i<b;i++)q[i]=0;p[2]=b;return a;}
+#ifndef ARM_MACOS
+    if(p[1]==10&&!s->debug){I m=sys(216,(U)p,p[0],b+32,1,0,0);if((U)m<(U)-4095){U*r=(U*)m;r[0]=b+32;r[2]=b;return (U)(r+4);}}
+#endif
+    U fresh=allocate(b,s);if(!fresh)error(5,c);
+    U*to=(U*)fresh,*from=(U*)a,words=old/8;for(U i=0;i<words;i++)to[i]=from[i];
+    for(U i=words*8;i<old;i++)((char*)fresh)[i]=q[i];
+    ar_free(a,0,0,s);return fresh;
+}
 R(finish){UNUSED;if(s->debug&&s->live)error(13,0);return 0;}
 R(len){UNUSED;return length((char*)a);}
 R(streq){UNUSED;if(a==b)return 1;if(!a||!b)return 0;char*p=(char*)a,*q=(char*)b;while(*p&&*p==*q){p++;q++;}return *p==*q;}

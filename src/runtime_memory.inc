@@ -166,6 +166,116 @@ asrt_try_alloc:
     pop r12
     ret
 
+/* RDI=managed buffer or zero, RSI=new byte count, RDX=site. Keeps the old
+ * bytes, zero-fills the new tail and invalidates the old pointer, like C
+ * realloc with the managed zeroing contract. Small blocks grow inside their
+ * size class; on Linux large mappings grow with mremap, so the kernel moves
+ * page tables instead of copying bytes. Otherwise allocate, copy, free. */
+.global asrt_realloc
+asrt_realloc:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov r12, rdx
+    mov r13, rdi
+    mov r14, rsi
+    test rsi, rsi
+    js .Lrealloc_bad
+    mov rax, 0x7fffffffffffffdf
+    cmp rsi, rax
+    ja .Lrealloc_bad
+    test rdi, rdi
+    jz .Lrealloc_fresh
+    lea rbx, [rdi-32]
+    cmp qword ptr [rbx+24], 0x41534953
+    jne .Lrealloc_invalid
+    mov rcx, qword ptr [rbx+16]
+    cmp rsi, rcx
+    jbe .Lrealloc_shrink
+    cmp qword ptr [rbx+8], 10
+    jae .Lrealloc_large
+    lea rax, [rsi+32]
+    cmp rax, qword ptr [rbx]
+    ja .Lrealloc_move
+    lea rdi, [r13+rcx]
+    mov rdx, rsi
+    sub rdx, rcx
+    mov rcx, rdx
+    xor eax, eax
+    rep stosb
+    jmp .Lrealloc_resized
+.Lrealloc_shrink:
+    /* Bytes past the requested size of a large mapping must stay zero:
+     * mremap growth keeps them as they are. */
+    lea rdi, [r13+r14]
+    sub rcx, r14
+    xor eax, eax
+    rep stosb
+.Lrealloc_resized:
+    mov qword ptr [rbx+16], r14
+    mov rax, r13
+    jmp .Lrealloc_done
+.Lrealloc_large:
+.ifndef AS_WINDOWS
+.ifndef AS_MACOS
+    /* Debug mode keeps the freed header readable; moving would unmap it. */
+    cmp qword ptr [r15+88], 0
+    jne .Lrealloc_move
+    mov rdi, rbx
+    mov rsi, qword ptr [rbx]
+    lea rdx, [r14+32]
+    mov r10d, 1  /* MREMAP_MAYMOVE */
+    mov eax, 25
+    syscall
+    cmp rax, -4095
+    jae .Lrealloc_move
+    lea rcx, [r14+32]
+    mov qword ptr [rax], rcx
+    mov qword ptr [rax+16], r14
+    add rax, 32
+    jmp .Lrealloc_done
+.endif
+.endif
+.Lrealloc_move:
+    mov rdi, r14
+    mov rsi, r12
+    call .Ltry_alloc
+    test rax, rax
+    jz .Lrealloc_no_memory
+    mov rdi, rax
+    mov rsi, r13
+    mov rcx, qword ptr [rbx+16]
+    mov r14, rax
+    rep movsb
+    mov rdi, r13
+    call .Lfree
+    mov rax, r14
+.Lrealloc_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.Lrealloc_fresh:
+    mov rdi, rsi
+    mov rsi, r12
+    call .Ltry_alloc
+    test rax, rax
+    jnz .Lrealloc_done
+.Lrealloc_no_memory:
+    mov edi, 5
+    mov rsi, r12
+    jmp .Lerror
+.Lrealloc_bad:
+    mov edi, 4
+    mov rsi, r12
+    jmp .Lerror
+.Lrealloc_invalid:
+    mov edi, 12
+    xor esi, esi
+    jmp .Lerror
+
 .global asrt_free
 asrt_free:
 .Lfree:
