@@ -83,13 +83,24 @@ typedef struct SsaFrame {
     int result_agg;   /* first of the field variables of a value struct result, or -1 */
 } SsaFrame;
 static SsaFunction *S;
+/* MinGW's longjmp unwinds through SEH and crashed the Windows compiler
+ * on bail-outs from deep builder frames; the GCC builtins only restore the
+ * registers saved at the setjmp, which is all the bail-out needs. */
+#if defined(_WIN32)&&defined(__GNUC__)
+static void *ssa_escape[5];
+#define ssa_setjmp(b) __builtin_setjmp(b)
+#define ssa_longjmp(b) __builtin_longjmp(b,1)
+#else
 static jmp_buf ssa_escape;
+#define ssa_setjmp(b) setjmp(b)
+#define ssa_longjmp(b) longjmp(b,1)
+#endif
 static bool ssa_disabled,ssa_inlining;
 static int ssa_inline_budget;
 static int ssa_bail_line,ssa_bail_kind=-1;   /* kind: unsupported BackendValue (ASSIS_SSA_WHY) */
 static bool ssa_building;
 static Function *ssa_current;   /* function being built (crash diagnostics) */
-static void ssa_bail_at(int line){if(!ssa_building){fprintf(stderr,"SSA BAIL FORA DO BUILD ssa.h:%d\n",line);abort();}ssa_bail_line=line;longjmp(ssa_escape,1);}
+static void ssa_bail_at(int line){if(!ssa_building){fprintf(stderr,"SSA BAIL FORA DO BUILD ssa.h:%d\n",line);abort();}ssa_bail_line=line;ssa_longjmp(ssa_escape);}
 #define ssa_bail() ssa_bail_at(__LINE__)
 static SsaValue *SV(int id){return S->values.v[id];}
 static SsaBlock *SB(int id){return S->blocks.v[id];}
@@ -1556,7 +1567,7 @@ static SsaFunction *ssa_build(Function *f,bool inlining){
     if(f->foreign||f->callback||(count>6&&!aggregate)||(aggregate&&f->owner&&f->owner->value))return NULL;
     SsaFunction *volatile g=mem(sizeof(*g));SsaFunction *volatile outer=S;S=g;g->source=f;g->leaf=true;
     ssa_inlining=inlining;ssa_inline_budget=400;
-    if(setjmp(ssa_escape)){S=outer;if(!inlining&&getenv("ASSIS_SSA_WHY")){if(ssa_bail_kind>=0)fprintf(stderr,"ssa: %s fica no gerador acumulador (ssa.h:%d bv%d)\n",f->t->text,ssa_bail_line,ssa_bail_kind);else fprintf(stderr,"ssa: %s fica no gerador acumulador (ssa.h:%d)\n",f->t->text,ssa_bail_line);}ssa_bail_kind=-1;return NULL;}
+    if(ssa_setjmp(ssa_escape)){S=outer;if(!inlining&&getenv("ASSIS_SSA_WHY")){if(ssa_bail_kind>=0)fprintf(stderr,"ssa: %s fica no gerador acumulador (ssa.h:%d bv%d)\n",f->t->text,ssa_bail_line,ssa_bail_kind);else fprintf(stderr,"ssa: %s fica no gerador acumulador (ssa.h:%d)\n",f->t->text,ssa_bail_line);}ssa_bail_kind=-1;return NULL;}
     bool value_result=ssa_value_result(f);
     g->result_type=value_result?ST_VOID:ssa_type_of(f->result);
     if(!value_result&&inline_type(f->result))ssa_bail();
