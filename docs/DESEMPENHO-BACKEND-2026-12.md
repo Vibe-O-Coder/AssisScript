@@ -198,6 +198,9 @@ métodos.
 - **Recursão com acumulador.** `return f(a)` e `return x + f(a)` (inteiro de
   64 bits) dentro de `f` viram um salto para um cabeçalho com os parâmetros
   como phis e um acumulador; `fib` passa a fazer uma chamada por volta.
+  Como na chamada de cauda simples, uma recursão assim não esgota mais a
+  pilha no build otimizado (`--no-opt` mantém a recursão).
+  `tests/test-v32.js` testa o estouro de pilha com `1 + 2 * rec(n - 1)`.
 - **Alocação de registradores.** Cada valor tem segmentos de vida por bloco,
   então dois valores dividem um registrador nos buracos um do outro (o
   caminho de saída de um laço, por exemplo); dicas pelo phi que o valor

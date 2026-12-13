@@ -111,8 +111,12 @@ test('debug detecta vazamentos e free duplo pequeno/grande',()=>{
 });
 test('recursão extrema termina com diagnóstico em vez de falha do sistema',()=>{
     for(const flags of [[],['--no-opt']]){
-        const r=invoke(['run',source('fn rec(n:int):int {if(n==0){return 0;}return rec(n-1)+1; }'+main('print(rec(10000000));')),...flags]);assert.equal(r.status,70,r.stderr);assert.match(r.stderr,/pilha/);
+        // `rec(n-1)+1` vira laço (acumulador) no backend SSA; `2*rec(n-1)` continua recursivo.
+        const r=invoke(['run',source('fn rec(n:int):int {if(n==0){return 0;}return 1+2*rec(n-1); }'+main('print(rec(10000000));')),...flags]);assert.equal(r.status,70,r.stderr);assert.match(r.stderr,/pilha/);
     }
+});
+test('recursão por + vira laço no backend otimizado',()=>{
+    const r=invoke(['run',source('fn rec(n:int):int {if(n==0){return 0;}return rec(n-1)+1; }'+main('print(rec(10000000));'))]);assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'10000000\n');
 });
 test('divisão/resto constantes coincidem com BigInt em todos os sinais e larguras',()=>{
     const values=[0n,1n,-1n,3n,-3n,9223372036854775807n,-9223372036854775808n,123456789012345n,-123456789012345n];
