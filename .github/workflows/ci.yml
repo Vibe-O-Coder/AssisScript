@@ -305,6 +305,10 @@ jobs:
       - name: Native Linux ARM64 semantic matrix
         if: runner.os == 'Linux'
         run: python3 tools/test-native.py --output build/review-tests/linux-arm64-release.json
+      - name: SSA backend differential test on ARM64
+        run: |
+          python3 tests/test-ssa.py
+          ASSIS_SSA_REGS=1 python3 tests/test-ssa.py --programas 60 --semente 7
       - name: Native macOS ARM64 runtime and ABI regressions
         if: runner.os == 'macOS'
         run: |

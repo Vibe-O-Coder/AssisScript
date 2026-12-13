@@ -1,4 +1,4 @@
-/* SSA backend for x86_64 (Linux, Windows and macOS x64).
+/* SSA backend for x86_64 (Linux, Windows and macOS x64) and ARM64.
  *
  * Built from the typed backend IR (backend_ir.h), never from the AST. A
  * function enters the SSA path only when every construct it uses is covered;
@@ -37,7 +37,9 @@
  * return 7, bounds 9, assert 10, stack 11), left-to-right evaluation, lazy
  * && and ||, IEEE comparisons (false on NaN). RAX, RCX, RDX, XMM0 and XMM1 are
  * scratch registers and are never allocated. R15 stays the runtime state.
- * Disabled with --no-opt, --symbols, --no-ssa, ARM64 and page targets. */
+ * Disabled with --no-opt, --symbols, --no-ssa and page targets. ARM64 (Linux
+ * and macOS) shares construction, passes and allocation; its emitter is
+ * ssa_arm64.h. */
 #include <setjmp.h>
 enum { SV_CONST,SV_PARAM,SV_PHI,SV_BIN,SV_NEG,SV_NOT,SV_LNOT,SV_CALL,SV_PRINT,SV_STR,
     SV_CAST,SV_LOAD,SV_STORE,SV_NULLCHK,SV_BOUNDCHK,SV_DROP,SV_ALLOC,SV_RTALLOC,
@@ -1759,10 +1761,16 @@ static SsaFunction *ssa_build(Function *f,bool inlining){
     S=outer;return g;
 }
 /* ---- liveness and linear scan ---- */
-static const int ssa_arg_regs[6]={7,6,8,9,10,11};           /* RDI RSI R8 R9 R10 R11 */
-static const int ssa_callee_regs[4]={3,12,13,14};            /* RBX R12 R13 R14 */
-static const int ssa_any_regs[10]={6,7,8,9,10,11,3,12,13,14};
-static const int ssa_xmm_regs[14]={2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+/* Register pools of the target (x86_64 here; ssa_arm64.h swaps in its own
+ * before allocation). Register numbers stay below 32. xcallee: f64 registers
+ * preserved across calls (none on x86_64: f64 values crossing a call get a
+ * frame slot). */
+static const int ssa_x86_arg_regs[6]={7,6,8,9,10,11};           /* RDI RSI R8 R9 R10 R11 */
+static const int ssa_x86_callee_regs[4]={3,12,13,14};            /* RBX R12 R13 R14 */
+static const int ssa_x86_any_regs[10]={6,7,8,9,10,11,3,12,13,14};
+static const int ssa_x86_xmm_regs[14]={2,3,4,5,6,7,8,9,10,11,12,13,14,15};
+static const int *ssa_arg_regs=ssa_x86_arg_regs,*ssa_callee_regs=ssa_x86_callee_regs,*ssa_any_regs=ssa_x86_any_regs,*ssa_xmm_regs=ssa_x86_xmm_regs,*ssa_xcallee_regs=NULL;
+static int ssa_ncallee=4,ssa_nany=10,ssa_nxmm=14,ssa_nxcallee=0;
 static bool ssa_needs_location(SsaValue *v){return v->kind!=SV_CONST&&v->kind!=SV_STR&&!v->fused&&v->type!=ST_VOID&&v->uses>0&&!v->dead;}
 static IntVec *ssa_segs;static int *ssa_seg_block,ssa_seg_current=-1;
 static void ssa_use(int value,int pos){
@@ -1869,9 +1877,9 @@ static void ssa_allocate(void){
     }
     /* Sort by start (insertion sort keeps it simple; lists are small). */
     for(int i=1;i<list.n;i++){int x=list.v[i],j=i-1;while(j>=0&&SV(list.v[j])->start>SV(x)->start){list.v[j+1]=list.v[j];j--;}list.v[j+1]=x;}
-    IntVec active={0};IntVec gocc[16]={{0}},xocc[16]={{0}};
+    IntVec active={0};IntVec gocc[32]={{0}},xocc[32]={{0}};
     /* Test knob: ASSIS_SSA_REGS=n shrinks the pools to exercise spilling. */
-    const char *limit_text=getenv("ASSIS_SSA_REGS");int limit=limit_text?atoi(limit_text):14;if(limit<0)limit=0;
+    const char *limit_text=getenv("ASSIS_SSA_REGS");int limit=limit_text?atoi(limit_text):32;if(limit<0)limit=0;
     for(int i=0;i<list.n;i++){
         int id=list.v[i];SsaValue *cur=SV(id);bool xmm=cur->type==ST_F64;IntVec *occ=xmm?xocc:gocc;
         int n=0;
@@ -1881,8 +1889,9 @@ static void ssa_allocate(void){
             else active.v[n++]=active.v[k];
         }
         active.n=n;
-        if(xmm&&cur->crosses){cur->slot=S->slots++;continue;}
-        const int *pool=xmm?ssa_xmm_regs:cur->crosses?ssa_callee_regs:ssa_any_regs;int size=xmm?14:cur->crosses?4:10,reg=-1;if(size>limit)size=limit;
+        if(xmm&&cur->crosses&&!ssa_nxcallee){cur->slot=S->slots++;continue;}
+        const int *pool=xmm?(cur->crosses?ssa_xcallee_regs:ssa_xmm_regs):cur->crosses?ssa_callee_regs:ssa_any_regs;
+        int size=xmm?(cur->crosses?ssa_nxcallee:ssa_nxmm):cur->crosses?ssa_ncallee:ssa_nany,reg=-1;if(size>limit)size=limit;
         /* Hints: the register of the phi this value feeds, of an operand of
          * this phi, or of this value's first operand (two-address forms). */
         int hints[8],nh=0;
@@ -1908,12 +1917,12 @@ static void ssa_allocate(void){
         }
         cur->reg=reg;ipush(&occ[reg],id);ipush(&active,id);
     }
-    for(int r=0;r<16;r++){free(gocc[r].v);free(xocc[r].v);}
+    for(int r=0;r<32;r++){free(gocc[r].v);free(xocc[r].v);}
     for(int i=0;i<nv;i++)free(ssa_segs[i].v);free(ssa_segs);free(ssa_seg_block);ssa_segs=NULL;free(feeds);
     for(int i=0;i<nv;i++){
         SsaValue *v=SV(i);if(v->reg<0)continue;
-        if(v->type==ST_F64){if(target_windows&&v->reg>=6)S->xsaved|=1u<<v->reg;}
-        else for(int r=0;r<4;r++)if(v->reg==ssa_callee_regs[r])S->saved|=1u<<r;
+        if(v->type==ST_F64){if((target_windows&&v->reg>=6)||(target_arm64&&v->reg>=8&&v->reg<16))S->xsaved|=1u<<v->reg;}
+        else for(int r=0;r<ssa_ncallee;r++)if(v->reg==ssa_callee_regs[r])S->saved|=1u<<r;
     }
     for(int j=0;j<S->order.n;j++){int id=S->order.v[j];free(gen[id]);free(kill[id]);}
     free(gen);free(kill);free(ops.v);free(calls.v);free(list.v);free(active.v);
@@ -2122,7 +2131,7 @@ static void ssa_phi_moves(int from,int to){
 }
 static int ssa_xsaved_count(void){int n=0;for(int r=6;r<16;r++)if(S->xsaved&(1u<<r))n++;return n;}
 static unsigned ssa_frame_bytes(void){
-    unsigned saved=0;for(int r=0;r<4;r++)if(S->saved&(1u<<r))saved++;
+    unsigned saved=0;for(int r=0;r<ssa_ncallee;r++)if(S->saved&(1u<<r))saved++;
     unsigned bytes=((unsigned)S->slots+saved+2u*(unsigned)ssa_xsaved_count())*8;return (bytes+15)&~15u;
 }
 static void ssa_saves(bool restore){
@@ -2589,8 +2598,11 @@ static void ssa_dump(Function *f){
     }
     S=outer;
 }
+static void ssa_arm64_select(void);
+static bool ssa_arm64_supported(void);
 static void prepare_ssa(void){
-    if(!optimize||debug_symbols||target_arm64||target_page||ssa_disabled)return;
+    if(!optimize||debug_symbols||target_page||ssa_disabled)return;
+    if(target_arm64)ssa_arm64_select();
     /* Pass 1 builds every function alone (its size decides inlining);
      * pass 2 rebuilds them with small callees inlined. */
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];ssa_building=true;ssa_current=f;f->ssa=ssa_build(f,false);ssa_building=false;ssa_current=NULL;if(f->ssa){S=f->ssa;f->ssa_size=ssa_count_live();S=NULL;}}
@@ -2601,7 +2613,11 @@ static void prepare_ssa(void){
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];if(f->ssa&&((SsaFunction*)f->ssa)->inline_only)f->ssa=NULL;}
     bool dump=getenv("ASSIS_SSA_DUMP")!=NULL;
     for(int i=0;i<all_functions.n;i++){
-        Function *f=all_functions.v[i];if(!f->ssa)continue;S=f->ssa;ssa_allocate();
+        Function *f=all_functions.v[i];if(!f->ssa)continue;S=f->ssa;
+        /* The ARM64 emitter covers a subset of the values: the rest of the
+         * function stays with the accumulator emitter. */
+        if(target_arm64&&!ssa_arm64_supported()){if(getenv("ASSIS_SSA_WHY"))fprintf(stderr,"ssa: %s fica no gerador acumulador (ARM64)\n",f->t->text);f->ssa=NULL;S=NULL;continue;}
+        ssa_allocate();
         if(ssa_frame_bytes()>=4096){f->ssa=NULL;S=NULL;continue;}
         S=NULL;if(dump)ssa_dump(f);
     }
