@@ -1,0 +1,3370 @@
+import "std/unicode.assis";
+namespace casing;
+
+// Maiúsculas, minúsculas e comparação sem caixa para todo o Unicode 17, sem
+// regras de idioma (turco, lituano). Entrada: `slice<byte>` UTF-8 válido
+// emprestado (literais, String e recortes entram direto); UTF-8 inválido
+// encerra com erro. Saída: um unicode::String novo.
+
+/// `s` em maiúsculas, com os mapeamentos completos ("ß" vira "SS", "ﬁ" vira "FI").
+public safe fn to_upper(borrow s: slice<byte>): own unicode::String {
+    own out = new unicode::String();
+    convert(s, out, 0);
+    return out;
+}
+
+/// `s` em minúsculas ("İ" vira "i̇"; "Σ" no fim de palavra vira "ς").
+public safe fn to_lower(borrow s: slice<byte>): own unicode::String {
+    own out = new unicode::String();
+    convert(s, out, 1);
+    return out;
+}
+
+/// Dobra de caixa completa (CaseFolding C+F): a forma usada para comparar e
+/// indexar texto sem caixa ("Straße" e "STRASSE" dobram para "strasse").
+public safe fn fold(borrow s: slice<byte>): own unicode::String {
+    own out = new unicode::String();
+    convert(s, out, 2);
+    return out;
+}
+
+/// true se a e b são iguais ignorando maiúsculas/minúsculas em todo o Unicode.
+public safe fn equals_ignore_case(borrow a: slice<byte>, borrow b: slice<byte>): bool {
+    own fa = fold(a);
+    own fb = fold(b);
+    return fa.equals(fb.as_slice());
+}
+
+/// Ordem de a e b depois da dobra de caixa (-1, 0 ou 1), byte a byte.
+public safe fn compare_ignore_case(borrow a: slice<byte>, borrow b: slice<byte>): int {
+    own fa = fold(a);
+    own fb = fold(b);
+    return fa.compare(fb.as_slice());
+}
+
+/// true se cp muda com alguma conversão de caixa (letra com caixa).
+public pure fn has_case(cp: int): bool { return upper_code(cp) != cp || lower_code(cp) != cp; }
+
+/// Code point no offset i (início de um caractere de UTF-8 válido).
+safe fn decode(borrow s: slice<byte>, i: int): int {
+    val c = int(s[i]);
+    if (c < 128) { return c; }
+    if (c < 224) { return ((c & 31) << 6) | (int(s[i + 1]) & 63); }
+    if (c < 240) { return ((c & 15) << 12) | ((int(s[i + 1]) & 63) << 6) | (int(s[i + 2]) & 63); }
+    return ((c & 7) << 18) | ((int(s[i + 1]) & 63) << 12) | ((int(s[i + 2]) & 63) << 6) | (int(s[i + 3]) & 63);
+}
+
+/// Grava cp em UTF-8 em buf a partir de at; devolve o novo fim.
+safe fn encode(borrow mut buf: *byte, at: int, cp: int): int {
+    if (cp < 128) { buf[at] = byte(cp); return at + 1; }
+    if (cp < 2048) { buf[at] = byte(192 | (cp >> 6)); buf[at + 1] = byte(128 | (cp & 63)); return at + 2; }
+    if (cp < 65536) {
+        buf[at] = byte(224 | (cp >> 12)); buf[at + 1] = byte(128 | ((cp >> 6) & 63)); buf[at + 2] = byte(128 | (cp & 63));
+        return at + 3;
+    }
+    buf[at] = byte(240 | (cp >> 18)); buf[at + 1] = byte(128 | ((cp >> 12) & 63));
+    buf[at + 2] = byte(128 | ((cp >> 6) & 63)); buf[at + 3] = byte(128 | (cp & 63));
+    return at + 4;
+}
+
+/// Mapeamento completo de cp (0 = maiúscula, 1 = minúscula, 2 = dobra):
+/// até 3 code points de 21 bits, o primeiro nos bits baixos.
+pure fn full(cp: int, mode: int): int {
+    if (mode == 0) { val p = special_upper(cp); if (p != 0) { return p; } return upper_code(cp); }
+    if (mode == 1) { val p = special_lower(cp); if (p != 0) { return p; } return lower_code(cp); }
+    val p = special_fold(cp); if (p != 0) { return p; } return fold_code(cp);
+}
+
+/// Sigma maiúsculo vira ς quando fecha uma palavra: vem depois de letra com
+/// caixa e não antes de outra (marcas combinantes não são puladas).
+safe fn final_sigma(borrow s: slice<byte>, i: int, previous: int): bool {
+    if (previous < 0 || !has_case(previous)) { return false; }
+    val next = i + 2;
+    if (next >= len(s)) { return true; }
+    return !has_case(decode(s, next));
+}
+
+safe fn convert(borrow s: slice<byte>, borrow mut out: unicode::String, mode: int): void {
+    assert(unicode::error(s) < 0);
+    out.reserve(out.size() + len(s));
+    own buf: *byte = alloc<byte>(12);
+    let run = 0; let i = 0; let previous = -1;
+    while (i < len(s)) {
+        val c = int(s[i]);
+        if (c < 128) {
+            // ASCII sem tabela: só letras mudam.
+            let m = c;
+            if (mode == 0) { if (c >= 'a' && c <= 'z') { m = c - 32; } }
+            else if (c >= 'A' && c <= 'Z') { m = c + 32; }
+            if (m != c) {
+                if (i > run) { out.push(slice_of(s, run, i - run)); }
+                buf[0] = byte(m); out.push(slice_of(buf, 0, 1)); run = i + 1;
+            }
+            previous = c; i += 1; continue;
+        }
+        val cp = decode(s, i); val size = unicode::next(s, i) - i;
+        let p = full(cp, mode);
+        if (mode == 1 && cp == 931 && final_sigma(s, i, previous)) { p = 962; }
+        if (p != cp) {
+            if (i > run) { out.push(slice_of(s, run, i - run)); }
+            let n = 0;
+            while (p != 0) { n = encode(buf, n, p & 2097151); p = p >> 21; }
+            out.push(slice_of(buf, 0, n)); run = i + size;
+        }
+        previous = cp; i += size;
+    }
+    if (i > run) { out.push(slice_of(s, run, i - run)); }
+}
+
+// BEGIN GENERATED UNICODE 17.0.0 CASE DATA; tools/generate-case-data.py
+// Unicode License V3: docs/licenses/UNICODE-LICENSE.txt.
+// special_*: 0 ou até 3 code points de 21 bits (o primeiro nos bits baixos).
+/// Maiúscula simples (1 para 1) de um code point; sem mapeamento, devolve cp.
+public pure fn upper_code(cp:int):int{
+    if(cp<0 || cp>1114111){return cp;}
+    if(cp<1009){
+        if(cp<595){
+            if(cp<432){
+                if(cp<384){
+                    if(cp<305){
+                        if(cp<248){
+                            if(cp<181){
+                                if(cp<97){
+                                    return cp;
+                                }
+                                if(cp<=122){return cp-32;}
+                                return cp;
+                            }
+                            if(cp<=181){return cp+743;}
+                            if(cp<224){
+                                return cp;
+                            }
+                            if(cp<=246){return cp-32;}
+                            return cp;
+                        }
+                        if(cp<=254){return cp-32;}
+                        if(cp<257){
+                            if(cp<255){
+                                return cp;
+                            }
+                            if(cp<=255){return cp+121;}
+                            return cp;
+                        }
+                        if(cp<=303){if(((cp-257)&1)==0){return cp-1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=305){return cp-232;}
+                    if(cp<331){
+                        if(cp<314){
+                            if(cp<307){
+                                return cp;
+                            }
+                            if(cp<=311){if(((cp-307)&1)==0){return cp-1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=328){if(((cp-314)&1)==0){return cp-1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=375){if(((cp-331)&1)==0){return cp-1;}return cp;}
+                    if(cp<383){
+                        if(cp<378){
+                            return cp;
+                        }
+                        if(cp<=382){if(((cp-378)&1)==0){return cp-1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=383){return cp-300;}
+                    return cp;
+                }
+                if(cp<=384){return cp+195;}
+                if(cp<410){
+                    if(cp<402){
+                        if(cp<392){
+                            if(cp<387){
+                                return cp;
+                            }
+                            if(cp<=389){if(((cp-387)&1)==0){return cp-1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=392){return cp-1;}
+                        if(cp<396){
+                            return cp;
+                        }
+                        if(cp<=396){return cp-1;}
+                        return cp;
+                    }
+                    if(cp<=402){return cp-1;}
+                    if(cp<409){
+                        if(cp<405){
+                            return cp;
+                        }
+                        if(cp<=405){return cp+97;}
+                        return cp;
+                    }
+                    if(cp<=409){return cp-1;}
+                    return cp;
+                }
+                if(cp<=410){return cp+163;}
+                if(cp<417){
+                    if(cp<414){
+                        if(cp<411){
+                            return cp;
+                        }
+                        if(cp<=411){return cp+42561;}
+                        return cp;
+                    }
+                    if(cp<=414){return cp+130;}
+                    return cp;
+                }
+                if(cp<=421){if(((cp-417)&1)==0){return cp-1;}return cp;}
+                if(cp<429){
+                    if(cp<424){
+                        return cp;
+                    }
+                    if(cp<=424){return cp-1;}
+                    return cp;
+                }
+                if(cp<=429){return cp-1;}
+                return cp;
+            }
+            if(cp<=432){return cp-1;}
+            if(cp<479){
+                if(cp<456){
+                    if(cp<447){
+                        if(cp<441){
+                            if(cp<436){
+                                return cp;
+                            }
+                            if(cp<=438){if(((cp-436)&1)==0){return cp-1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=441){return cp-1;}
+                        if(cp<445){
+                            return cp;
+                        }
+                        if(cp<=445){return cp-1;}
+                        return cp;
+                    }
+                    if(cp<=447){return cp+56;}
+                    if(cp<454){
+                        if(cp<453){
+                            return cp;
+                        }
+                        if(cp<=453){return cp-1;}
+                        return cp;
+                    }
+                    if(cp<=454){return cp-2;}
+                    return cp;
+                }
+                if(cp<=456){return cp-1;}
+                if(cp<460){
+                    if(cp<459){
+                        if(cp<457){
+                            return cp;
+                        }
+                        if(cp<=457){return cp-2;}
+                        return cp;
+                    }
+                    if(cp<=459){return cp-1;}
+                    return cp;
+                }
+                if(cp<=460){return cp-2;}
+                if(cp<477){
+                    if(cp<462){
+                        return cp;
+                    }
+                    if(cp<=476){if(((cp-462)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=477){return cp-79;}
+                return cp;
+            }
+            if(cp<=495){if(((cp-479)&1)==0){return cp-1;}return cp;}
+            if(cp<575){
+                if(cp<505){
+                    if(cp<499){
+                        if(cp<498){
+                            return cp;
+                        }
+                        if(cp<=498){return cp-1;}
+                        return cp;
+                    }
+                    if(cp<=499){return cp-2;}
+                    if(cp<501){
+                        return cp;
+                    }
+                    if(cp<=501){return cp-1;}
+                    return cp;
+                }
+                if(cp<=543){if(((cp-505)&1)==0){return cp-1;}return cp;}
+                if(cp<572){
+                    if(cp<547){
+                        return cp;
+                    }
+                    if(cp<=563){if(((cp-547)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=572){return cp-1;}
+                return cp;
+            }
+            if(cp<=576){return cp+10815;}
+            if(cp<592){
+                if(cp<583){
+                    if(cp<578){
+                        return cp;
+                    }
+                    if(cp<=578){return cp-1;}
+                    return cp;
+                }
+                if(cp<=591){if(((cp-583)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=592){return cp+10783;}
+            if(cp<594){
+                if(cp<593){
+                    return cp;
+                }
+                if(cp<=593){return cp+10780;}
+                return cp;
+            }
+            if(cp<=594){return cp+10782;}
+            return cp;
+        }
+        if(cp<=595){return cp-210;}
+        if(cp<648){
+            if(cp<617){
+                if(cp<609){
+                    if(cp<603){
+                        if(cp<598){
+                            if(cp<596){
+                                return cp;
+                            }
+                            if(cp<=596){return cp-206;}
+                            return cp;
+                        }
+                        if(cp<=599){return cp-205;}
+                        if(cp<601){
+                            return cp;
+                        }
+                        if(cp<=601){return cp-202;}
+                        return cp;
+                    }
+                    if(cp<=603){return cp-203;}
+                    if(cp<608){
+                        if(cp<604){
+                            return cp;
+                        }
+                        if(cp<=604){return cp+42319;}
+                        return cp;
+                    }
+                    if(cp<=608){return cp-205;}
+                    return cp;
+                }
+                if(cp<=609){return cp+42315;}
+                if(cp<613){
+                    if(cp<612){
+                        if(cp<611){
+                            return cp;
+                        }
+                        if(cp<=611){return cp-207;}
+                        return cp;
+                    }
+                    if(cp<=612){return cp+42343;}
+                    return cp;
+                }
+                if(cp<=613){return cp+42280;}
+                if(cp<616){
+                    if(cp<614){
+                        return cp;
+                    }
+                    if(cp<=614){return cp+42308;}
+                    return cp;
+                }
+                if(cp<=616){return cp-209;}
+                return cp;
+            }
+            if(cp<=617){return cp-211;}
+            if(cp<629){
+                if(cp<623){
+                    if(cp<619){
+                        if(cp<618){
+                            return cp;
+                        }
+                        if(cp<=618){return cp+42308;}
+                        return cp;
+                    }
+                    if(cp<=619){return cp+10743;}
+                    if(cp<620){
+                        return cp;
+                    }
+                    if(cp<=620){return cp+42305;}
+                    return cp;
+                }
+                if(cp<=623){return cp-211;}
+                if(cp<626){
+                    if(cp<625){
+                        return cp;
+                    }
+                    if(cp<=625){return cp+10749;}
+                    return cp;
+                }
+                if(cp<=626){return cp-213;}
+                return cp;
+            }
+            if(cp<=629){return cp-214;}
+            if(cp<642){
+                if(cp<640){
+                    if(cp<637){
+                        return cp;
+                    }
+                    if(cp<=637){return cp+10727;}
+                    return cp;
+                }
+                if(cp<=640){return cp-218;}
+                return cp;
+            }
+            if(cp<=642){return cp+42307;}
+            if(cp<647){
+                if(cp<643){
+                    return cp;
+                }
+                if(cp<=643){return cp-218;}
+                return cp;
+            }
+            if(cp<=647){return cp+42282;}
+            return cp;
+        }
+        if(cp<=648){return cp-218;}
+        if(cp<945){
+            if(cp<837){
+                if(cp<658){
+                    if(cp<650){
+                        if(cp<649){
+                            return cp;
+                        }
+                        if(cp<=649){return cp-69;}
+                        return cp;
+                    }
+                    if(cp<=651){return cp-217;}
+                    if(cp<652){
+                        return cp;
+                    }
+                    if(cp<=652){return cp-71;}
+                    return cp;
+                }
+                if(cp<=658){return cp-219;}
+                if(cp<670){
+                    if(cp<669){
+                        return cp;
+                    }
+                    if(cp<=669){return cp+42261;}
+                    return cp;
+                }
+                if(cp<=670){return cp+42258;}
+                return cp;
+            }
+            if(cp<=837){return cp+84;}
+            if(cp<891){
+                if(cp<887){
+                    if(cp<881){
+                        return cp;
+                    }
+                    if(cp<=883){if(((cp-881)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=887){return cp-1;}
+                return cp;
+            }
+            if(cp<=893){return cp+130;}
+            if(cp<941){
+                if(cp<940){
+                    return cp;
+                }
+                if(cp<=940){return cp-38;}
+                return cp;
+            }
+            if(cp<=943){return cp-37;}
+            return cp;
+        }
+        if(cp<=961){return cp-32;}
+        if(cp<977){
+            if(cp<972){
+                if(cp<963){
+                    if(cp<962){
+                        return cp;
+                    }
+                    if(cp<=962){return cp-31;}
+                    return cp;
+                }
+                if(cp<=971){return cp-32;}
+                return cp;
+            }
+            if(cp<=972){return cp-64;}
+            if(cp<976){
+                if(cp<973){
+                    return cp;
+                }
+                if(cp<=974){return cp-63;}
+                return cp;
+            }
+            if(cp<=976){return cp-62;}
+            return cp;
+        }
+        if(cp<=977){return cp-57;}
+        if(cp<983){
+            if(cp<982){
+                if(cp<981){
+                    return cp;
+                }
+                if(cp<=981){return cp-47;}
+                return cp;
+            }
+            if(cp<=982){return cp-54;}
+            return cp;
+        }
+        if(cp<=983){return cp-8;}
+        if(cp<1008){
+            if(cp<985){
+                return cp;
+            }
+            if(cp<=1007){if(((cp-985)&1)==0){return cp-1;}return cp;}
+            return cp;
+        }
+        if(cp<=1008){return cp-86;}
+        return cp;
+    }
+    if(cp<=1009){return cp-80;}
+    if(cp<8131){
+        if(cp<7545){
+            if(cp<1377){
+                if(cp<1104){
+                    if(cp<1016){
+                        if(cp<1011){
+                            if(cp<1010){
+                                return cp;
+                            }
+                            if(cp<=1010){return cp+7;}
+                            return cp;
+                        }
+                        if(cp<=1011){return cp-116;}
+                        if(cp<1013){
+                            return cp;
+                        }
+                        if(cp<=1013){return cp-96;}
+                        return cp;
+                    }
+                    if(cp<=1016){return cp-1;}
+                    if(cp<1072){
+                        if(cp<1019){
+                            return cp;
+                        }
+                        if(cp<=1019){return cp-1;}
+                        return cp;
+                    }
+                    if(cp<=1103){return cp-32;}
+                    return cp;
+                }
+                if(cp<=1119){return cp-80;}
+                if(cp<1218){
+                    if(cp<1163){
+                        if(cp<1121){
+                            return cp;
+                        }
+                        if(cp<=1153){if(((cp-1121)&1)==0){return cp-1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=1215){if(((cp-1163)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=1230){if(((cp-1218)&1)==0){return cp-1;}return cp;}
+                if(cp<1233){
+                    if(cp<1231){
+                        return cp;
+                    }
+                    if(cp<=1231){return cp-15;}
+                    return cp;
+                }
+                if(cp<=1327){if(((cp-1233)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=1414){return cp-48;}
+            if(cp<7299){
+                if(cp<7296){
+                    if(cp<4349){
+                        if(cp<4304){
+                            return cp;
+                        }
+                        if(cp<=4346){return cp+3008;}
+                        return cp;
+                    }
+                    if(cp<=4351){return cp+3008;}
+                    if(cp<5112){
+                        return cp;
+                    }
+                    if(cp<=5117){return cp-8;}
+                    return cp;
+                }
+                if(cp<=7296){return cp-6254;}
+                if(cp<7298){
+                    if(cp<7297){
+                        return cp;
+                    }
+                    if(cp<=7297){return cp-6253;}
+                    return cp;
+                }
+                if(cp<=7298){return cp-6244;}
+                return cp;
+            }
+            if(cp<=7300){return cp-6242;}
+            if(cp<7303){
+                if(cp<7302){
+                    if(cp<7301){
+                        return cp;
+                    }
+                    if(cp<=7301){return cp-6243;}
+                    return cp;
+                }
+                if(cp<=7302){return cp-6236;}
+                return cp;
+            }
+            if(cp<=7303){return cp-6181;}
+            if(cp<7306){
+                if(cp<7304){
+                    return cp;
+                }
+                if(cp<=7304){return cp+35266;}
+                return cp;
+            }
+            if(cp<=7306){return cp-1;}
+            return cp;
+        }
+        if(cp<=7545){return cp+35332;}
+        if(cp<8048){
+            if(cp<7952){
+                if(cp<7835){
+                    if(cp<7566){
+                        if(cp<7549){
+                            return cp;
+                        }
+                        if(cp<=7549){return cp+3814;}
+                        return cp;
+                    }
+                    if(cp<=7566){return cp+35384;}
+                    if(cp<7681){
+                        return cp;
+                    }
+                    if(cp<=7829){if(((cp-7681)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=7835){return cp-59;}
+                if(cp<7936){
+                    if(cp<7841){
+                        return cp;
+                    }
+                    if(cp<=7935){if(((cp-7841)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=7943){return cp+8;}
+                return cp;
+            }
+            if(cp<=7957){return cp+8;}
+            if(cp<8000){
+                if(cp<7984){
+                    if(cp<7968){
+                        return cp;
+                    }
+                    if(cp<=7975){return cp+8;}
+                    return cp;
+                }
+                if(cp<=7991){return cp+8;}
+                return cp;
+            }
+            if(cp<=8005){return cp+8;}
+            if(cp<8032){
+                if(cp<8017){
+                    return cp;
+                }
+                if(cp<=8023){if(((cp-8017)&1)==0){return cp+8;}return cp;}
+                return cp;
+            }
+            if(cp<=8039){return cp+8;}
+            return cp;
+        }
+        if(cp<=8049){return cp+74;}
+        if(cp<8064){
+            if(cp<8056){
+                if(cp<8054){
+                    if(cp<8050){
+                        return cp;
+                    }
+                    if(cp<=8053){return cp+86;}
+                    return cp;
+                }
+                if(cp<=8055){return cp+100;}
+                return cp;
+            }
+            if(cp<=8057){return cp+128;}
+            if(cp<8060){
+                if(cp<8058){
+                    return cp;
+                }
+                if(cp<=8059){return cp+112;}
+                return cp;
+            }
+            if(cp<=8061){return cp+126;}
+            return cp;
+        }
+        if(cp<=8071){return cp+8;}
+        if(cp<8112){
+            if(cp<8096){
+                if(cp<8080){
+                    return cp;
+                }
+                if(cp<=8087){return cp+8;}
+                return cp;
+            }
+            if(cp<=8103){return cp+8;}
+            return cp;
+        }
+        if(cp<=8113){return cp+8;}
+        if(cp<8126){
+            if(cp<8115){
+                return cp;
+            }
+            if(cp<=8115){return cp+9;}
+            return cp;
+        }
+        if(cp<=8126){return cp-7205;}
+        return cp;
+    }
+    if(cp<=8131){return cp+9;}
+    if(cp<42874){
+        if(cp<11368){
+            if(cp<8580){
+                if(cp<8179){
+                    if(cp<8160){
+                        if(cp<8144){
+                            return cp;
+                        }
+                        if(cp<=8145){return cp+8;}
+                        return cp;
+                    }
+                    if(cp<=8161){return cp+8;}
+                    if(cp<8165){
+                        return cp;
+                    }
+                    if(cp<=8165){return cp+7;}
+                    return cp;
+                }
+                if(cp<=8179){return cp+9;}
+                if(cp<8560){
+                    if(cp<8526){
+                        return cp;
+                    }
+                    if(cp<=8526){return cp-28;}
+                    return cp;
+                }
+                if(cp<=8575){return cp-16;}
+                return cp;
+            }
+            if(cp<=8580){return cp-1;}
+            if(cp<11361){
+                if(cp<11312){
+                    if(cp<9424){
+                        return cp;
+                    }
+                    if(cp<=9449){return cp-26;}
+                    return cp;
+                }
+                if(cp<=11359){return cp-48;}
+                return cp;
+            }
+            if(cp<=11361){return cp-1;}
+            if(cp<11366){
+                if(cp<11365){
+                    return cp;
+                }
+                if(cp<=11365){return cp-10795;}
+                return cp;
+            }
+            if(cp<=11366){return cp-10792;}
+            return cp;
+        }
+        if(cp<=11372){if(((cp-11368)&1)==0){return cp-1;}return cp;}
+        if(cp<11559){
+            if(cp<11500){
+                if(cp<11382){
+                    if(cp<11379){
+                        return cp;
+                    }
+                    if(cp<=11379){return cp-1;}
+                    return cp;
+                }
+                if(cp<=11382){return cp-1;}
+                if(cp<11393){
+                    return cp;
+                }
+                if(cp<=11491){if(((cp-11393)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=11502){if(((cp-11500)&1)==0){return cp-1;}return cp;}
+            if(cp<11520){
+                if(cp<11507){
+                    return cp;
+                }
+                if(cp<=11507){return cp-1;}
+                return cp;
+            }
+            if(cp<=11557){return cp-7264;}
+            return cp;
+        }
+        if(cp<=11559){return cp-7264;}
+        if(cp<42625){
+            if(cp<42561){
+                if(cp<11565){
+                    return cp;
+                }
+                if(cp<=11565){return cp-7264;}
+                return cp;
+            }
+            if(cp<=42605){if(((cp-42561)&1)==0){return cp-1;}return cp;}
+            return cp;
+        }
+        if(cp<=42651){if(((cp-42625)&1)==0){return cp-1;}return cp;}
+        if(cp<42803){
+            if(cp<42787){
+                return cp;
+            }
+            if(cp<=42799){if(((cp-42787)&1)==0){return cp-1;}return cp;}
+            return cp;
+        }
+        if(cp<=42863){if(((cp-42803)&1)==0){return cp-1;}return cp;}
+        return cp;
+    }
+    if(cp<=42876){if(((cp-42874)&1)==0){return cp-1;}return cp;}
+    if(cp<66600){
+        if(cp<42952){
+            if(cp<42900){
+                if(cp<42892){
+                    if(cp<42879){
+                        return cp;
+                    }
+                    if(cp<=42887){if(((cp-42879)&1)==0){return cp-1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42892){return cp-1;}
+                if(cp<42897){
+                    return cp;
+                }
+                if(cp<=42899){if(((cp-42897)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=42900){return cp+48;}
+            if(cp<42933){
+                if(cp<42903){
+                    return cp;
+                }
+                if(cp<=42921){if(((cp-42903)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=42947){if(((cp-42933)&1)==0){return cp-1;}return cp;}
+            return cp;
+        }
+        if(cp<=42954){if(((cp-42952)&1)==0){return cp-1;}return cp;}
+        if(cp<43859){
+            if(cp<42998){
+                if(cp<42957){
+                    return cp;
+                }
+                if(cp<=42971){if(((cp-42957)&1)==0){return cp-1;}return cp;}
+                return cp;
+            }
+            if(cp<=42998){return cp-1;}
+            return cp;
+        }
+        if(cp<=43859){return cp-928;}
+        if(cp<65345){
+            if(cp<43888){
+                return cp;
+            }
+            if(cp<=43967){return cp-38864;}
+            return cp;
+        }
+        if(cp<=65370){return cp-32;}
+        return cp;
+    }
+    if(cp<=66639){return cp-40;}
+    if(cp<68800){
+        if(cp<66979){
+            if(cp<66967){
+                if(cp<66776){
+                    return cp;
+                }
+                if(cp<=66811){return cp-40;}
+                return cp;
+            }
+            if(cp<=66977){return cp-39;}
+            return cp;
+        }
+        if(cp<=66993){return cp-39;}
+        if(cp<67003){
+            if(cp<66995){
+                return cp;
+            }
+            if(cp<=67001){return cp-39;}
+            return cp;
+        }
+        if(cp<=67004){return cp-39;}
+        return cp;
+    }
+    if(cp<=68850){return cp-64;}
+    if(cp<93792){
+        if(cp<71872){
+            if(cp<68976){
+                return cp;
+            }
+            if(cp<=68997){return cp-32;}
+            return cp;
+        }
+        if(cp<=71903){return cp-32;}
+        return cp;
+    }
+    if(cp<=93823){return cp-32;}
+    if(cp<125218){
+        if(cp<93883){
+            return cp;
+        }
+        if(cp<=93907){return cp-27;}
+        return cp;
+    }
+    if(cp<=125251){return cp-34;}
+    return cp;
+}
+/// Minúscula simples (1 para 1) de um code point; sem mapeamento, devolve cp.
+public pure fn lower_code(cp:int):int{
+    if(cp<0 || cp>1114111){return cp;}
+    if(cp<7312){
+        if(cp<478){
+            if(cp<407){
+                if(cp<386){
+                    if(cp<306){
+                        if(cp<216){
+                            if(cp<192){
+                                if(cp<65){
+                                    return cp;
+                                }
+                                if(cp<=90){return cp+32;}
+                                return cp;
+                            }
+                            if(cp<=214){return cp+32;}
+                            return cp;
+                        }
+                        if(cp<=222){return cp+32;}
+                        if(cp<304){
+                            if(cp<256){
+                                return cp;
+                            }
+                            if(cp<=302){if(((cp-256)&1)==0){return cp+1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=304){return cp-199;}
+                        return cp;
+                    }
+                    if(cp<=310){if(((cp-306)&1)==0){return cp+1;}return cp;}
+                    if(cp<376){
+                        if(cp<330){
+                            if(cp<313){
+                                return cp;
+                            }
+                            if(cp<=327){if(((cp-313)&1)==0){return cp+1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=374){if(((cp-330)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=376){return cp-121;}
+                    if(cp<385){
+                        if(cp<377){
+                            return cp;
+                        }
+                        if(cp<=381){if(((cp-377)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=385){return cp+210;}
+                    return cp;
+                }
+                if(cp<=388){if(((cp-386)&1)==0){return cp+1;}return cp;}
+                if(cp<399){
+                    if(cp<393){
+                        if(cp<391){
+                            if(cp<390){
+                                return cp;
+                            }
+                            if(cp<=390){return cp+206;}
+                            return cp;
+                        }
+                        if(cp<=391){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=394){return cp+205;}
+                    if(cp<398){
+                        if(cp<395){
+                            return cp;
+                        }
+                        if(cp<=395){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=398){return cp+79;}
+                    return cp;
+                }
+                if(cp<=399){return cp+202;}
+                if(cp<403){
+                    if(cp<401){
+                        if(cp<400){
+                            return cp;
+                        }
+                        if(cp<=400){return cp+203;}
+                        return cp;
+                    }
+                    if(cp<=401){return cp+1;}
+                    return cp;
+                }
+                if(cp<=403){return cp+205;}
+                if(cp<406){
+                    if(cp<404){
+                        return cp;
+                    }
+                    if(cp<=404){return cp+207;}
+                    return cp;
+                }
+                if(cp<=406){return cp+211;}
+                return cp;
+            }
+            if(cp<=407){return cp+209;}
+            if(cp<433){
+                if(cp<422){
+                    if(cp<413){
+                        if(cp<412){
+                            if(cp<408){
+                                return cp;
+                            }
+                            if(cp<=408){return cp+1;}
+                            return cp;
+                        }
+                        if(cp<=412){return cp+211;}
+                        return cp;
+                    }
+                    if(cp<=413){return cp+213;}
+                    if(cp<416){
+                        if(cp<415){
+                            return cp;
+                        }
+                        if(cp<=415){return cp+214;}
+                        return cp;
+                    }
+                    if(cp<=420){if(((cp-416)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=422){return cp+218;}
+                if(cp<428){
+                    if(cp<425){
+                        if(cp<423){
+                            return cp;
+                        }
+                        if(cp<=423){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=425){return cp+218;}
+                    return cp;
+                }
+                if(cp<=428){return cp+1;}
+                if(cp<431){
+                    if(cp<430){
+                        return cp;
+                    }
+                    if(cp<=430){return cp+218;}
+                    return cp;
+                }
+                if(cp<=431){return cp+1;}
+                return cp;
+            }
+            if(cp<=434){return cp+217;}
+            if(cp<453){
+                if(cp<440){
+                    if(cp<439){
+                        if(cp<435){
+                            return cp;
+                        }
+                        if(cp<=437){if(((cp-435)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=439){return cp+219;}
+                    return cp;
+                }
+                if(cp<=440){return cp+1;}
+                if(cp<452){
+                    if(cp<444){
+                        return cp;
+                    }
+                    if(cp<=444){return cp+1;}
+                    return cp;
+                }
+                if(cp<=452){return cp+2;}
+                return cp;
+            }
+            if(cp<=453){return cp+1;}
+            if(cp<458){
+                if(cp<456){
+                    if(cp<455){
+                        return cp;
+                    }
+                    if(cp<=455){return cp+2;}
+                    return cp;
+                }
+                if(cp<=456){return cp+1;}
+                return cp;
+            }
+            if(cp<=458){return cp+2;}
+            if(cp<459){
+                return cp;
+            }
+            if(cp<=475){if(((cp-459)&1)==0){return cp+1;}return cp;}
+            return cp;
+        }
+        if(cp<=494){if(((cp-478)&1)==0){return cp+1;}return cp;}
+        if(cp<913){
+            if(cp<577){
+                if(cp<544){
+                    if(cp<502){
+                        if(cp<498){
+                            if(cp<497){
+                                return cp;
+                            }
+                            if(cp<=497){return cp+2;}
+                            return cp;
+                        }
+                        if(cp<=500){if(((cp-498)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=502){return cp-97;}
+                    if(cp<504){
+                        if(cp<503){
+                            return cp;
+                        }
+                        if(cp<=503){return cp-56;}
+                        return cp;
+                    }
+                    if(cp<=542){if(((cp-504)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=544){return cp-130;}
+                if(cp<571){
+                    if(cp<570){
+                        if(cp<546){
+                            return cp;
+                        }
+                        if(cp<=562){if(((cp-546)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=570){return cp+10795;}
+                    return cp;
+                }
+                if(cp<=571){return cp+1;}
+                if(cp<574){
+                    if(cp<573){
+                        return cp;
+                    }
+                    if(cp<=573){return cp-163;}
+                    return cp;
+                }
+                if(cp<=574){return cp+10792;}
+                return cp;
+            }
+            if(cp<=577){return cp+1;}
+            if(cp<886){
+                if(cp<581){
+                    if(cp<580){
+                        if(cp<579){
+                            return cp;
+                        }
+                        if(cp<=579){return cp-195;}
+                        return cp;
+                    }
+                    if(cp<=580){return cp+69;}
+                    return cp;
+                }
+                if(cp<=581){return cp+71;}
+                if(cp<880){
+                    if(cp<582){
+                        return cp;
+                    }
+                    if(cp<=590){if(((cp-582)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=882){if(((cp-880)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=886){return cp+1;}
+            if(cp<904){
+                if(cp<902){
+                    if(cp<895){
+                        return cp;
+                    }
+                    if(cp<=895){return cp+116;}
+                    return cp;
+                }
+                if(cp<=902){return cp+38;}
+                return cp;
+            }
+            if(cp<=906){return cp+37;}
+            if(cp<910){
+                if(cp<908){
+                    return cp;
+                }
+                if(cp<=908){return cp+64;}
+                return cp;
+            }
+            if(cp<=911){return cp+63;}
+            return cp;
+        }
+        if(cp<=929){return cp+32;}
+        if(cp<1162){
+            if(cp<1017){
+                if(cp<984){
+                    if(cp<975){
+                        if(cp<931){
+                            return cp;
+                        }
+                        if(cp<=939){return cp+32;}
+                        return cp;
+                    }
+                    if(cp<=975){return cp+8;}
+                    return cp;
+                }
+                if(cp<=1006){if(((cp-984)&1)==0){return cp+1;}return cp;}
+                if(cp<1015){
+                    if(cp<1012){
+                        return cp;
+                    }
+                    if(cp<=1012){return cp-60;}
+                    return cp;
+                }
+                if(cp<=1015){return cp+1;}
+                return cp;
+            }
+            if(cp<=1017){return cp-7;}
+            if(cp<1024){
+                if(cp<1021){
+                    if(cp<1018){
+                        return cp;
+                    }
+                    if(cp<=1018){return cp+1;}
+                    return cp;
+                }
+                if(cp<=1023){return cp-130;}
+                return cp;
+            }
+            if(cp<=1039){return cp+80;}
+            if(cp<1120){
+                if(cp<1040){
+                    return cp;
+                }
+                if(cp<=1071){return cp+32;}
+                return cp;
+            }
+            if(cp<=1152){if(((cp-1120)&1)==0){return cp+1;}return cp;}
+            return cp;
+        }
+        if(cp<=1214){if(((cp-1162)&1)==0){return cp+1;}return cp;}
+        if(cp<4295){
+            if(cp<1232){
+                if(cp<1217){
+                    if(cp<1216){
+                        return cp;
+                    }
+                    if(cp<=1216){return cp+15;}
+                    return cp;
+                }
+                if(cp<=1229){if(((cp-1217)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=1326){if(((cp-1232)&1)==0){return cp+1;}return cp;}
+            if(cp<4256){
+                if(cp<1329){
+                    return cp;
+                }
+                if(cp<=1366){return cp+48;}
+                return cp;
+            }
+            if(cp<=4293){return cp+7264;}
+            return cp;
+        }
+        if(cp<=4295){return cp+7264;}
+        if(cp<5104){
+            if(cp<5024){
+                if(cp<4301){
+                    return cp;
+                }
+                if(cp<=4301){return cp+7264;}
+                return cp;
+            }
+            if(cp<=5103){return cp+38864;}
+            return cp;
+        }
+        if(cp<=5109){return cp+8;}
+        if(cp<7305){
+            return cp;
+        }
+        if(cp<=7305){return cp+1;}
+        return cp;
+    }
+    if(cp<=7354){return cp-3008;}
+    if(cp<11390){
+        if(cp<8172){
+            if(cp<8072){
+                if(cp<7960){
+                    if(cp<7838){
+                        if(cp<7680){
+                            if(cp<7357){
+                                return cp;
+                            }
+                            if(cp<=7359){return cp-3008;}
+                            return cp;
+                        }
+                        if(cp<=7828){if(((cp-7680)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=7838){return cp-7615;}
+                    if(cp<7944){
+                        if(cp<7840){
+                            return cp;
+                        }
+                        if(cp<=7934){if(((cp-7840)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=7951){return cp-8;}
+                    return cp;
+                }
+                if(cp<=7965){return cp-8;}
+                if(cp<8008){
+                    if(cp<7992){
+                        if(cp<7976){
+                            return cp;
+                        }
+                        if(cp<=7983){return cp-8;}
+                        return cp;
+                    }
+                    if(cp<=7999){return cp-8;}
+                    return cp;
+                }
+                if(cp<=8013){return cp-8;}
+                if(cp<8040){
+                    if(cp<8025){
+                        return cp;
+                    }
+                    if(cp<=8031){if(((cp-8025)&1)==0){return cp-8;}return cp;}
+                    return cp;
+                }
+                if(cp<=8047){return cp-8;}
+                return cp;
+            }
+            if(cp<=8079){return cp-8;}
+            if(cp<8136){
+                if(cp<8120){
+                    if(cp<8104){
+                        if(cp<8088){
+                            return cp;
+                        }
+                        if(cp<=8095){return cp-8;}
+                        return cp;
+                    }
+                    if(cp<=8111){return cp-8;}
+                    return cp;
+                }
+                if(cp<=8121){return cp-8;}
+                if(cp<8124){
+                    if(cp<8122){
+                        return cp;
+                    }
+                    if(cp<=8123){return cp-74;}
+                    return cp;
+                }
+                if(cp<=8124){return cp-9;}
+                return cp;
+            }
+            if(cp<=8139){return cp-86;}
+            if(cp<8154){
+                if(cp<8152){
+                    if(cp<8140){
+                        return cp;
+                    }
+                    if(cp<=8140){return cp-9;}
+                    return cp;
+                }
+                if(cp<=8153){return cp-8;}
+                return cp;
+            }
+            if(cp<=8155){return cp-100;}
+            if(cp<8170){
+                if(cp<8168){
+                    return cp;
+                }
+                if(cp<=8169){return cp-8;}
+                return cp;
+            }
+            if(cp<=8171){return cp-112;}
+            return cp;
+        }
+        if(cp<=8172){return cp-7;}
+        if(cp<11360){
+            if(cp<8491){
+                if(cp<8188){
+                    if(cp<8186){
+                        if(cp<8184){
+                            return cp;
+                        }
+                        if(cp<=8185){return cp-128;}
+                        return cp;
+                    }
+                    if(cp<=8187){return cp-126;}
+                    return cp;
+                }
+                if(cp<=8188){return cp-9;}
+                if(cp<8490){
+                    if(cp<8486){
+                        return cp;
+                    }
+                    if(cp<=8486){return cp-7517;}
+                    return cp;
+                }
+                if(cp<=8490){return cp-8383;}
+                return cp;
+            }
+            if(cp<=8491){return cp-8262;}
+            if(cp<8579){
+                if(cp<8544){
+                    if(cp<8498){
+                        return cp;
+                    }
+                    if(cp<=8498){return cp+28;}
+                    return cp;
+                }
+                if(cp<=8559){return cp+16;}
+                return cp;
+            }
+            if(cp<=8579){return cp+1;}
+            if(cp<11264){
+                if(cp<9398){
+                    return cp;
+                }
+                if(cp<=9423){return cp+26;}
+                return cp;
+            }
+            if(cp<=11311){return cp+48;}
+            return cp;
+        }
+        if(cp<=11360){return cp+1;}
+        if(cp<11374){
+            if(cp<11364){
+                if(cp<11363){
+                    if(cp<11362){
+                        return cp;
+                    }
+                    if(cp<=11362){return cp-10743;}
+                    return cp;
+                }
+                if(cp<=11363){return cp-3814;}
+                return cp;
+            }
+            if(cp<=11364){return cp-10727;}
+            if(cp<11373){
+                if(cp<11367){
+                    return cp;
+                }
+                if(cp<=11371){if(((cp-11367)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=11373){return cp-10780;}
+            return cp;
+        }
+        if(cp<=11374){return cp-10749;}
+        if(cp<11378){
+            if(cp<11376){
+                if(cp<11375){
+                    return cp;
+                }
+                if(cp<=11375){return cp-10783;}
+                return cp;
+            }
+            if(cp<=11376){return cp-10782;}
+            return cp;
+        }
+        if(cp<=11378){return cp+1;}
+        if(cp<11381){
+            return cp;
+        }
+        if(cp<=11381){return cp+1;}
+        return cp;
+    }
+    if(cp<=11391){return cp-10815;}
+    if(cp<42931){
+        if(cp<42893){
+            if(cp<42786){
+                if(cp<11506){
+                    if(cp<11499){
+                        if(cp<11392){
+                            return cp;
+                        }
+                        if(cp<=11490){if(((cp-11392)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=11501){if(((cp-11499)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=11506){return cp+1;}
+                if(cp<42624){
+                    if(cp<42560){
+                        return cp;
+                    }
+                    if(cp<=42604){if(((cp-42560)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42650){if(((cp-42624)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42798){if(((cp-42786)&1)==0){return cp+1;}return cp;}
+            if(cp<42877){
+                if(cp<42873){
+                    if(cp<42802){
+                        return cp;
+                    }
+                    if(cp<=42862){if(((cp-42802)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42875){if(((cp-42873)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42877){return cp-35332;}
+            if(cp<42891){
+                if(cp<42878){
+                    return cp;
+                }
+                if(cp<=42886){if(((cp-42878)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42891){return cp+1;}
+            return cp;
+        }
+        if(cp<=42893){return cp-42280;}
+        if(cp<42925){
+            if(cp<42922){
+                if(cp<42902){
+                    if(cp<42896){
+                        return cp;
+                    }
+                    if(cp<=42898){if(((cp-42896)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42920){if(((cp-42902)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42922){return cp-42308;}
+            if(cp<42924){
+                if(cp<42923){
+                    return cp;
+                }
+                if(cp<=42923){return cp-42319;}
+                return cp;
+            }
+            if(cp<=42924){return cp-42315;}
+            return cp;
+        }
+        if(cp<=42925){return cp-42305;}
+        if(cp<42929){
+            if(cp<42928){
+                if(cp<42926){
+                    return cp;
+                }
+                if(cp<=42926){return cp-42308;}
+                return cp;
+            }
+            if(cp<=42928){return cp-42258;}
+            return cp;
+        }
+        if(cp<=42929){return cp-42282;}
+        if(cp<42930){
+            return cp;
+        }
+        if(cp<=42930){return cp-42261;}
+        return cp;
+    }
+    if(cp<=42931){return cp+928;}
+    if(cp<66736){
+        if(cp<42955){
+            if(cp<42949){
+                if(cp<42948){
+                    if(cp<42932){
+                        return cp;
+                    }
+                    if(cp<=42946){if(((cp-42932)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42948){return cp-48;}
+                return cp;
+            }
+            if(cp<=42949){return cp-42307;}
+            if(cp<42951){
+                if(cp<42950){
+                    return cp;
+                }
+                if(cp<=42950){return cp-35384;}
+                return cp;
+            }
+            if(cp<=42953){if(((cp-42951)&1)==0){return cp+1;}return cp;}
+            return cp;
+        }
+        if(cp<=42955){return cp-42343;}
+        if(cp<42997){
+            if(cp<42972){
+                if(cp<42956){
+                    return cp;
+                }
+                if(cp<=42970){if(((cp-42956)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42972){return cp-42561;}
+            return cp;
+        }
+        if(cp<=42997){return cp+1;}
+        if(cp<66560){
+            if(cp<65313){
+                return cp;
+            }
+            if(cp<=65338){return cp+32;}
+            return cp;
+        }
+        if(cp<=66599){return cp+40;}
+        return cp;
+    }
+    if(cp<=66771){return cp+40;}
+    if(cp<68944){
+        if(cp<66956){
+            if(cp<66940){
+                if(cp<66928){
+                    return cp;
+                }
+                if(cp<=66938){return cp+39;}
+                return cp;
+            }
+            if(cp<=66954){return cp+39;}
+            return cp;
+        }
+        if(cp<=66962){return cp+39;}
+        if(cp<68736){
+            if(cp<66964){
+                return cp;
+            }
+            if(cp<=66965){return cp+39;}
+            return cp;
+        }
+        if(cp<=68786){return cp+64;}
+        return cp;
+    }
+    if(cp<=68965){return cp+32;}
+    if(cp<93856){
+        if(cp<93760){
+            if(cp<71840){
+                return cp;
+            }
+            if(cp<=71871){return cp+32;}
+            return cp;
+        }
+        if(cp<=93791){return cp+32;}
+        return cp;
+    }
+    if(cp<=93880){return cp+27;}
+    if(cp<125184){
+        return cp;
+    }
+    if(cp<=125217){return cp+34;}
+    return cp;
+}
+/// Dobra de caixa simples (CaseFolding C+S), para comparar sem caixa.
+public pure fn fold_code(cp:int):int{
+    if(cp<0 || cp>1114111){return cp;}
+    if(cp<7299){
+        if(cp<504){
+            if(cp<412){
+                if(cp<390){
+                    if(cp<313){
+                        if(cp<216){
+                            if(cp<181){
+                                if(cp<65){
+                                    return cp;
+                                }
+                                if(cp<=90){return cp+32;}
+                                return cp;
+                            }
+                            if(cp<=181){return cp+775;}
+                            if(cp<192){
+                                return cp;
+                            }
+                            if(cp<=214){return cp+32;}
+                            return cp;
+                        }
+                        if(cp<=222){return cp+32;}
+                        if(cp<306){
+                            if(cp<256){
+                                return cp;
+                            }
+                            if(cp<=302){if(((cp-256)&1)==0){return cp+1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=310){if(((cp-306)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=327){if(((cp-313)&1)==0){return cp+1;}return cp;}
+                    if(cp<383){
+                        if(cp<376){
+                            if(cp<330){
+                                return cp;
+                            }
+                            if(cp<=374){if(((cp-330)&1)==0){return cp+1;}return cp;}
+                            return cp;
+                        }
+                        if(cp<=376){return cp-121;}
+                        if(cp<377){
+                            return cp;
+                        }
+                        if(cp<=381){if(((cp-377)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=383){return cp-268;}
+                    if(cp<386){
+                        if(cp<385){
+                            return cp;
+                        }
+                        if(cp<=385){return cp+210;}
+                        return cp;
+                    }
+                    if(cp<=388){if(((cp-386)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=390){return cp+206;}
+                if(cp<401){
+                    if(cp<398){
+                        if(cp<393){
+                            if(cp<391){
+                                return cp;
+                            }
+                            if(cp<=391){return cp+1;}
+                            return cp;
+                        }
+                        if(cp<=394){return cp+205;}
+                        if(cp<395){
+                            return cp;
+                        }
+                        if(cp<=395){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=398){return cp+79;}
+                    if(cp<400){
+                        if(cp<399){
+                            return cp;
+                        }
+                        if(cp<=399){return cp+202;}
+                        return cp;
+                    }
+                    if(cp<=400){return cp+203;}
+                    return cp;
+                }
+                if(cp<=401){return cp+1;}
+                if(cp<406){
+                    if(cp<404){
+                        if(cp<403){
+                            return cp;
+                        }
+                        if(cp<=403){return cp+205;}
+                        return cp;
+                    }
+                    if(cp<=404){return cp+207;}
+                    return cp;
+                }
+                if(cp<=406){return cp+211;}
+                if(cp<408){
+                    if(cp<407){
+                        return cp;
+                    }
+                    if(cp<=407){return cp+209;}
+                    return cp;
+                }
+                if(cp<=408){return cp+1;}
+                return cp;
+            }
+            if(cp<=412){return cp+211;}
+            if(cp<440){
+                if(cp<428){
+                    if(cp<422){
+                        if(cp<415){
+                            if(cp<413){
+                                return cp;
+                            }
+                            if(cp<=413){return cp+213;}
+                            return cp;
+                        }
+                        if(cp<=415){return cp+214;}
+                        if(cp<416){
+                            return cp;
+                        }
+                        if(cp<=420){if(((cp-416)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=422){return cp+218;}
+                    if(cp<425){
+                        if(cp<423){
+                            return cp;
+                        }
+                        if(cp<=423){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=425){return cp+218;}
+                    return cp;
+                }
+                if(cp<=428){return cp+1;}
+                if(cp<433){
+                    if(cp<431){
+                        if(cp<430){
+                            return cp;
+                        }
+                        if(cp<=430){return cp+218;}
+                        return cp;
+                    }
+                    if(cp<=431){return cp+1;}
+                    return cp;
+                }
+                if(cp<=434){return cp+217;}
+                if(cp<439){
+                    if(cp<435){
+                        return cp;
+                    }
+                    if(cp<=437){if(((cp-435)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=439){return cp+219;}
+                return cp;
+            }
+            if(cp<=440){return cp+1;}
+            if(cp<459){
+                if(cp<455){
+                    if(cp<452){
+                        if(cp<444){
+                            return cp;
+                        }
+                        if(cp<=444){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=452){return cp+2;}
+                    if(cp<453){
+                        return cp;
+                    }
+                    if(cp<=453){return cp+1;}
+                    return cp;
+                }
+                if(cp<=455){return cp+2;}
+                if(cp<458){
+                    if(cp<456){
+                        return cp;
+                    }
+                    if(cp<=456){return cp+1;}
+                    return cp;
+                }
+                if(cp<=458){return cp+2;}
+                return cp;
+            }
+            if(cp<=475){if(((cp-459)&1)==0){return cp+1;}return cp;}
+            if(cp<498){
+                if(cp<497){
+                    if(cp<478){
+                        return cp;
+                    }
+                    if(cp<=494){if(((cp-478)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=497){return cp+2;}
+                return cp;
+            }
+            if(cp<=500){if(((cp-498)&1)==0){return cp+1;}return cp;}
+            if(cp<503){
+                if(cp<502){
+                    return cp;
+                }
+                if(cp<=502){return cp-97;}
+                return cp;
+            }
+            if(cp<=503){return cp-56;}
+            return cp;
+        }
+        if(cp<=542){if(((cp-504)&1)==0){return cp+1;}return cp;}
+        if(cp<981){
+            if(cp<880){
+                if(cp<577){
+                    if(cp<571){
+                        if(cp<546){
+                            if(cp<544){
+                                return cp;
+                            }
+                            if(cp<=544){return cp-130;}
+                            return cp;
+                        }
+                        if(cp<=562){if(((cp-546)&1)==0){return cp+1;}return cp;}
+                        if(cp<570){
+                            return cp;
+                        }
+                        if(cp<=570){return cp+10795;}
+                        return cp;
+                    }
+                    if(cp<=571){return cp+1;}
+                    if(cp<574){
+                        if(cp<573){
+                            return cp;
+                        }
+                        if(cp<=573){return cp-163;}
+                        return cp;
+                    }
+                    if(cp<=574){return cp+10792;}
+                    return cp;
+                }
+                if(cp<=577){return cp+1;}
+                if(cp<581){
+                    if(cp<580){
+                        if(cp<579){
+                            return cp;
+                        }
+                        if(cp<=579){return cp-195;}
+                        return cp;
+                    }
+                    if(cp<=580){return cp+69;}
+                    return cp;
+                }
+                if(cp<=581){return cp+71;}
+                if(cp<837){
+                    if(cp<582){
+                        return cp;
+                    }
+                    if(cp<=590){if(((cp-582)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=837){return cp+116;}
+                return cp;
+            }
+            if(cp<=882){if(((cp-880)&1)==0){return cp+1;}return cp;}
+            if(cp<913){
+                if(cp<904){
+                    if(cp<895){
+                        if(cp<886){
+                            return cp;
+                        }
+                        if(cp<=886){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=895){return cp+116;}
+                    if(cp<902){
+                        return cp;
+                    }
+                    if(cp<=902){return cp+38;}
+                    return cp;
+                }
+                if(cp<=906){return cp+37;}
+                if(cp<910){
+                    if(cp<908){
+                        return cp;
+                    }
+                    if(cp<=908){return cp+64;}
+                    return cp;
+                }
+                if(cp<=911){return cp+63;}
+                return cp;
+            }
+            if(cp<=929){return cp+32;}
+            if(cp<975){
+                if(cp<962){
+                    if(cp<931){
+                        return cp;
+                    }
+                    if(cp<=939){return cp+32;}
+                    return cp;
+                }
+                if(cp<=962){return cp+1;}
+                return cp;
+            }
+            if(cp<=975){return cp+8;}
+            if(cp<977){
+                if(cp<976){
+                    return cp;
+                }
+                if(cp<=976){return cp-30;}
+                return cp;
+            }
+            if(cp<=977){return cp-25;}
+            return cp;
+        }
+        if(cp<=981){return cp-15;}
+        if(cp<1120){
+            if(cp<1015){
+                if(cp<1009){
+                    if(cp<984){
+                        if(cp<982){
+                            return cp;
+                        }
+                        if(cp<=982){return cp-22;}
+                        return cp;
+                    }
+                    if(cp<=1006){if(((cp-984)&1)==0){return cp+1;}return cp;}
+                    if(cp<1008){
+                        return cp;
+                    }
+                    if(cp<=1008){return cp-54;}
+                    return cp;
+                }
+                if(cp<=1009){return cp-48;}
+                if(cp<1013){
+                    if(cp<1012){
+                        return cp;
+                    }
+                    if(cp<=1012){return cp-60;}
+                    return cp;
+                }
+                if(cp<=1013){return cp-64;}
+                return cp;
+            }
+            if(cp<=1015){return cp+1;}
+            if(cp<1021){
+                if(cp<1018){
+                    if(cp<1017){
+                        return cp;
+                    }
+                    if(cp<=1017){return cp-7;}
+                    return cp;
+                }
+                if(cp<=1018){return cp+1;}
+                return cp;
+            }
+            if(cp<=1023){return cp-130;}
+            if(cp<1040){
+                if(cp<1024){
+                    return cp;
+                }
+                if(cp<=1039){return cp+80;}
+                return cp;
+            }
+            if(cp<=1071){return cp+32;}
+            return cp;
+        }
+        if(cp<=1152){if(((cp-1120)&1)==0){return cp+1;}return cp;}
+        if(cp<4295){
+            if(cp<1232){
+                if(cp<1216){
+                    if(cp<1162){
+                        return cp;
+                    }
+                    if(cp<=1214){if(((cp-1162)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=1216){return cp+15;}
+                if(cp<1217){
+                    return cp;
+                }
+                if(cp<=1229){if(((cp-1217)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=1326){if(((cp-1232)&1)==0){return cp+1;}return cp;}
+            if(cp<4256){
+                if(cp<1329){
+                    return cp;
+                }
+                if(cp<=1366){return cp+48;}
+                return cp;
+            }
+            if(cp<=4293){return cp+7264;}
+            return cp;
+        }
+        if(cp<=4295){return cp+7264;}
+        if(cp<7296){
+            if(cp<5112){
+                if(cp<4301){
+                    return cp;
+                }
+                if(cp<=4301){return cp+7264;}
+                return cp;
+            }
+            if(cp<=5117){return cp-8;}
+            return cp;
+        }
+        if(cp<=7296){return cp-6222;}
+        if(cp<7298){
+            if(cp<7297){
+                return cp;
+            }
+            if(cp<=7297){return cp-6221;}
+            return cp;
+        }
+        if(cp<=7298){return cp-6212;}
+        return cp;
+    }
+    if(cp<=7300){return cp-6210;}
+    if(cp<11375){
+        if(cp<8140){
+            if(cp<7976){
+                if(cp<7357){
+                    if(cp<7304){
+                        if(cp<7302){
+                            if(cp<7301){
+                                return cp;
+                            }
+                            if(cp<=7301){return cp-6211;}
+                            return cp;
+                        }
+                        if(cp<=7302){return cp-6204;}
+                        if(cp<7303){
+                            return cp;
+                        }
+                        if(cp<=7303){return cp-6180;}
+                        return cp;
+                    }
+                    if(cp<=7304){return cp+35267;}
+                    if(cp<7312){
+                        if(cp<7305){
+                            return cp;
+                        }
+                        if(cp<=7305){return cp+1;}
+                        return cp;
+                    }
+                    if(cp<=7354){return cp-3008;}
+                    return cp;
+                }
+                if(cp<=7359){return cp-3008;}
+                if(cp<7840){
+                    if(cp<7835){
+                        if(cp<7680){
+                            return cp;
+                        }
+                        if(cp<=7828){if(((cp-7680)&1)==0){return cp+1;}return cp;}
+                        return cp;
+                    }
+                    if(cp<=7835){return cp-58;}
+                    if(cp<7838){
+                        return cp;
+                    }
+                    if(cp<=7838){return cp-7615;}
+                    return cp;
+                }
+                if(cp<=7934){if(((cp-7840)&1)==0){return cp+1;}return cp;}
+                if(cp<7960){
+                    if(cp<7944){
+                        return cp;
+                    }
+                    if(cp<=7951){return cp-8;}
+                    return cp;
+                }
+                if(cp<=7965){return cp-8;}
+                return cp;
+            }
+            if(cp<=7983){return cp-8;}
+            if(cp<8104){
+                if(cp<8040){
+                    if(cp<8008){
+                        if(cp<7992){
+                            return cp;
+                        }
+                        if(cp<=7999){return cp-8;}
+                        return cp;
+                    }
+                    if(cp<=8013){return cp-8;}
+                    if(cp<8025){
+                        return cp;
+                    }
+                    if(cp<=8031){if(((cp-8025)&1)==0){return cp-8;}return cp;}
+                    return cp;
+                }
+                if(cp<=8047){return cp-8;}
+                if(cp<8088){
+                    if(cp<8072){
+                        return cp;
+                    }
+                    if(cp<=8079){return cp-8;}
+                    return cp;
+                }
+                if(cp<=8095){return cp-8;}
+                return cp;
+            }
+            if(cp<=8111){return cp-8;}
+            if(cp<8124){
+                if(cp<8122){
+                    if(cp<8120){
+                        return cp;
+                    }
+                    if(cp<=8121){return cp-8;}
+                    return cp;
+                }
+                if(cp<=8123){return cp-74;}
+                return cp;
+            }
+            if(cp<=8124){return cp-9;}
+            if(cp<8136){
+                if(cp<8126){
+                    return cp;
+                }
+                if(cp<=8126){return cp-7173;}
+                return cp;
+            }
+            if(cp<=8139){return cp-86;}
+            return cp;
+        }
+        if(cp<=8140){return cp-9;}
+        if(cp<8491){
+            if(cp<8172){
+                if(cp<8163){
+                    if(cp<8152){
+                        if(cp<8147){
+                            return cp;
+                        }
+                        if(cp<=8147){return cp-7235;}
+                        return cp;
+                    }
+                    if(cp<=8153){return cp-8;}
+                    if(cp<8154){
+                        return cp;
+                    }
+                    if(cp<=8155){return cp-100;}
+                    return cp;
+                }
+                if(cp<=8163){return cp-7219;}
+                if(cp<8170){
+                    if(cp<8168){
+                        return cp;
+                    }
+                    if(cp<=8169){return cp-8;}
+                    return cp;
+                }
+                if(cp<=8171){return cp-112;}
+                return cp;
+            }
+            if(cp<=8172){return cp-7;}
+            if(cp<8188){
+                if(cp<8186){
+                    if(cp<8184){
+                        return cp;
+                    }
+                    if(cp<=8185){return cp-128;}
+                    return cp;
+                }
+                if(cp<=8187){return cp-126;}
+                return cp;
+            }
+            if(cp<=8188){return cp-9;}
+            if(cp<8490){
+                if(cp<8486){
+                    return cp;
+                }
+                if(cp<=8486){return cp-7517;}
+                return cp;
+            }
+            if(cp<=8490){return cp-8383;}
+            return cp;
+        }
+        if(cp<=8491){return cp-8262;}
+        if(cp<11362){
+            if(cp<9398){
+                if(cp<8544){
+                    if(cp<8498){
+                        return cp;
+                    }
+                    if(cp<=8498){return cp+28;}
+                    return cp;
+                }
+                if(cp<=8559){return cp+16;}
+                if(cp<8579){
+                    return cp;
+                }
+                if(cp<=8579){return cp+1;}
+                return cp;
+            }
+            if(cp<=9423){return cp+26;}
+            if(cp<11360){
+                if(cp<11264){
+                    return cp;
+                }
+                if(cp<=11311){return cp+48;}
+                return cp;
+            }
+            if(cp<=11360){return cp+1;}
+            return cp;
+        }
+        if(cp<=11362){return cp-10743;}
+        if(cp<11367){
+            if(cp<11364){
+                if(cp<11363){
+                    return cp;
+                }
+                if(cp<=11363){return cp-3814;}
+                return cp;
+            }
+            if(cp<=11364){return cp-10727;}
+            return cp;
+        }
+        if(cp<=11371){if(((cp-11367)&1)==0){return cp+1;}return cp;}
+        if(cp<11374){
+            if(cp<11373){
+                return cp;
+            }
+            if(cp<=11373){return cp-10780;}
+            return cp;
+        }
+        if(cp<=11374){return cp-10749;}
+        return cp;
+    }
+    if(cp<=11375){return cp-10783;}
+    if(cp<42930){
+        if(cp<42877){
+            if(cp<11506){
+                if(cp<11390){
+                    if(cp<11378){
+                        if(cp<11376){
+                            return cp;
+                        }
+                        if(cp<=11376){return cp-10782;}
+                        return cp;
+                    }
+                    if(cp<=11378){return cp+1;}
+                    if(cp<11381){
+                        return cp;
+                    }
+                    if(cp<=11381){return cp+1;}
+                    return cp;
+                }
+                if(cp<=11391){return cp-10815;}
+                if(cp<11499){
+                    if(cp<11392){
+                        return cp;
+                    }
+                    if(cp<=11490){if(((cp-11392)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=11501){if(((cp-11499)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=11506){return cp+1;}
+            if(cp<42786){
+                if(cp<42624){
+                    if(cp<42560){
+                        return cp;
+                    }
+                    if(cp<=42604){if(((cp-42560)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42650){if(((cp-42624)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42798){if(((cp-42786)&1)==0){return cp+1;}return cp;}
+            if(cp<42873){
+                if(cp<42802){
+                    return cp;
+                }
+                if(cp<=42862){if(((cp-42802)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42875){if(((cp-42873)&1)==0){return cp+1;}return cp;}
+            return cp;
+        }
+        if(cp<=42877){return cp-35332;}
+        if(cp<42923){
+            if(cp<42896){
+                if(cp<42891){
+                    if(cp<42878){
+                        return cp;
+                    }
+                    if(cp<=42886){if(((cp-42878)&1)==0){return cp+1;}return cp;}
+                    return cp;
+                }
+                if(cp<=42891){return cp+1;}
+                if(cp<42893){
+                    return cp;
+                }
+                if(cp<=42893){return cp-42280;}
+                return cp;
+            }
+            if(cp<=42898){if(((cp-42896)&1)==0){return cp+1;}return cp;}
+            if(cp<42922){
+                if(cp<42902){
+                    return cp;
+                }
+                if(cp<=42920){if(((cp-42902)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42922){return cp-42308;}
+            return cp;
+        }
+        if(cp<=42923){return cp-42319;}
+        if(cp<42926){
+            if(cp<42925){
+                if(cp<42924){
+                    return cp;
+                }
+                if(cp<=42924){return cp-42315;}
+                return cp;
+            }
+            if(cp<=42925){return cp-42305;}
+            return cp;
+        }
+        if(cp<=42926){return cp-42308;}
+        if(cp<42929){
+            if(cp<42928){
+                return cp;
+            }
+            if(cp<=42928){return cp-42258;}
+            return cp;
+        }
+        if(cp<=42929){return cp-42282;}
+        return cp;
+    }
+    if(cp<=42930){return cp-42261;}
+    if(cp<65313){
+        if(cp<42955){
+            if(cp<42949){
+                if(cp<42932){
+                    if(cp<42931){
+                        return cp;
+                    }
+                    if(cp<=42931){return cp+928;}
+                    return cp;
+                }
+                if(cp<=42946){if(((cp-42932)&1)==0){return cp+1;}return cp;}
+                if(cp<42948){
+                    return cp;
+                }
+                if(cp<=42948){return cp-48;}
+                return cp;
+            }
+            if(cp<=42949){return cp-42307;}
+            if(cp<42951){
+                if(cp<42950){
+                    return cp;
+                }
+                if(cp<=42950){return cp-35384;}
+                return cp;
+            }
+            if(cp<=42953){if(((cp-42951)&1)==0){return cp+1;}return cp;}
+            return cp;
+        }
+        if(cp<=42955){return cp-42343;}
+        if(cp<42997){
+            if(cp<42972){
+                if(cp<42956){
+                    return cp;
+                }
+                if(cp<=42970){if(((cp-42956)&1)==0){return cp+1;}return cp;}
+                return cp;
+            }
+            if(cp<=42972){return cp-42561;}
+            return cp;
+        }
+        if(cp<=42997){return cp+1;}
+        if(cp<64261){
+            if(cp<43888){
+                return cp;
+            }
+            if(cp<=43967){return cp-38864;}
+            return cp;
+        }
+        if(cp<=64261){return cp+1;}
+        return cp;
+    }
+    if(cp<=65338){return cp+32;}
+    if(cp<68736){
+        if(cp<66940){
+            if(cp<66736){
+                if(cp<66560){
+                    return cp;
+                }
+                if(cp<=66599){return cp+40;}
+                return cp;
+            }
+            if(cp<=66771){return cp+40;}
+            if(cp<66928){
+                return cp;
+            }
+            if(cp<=66938){return cp+39;}
+            return cp;
+        }
+        if(cp<=66954){return cp+39;}
+        if(cp<66964){
+            if(cp<66956){
+                return cp;
+            }
+            if(cp<=66962){return cp+39;}
+            return cp;
+        }
+        if(cp<=66965){return cp+39;}
+        return cp;
+    }
+    if(cp<=68786){return cp+64;}
+    if(cp<93760){
+        if(cp<71840){
+            if(cp<68944){
+                return cp;
+            }
+            if(cp<=68965){return cp+32;}
+            return cp;
+        }
+        if(cp<=71871){return cp+32;}
+        return cp;
+    }
+    if(cp<=93791){return cp+32;}
+    if(cp<125184){
+        if(cp<93856){
+            return cp;
+        }
+        if(cp<=93880){return cp+27;}
+        return cp;
+    }
+    if(cp<=125217){return cp+34;}
+    return cp;
+}
+pure fn special_upper(cp:int):int{
+    if(cp<8100){
+        if(cp<8074){
+            if(cp<8018){
+                if(cp<7830){
+                    if(cp<912){
+                        if(cp<329){
+                            if(cp<223){
+                                return 0;
+                            }
+                            if(cp==223){return 174063699;}
+                            return 0;
+                        }
+                        if(cp==329){return 163578556;}
+                        if(cp<496){
+                            return 0;
+                        }
+                        if(cp==496){return 1635778634;}
+                        return 0;
+                    }
+                    if(cp==912){return 3382099394429849;}
+                    if(cp<1415){
+                        if(cp<944){
+                            return 0;
+                        }
+                        if(cp==944){return 3382099394429861;}
+                        return 0;
+                    }
+                    if(cp==1415){return 2856322357;}
+                    return 0;
+                }
+                if(cp==7830){return 1713373256;}
+                if(cp<7833){
+                    if(cp<7832){
+                        if(cp<7831){
+                            return 0;
+                        }
+                        if(cp==7831){return 1627390036;}
+                        return 0;
+                    }
+                    if(cp==7832){return 1631584343;}
+                    return 0;
+                }
+                if(cp==7833){return 1631584345;}
+                if(cp<8016){
+                    if(cp<7834){
+                        return 0;
+                    }
+                    if(cp==7834){return 1472200769;}
+                    return 0;
+                }
+                if(cp==8016){return 1650459557;}
+                return 0;
+            }
+            if(cp==8018){return 3377701370987429;}
+            if(cp<8068){
+                if(cp<8065){
+                    if(cp<8022){
+                        if(cp<8020){
+                            return 0;
+                        }
+                        if(cp==8020){return 3382099417498533;}
+                        return 0;
+                    }
+                    if(cp==8022){return 3667972440720293;}
+                    if(cp<8064){
+                        return 0;
+                    }
+                    if(cp==8064){return 1931484936;}
+                    return 0;
+                }
+                if(cp==8065){return 1931484937;}
+                if(cp<8067){
+                    if(cp<8066){
+                        return 0;
+                    }
+                    if(cp==8066){return 1931484938;}
+                    return 0;
+                }
+                if(cp==8067){return 1931484939;}
+                return 0;
+            }
+            if(cp==8068){return 1931484940;}
+            if(cp<8071){
+                if(cp<8070){
+                    if(cp<8069){
+                        return 0;
+                    }
+                    if(cp==8069){return 1931484941;}
+                    return 0;
+                }
+                if(cp==8070){return 1931484942;}
+                return 0;
+            }
+            if(cp==8071){return 1931484943;}
+            if(cp<8073){
+                if(cp<8072){
+                    return 0;
+                }
+                if(cp==8072){return 1931484936;}
+                return 0;
+            }
+            if(cp==8073){return 1931484937;}
+            return 0;
+        }
+        if(cp==8074){return 1931484938;}
+        if(cp<8087){
+            if(cp<8081){
+                if(cp<8078){
+                    if(cp<8076){
+                        if(cp<8075){
+                            return 0;
+                        }
+                        if(cp==8075){return 1931484939;}
+                        return 0;
+                    }
+                    if(cp==8076){return 1931484940;}
+                    if(cp<8077){
+                        return 0;
+                    }
+                    if(cp==8077){return 1931484941;}
+                    return 0;
+                }
+                if(cp==8078){return 1931484942;}
+                if(cp<8080){
+                    if(cp<8079){
+                        return 0;
+                    }
+                    if(cp==8079){return 1931484943;}
+                    return 0;
+                }
+                if(cp==8080){return 1931484968;}
+                return 0;
+            }
+            if(cp==8081){return 1931484969;}
+            if(cp<8084){
+                if(cp<8083){
+                    if(cp<8082){
+                        return 0;
+                    }
+                    if(cp==8082){return 1931484970;}
+                    return 0;
+                }
+                if(cp==8083){return 1931484971;}
+                return 0;
+            }
+            if(cp==8084){return 1931484972;}
+            if(cp<8086){
+                if(cp<8085){
+                    return 0;
+                }
+                if(cp==8085){return 1931484973;}
+                return 0;
+            }
+            if(cp==8086){return 1931484974;}
+            return 0;
+        }
+        if(cp==8087){return 1931484975;}
+        if(cp<8094){
+            if(cp<8091){
+                if(cp<8089){
+                    if(cp<8088){
+                        return 0;
+                    }
+                    if(cp==8088){return 1931484968;}
+                    return 0;
+                }
+                if(cp==8089){return 1931484969;}
+                if(cp<8090){
+                    return 0;
+                }
+                if(cp==8090){return 1931484970;}
+                return 0;
+            }
+            if(cp==8091){return 1931484971;}
+            if(cp<8093){
+                if(cp<8092){
+                    return 0;
+                }
+                if(cp==8092){return 1931484972;}
+                return 0;
+            }
+            if(cp==8093){return 1931484973;}
+            return 0;
+        }
+        if(cp==8094){return 1931484974;}
+        if(cp<8097){
+            if(cp<8096){
+                if(cp<8095){
+                    return 0;
+                }
+                if(cp==8095){return 1931484975;}
+                return 0;
+            }
+            if(cp==8096){return 1931485032;}
+            return 0;
+        }
+        if(cp==8097){return 1931485033;}
+        if(cp<8099){
+            if(cp<8098){
+                return 0;
+            }
+            if(cp==8098){return 1931485034;}
+            return 0;
+        }
+        if(cp==8099){return 1931485035;}
+        return 0;
+    }
+    if(cp==8100){return 1931485036;}
+    if(cp<8150){
+        if(cp<8115){
+            if(cp<8107){
+                if(cp<8104){
+                    if(cp<8102){
+                        if(cp<8101){
+                            return 0;
+                        }
+                        if(cp==8101){return 1931485037;}
+                        return 0;
+                    }
+                    if(cp==8102){return 1931485038;}
+                    if(cp<8103){
+                        return 0;
+                    }
+                    if(cp==8103){return 1931485039;}
+                    return 0;
+                }
+                if(cp==8104){return 1931485032;}
+                if(cp<8106){
+                    if(cp<8105){
+                        return 0;
+                    }
+                    if(cp==8105){return 1931485033;}
+                    return 0;
+                }
+                if(cp==8106){return 1931485034;}
+                return 0;
+            }
+            if(cp==8107){return 1931485035;}
+            if(cp<8110){
+                if(cp<8109){
+                    if(cp<8108){
+                        return 0;
+                    }
+                    if(cp==8108){return 1931485036;}
+                    return 0;
+                }
+                if(cp==8109){return 1931485037;}
+                return 0;
+            }
+            if(cp==8110){return 1931485038;}
+            if(cp<8114){
+                if(cp<8111){
+                    return 0;
+                }
+                if(cp==8111){return 1931485039;}
+                return 0;
+            }
+            if(cp==8114){return 1931485114;}
+            return 0;
+        }
+        if(cp==8115){return 1931477905;}
+        if(cp<8132){
+            if(cp<8124){
+                if(cp<8118){
+                    if(cp<8116){
+                        return 0;
+                    }
+                    if(cp==8116){return 1931477894;}
+                    return 0;
+                }
+                if(cp==8118){return 1749025681;}
+                if(cp<8119){
+                    return 0;
+                }
+                if(cp==8119){return 4050602585752465;}
+                return 0;
+            }
+            if(cp==8124){return 1931477905;}
+            if(cp<8131){
+                if(cp<8130){
+                    return 0;
+                }
+                if(cp==8130){return 1931485130;}
+                return 0;
+            }
+            if(cp==8131){return 1931477911;}
+            return 0;
+        }
+        if(cp==8132){return 1931477897;}
+        if(cp<8140){
+            if(cp<8135){
+                if(cp<8134){
+                    return 0;
+                }
+                if(cp==8134){return 1749025687;}
+                return 0;
+            }
+            if(cp==8135){return 4050602585752471;}
+            return 0;
+        }
+        if(cp==8140){return 1931477911;}
+        if(cp<8147){
+            if(cp<8146){
+                return 0;
+            }
+            if(cp==8146){return 3377701347918745;}
+            return 0;
+        }
+        if(cp==8147){return 3382099394429849;}
+        return 0;
+    }
+    if(cp==8150){return 1749025689;}
+    if(cp<64256){
+        if(cp<8178){
+            if(cp<8164){
+                if(cp<8162){
+                    if(cp<8151){
+                        return 0;
+                    }
+                    if(cp==8151){return 3667972417651609;}
+                    return 0;
+                }
+                if(cp==8162){return 3377701347918757;}
+                if(cp<8163){
+                    return 0;
+                }
+                if(cp==8163){return 3382099394429861;}
+                return 0;
+            }
+            if(cp==8164){return 1650459553;}
+            if(cp<8167){
+                if(cp<8166){
+                    return 0;
+                }
+                if(cp==8166){return 1749025701;}
+                return 0;
+            }
+            if(cp==8167){return 3667972417651621;}
+            return 0;
+        }
+        if(cp==8178){return 1931485178;}
+        if(cp<8182){
+            if(cp<8180){
+                if(cp<8179){
+                    return 0;
+                }
+                if(cp==8179){return 1931477929;}
+                return 0;
+            }
+            if(cp==8180){return 1931477903;}
+            return 0;
+        }
+        if(cp==8182){return 1749025705;}
+        if(cp<8188){
+            if(cp<8183){
+                return 0;
+            }
+            if(cp==8183){return 4050602585752489;}
+            return 0;
+        }
+        if(cp==8188){return 1931477929;}
+        return 0;
+    }
+    if(cp==64256){return 146800710;}
+    if(cp<64262){
+        if(cp<64259){
+            if(cp<64258){
+                if(cp<64257){
+                    return 0;
+                }
+                if(cp==64257){return 153092166;}
+                return 0;
+            }
+            if(cp==64258){return 159383622;}
+            return 0;
+        }
+        if(cp==64259){return 321057542111302;}
+        if(cp<64261){
+            if(cp<64260){
+                return 0;
+            }
+            if(cp==64260){return 334251681644614;}
+            return 0;
+        }
+        if(cp==64261){return 176160851;}
+        return 0;
+    }
+    if(cp==64262){return 176160851;}
+    if(cp<64277){
+        if(cp<64276){
+            if(cp<64275){
+                return 0;
+            }
+            if(cp==64275){return 2831156548;}
+            return 0;
+        }
+        if(cp==64276){return 2795504964;}
+        return 0;
+    }
+    if(cp==64277){return 2808087876;}
+    if(cp<64279){
+        if(cp<64278){
+            return 0;
+        }
+        if(cp==64278){return 2831156558;}
+        return 0;
+    }
+    if(cp==64279){return 2812282180;}
+    return 0;
+}
+pure fn special_lower(cp:int):int{
+    if(cp<304){
+        return 0;
+    }
+    if(cp==304){return 1625292905;}
+    return 0;
+}
+pure fn special_fold(cp:int):int{
+    if(cp<8099){
+        if(cp<8073){
+            if(cp<8016){
+                if(cp<1415){
+                    if(cp<496){
+                        if(cp<304){
+                            if(cp<223){
+                                return 0;
+                            }
+                            if(cp==223){return 241172595;}
+                            return 0;
+                        }
+                        if(cp==304){return 1625292905;}
+                        if(cp<329){
+                            return 0;
+                        }
+                        if(cp==329){return 230687420;}
+                        return 0;
+                    }
+                    if(cp==496){return 1635778666;}
+                    if(cp<944){
+                        if(cp<912){
+                            return 0;
+                        }
+                        if(cp==912){return 3382099394429881;}
+                        return 0;
+                    }
+                    if(cp==944){return 3382099394429893;}
+                    return 0;
+                }
+                if(cp==1415){return 2956985701;}
+                if(cp<7833){
+                    if(cp<7831){
+                        if(cp<7830){
+                            return 0;
+                        }
+                        if(cp==7830){return 1713373288;}
+                        return 0;
+                    }
+                    if(cp==7831){return 1627390068;}
+                    if(cp<7832){
+                        return 0;
+                    }
+                    if(cp==7832){return 1631584375;}
+                    return 0;
+                }
+                if(cp==7833){return 1631584377;}
+                if(cp<7838){
+                    if(cp<7834){
+                        return 0;
+                    }
+                    if(cp==7834){return 1472200801;}
+                    return 0;
+                }
+                if(cp==7838){return 241172595;}
+                return 0;
+            }
+            if(cp==8016){return 1650459589;}
+            if(cp<8067){
+                if(cp<8064){
+                    if(cp<8020){
+                        if(cp<8018){
+                            return 0;
+                        }
+                        if(cp==8018){return 3377701370987461;}
+                        return 0;
+                    }
+                    if(cp==8020){return 3382099417498565;}
+                    if(cp<8022){
+                        return 0;
+                    }
+                    if(cp==8022){return 3667972440720325;}
+                    return 0;
+                }
+                if(cp==8064){return 1998593792;}
+                if(cp<8066){
+                    if(cp<8065){
+                        return 0;
+                    }
+                    if(cp==8065){return 1998593793;}
+                    return 0;
+                }
+                if(cp==8066){return 1998593794;}
+                return 0;
+            }
+            if(cp==8067){return 1998593795;}
+            if(cp<8070){
+                if(cp<8069){
+                    if(cp<8068){
+                        return 0;
+                    }
+                    if(cp==8068){return 1998593796;}
+                    return 0;
+                }
+                if(cp==8069){return 1998593797;}
+                return 0;
+            }
+            if(cp==8070){return 1998593798;}
+            if(cp<8072){
+                if(cp<8071){
+                    return 0;
+                }
+                if(cp==8071){return 1998593799;}
+                return 0;
+            }
+            if(cp==8072){return 1998593792;}
+            return 0;
+        }
+        if(cp==8073){return 1998593793;}
+        if(cp<8086){
+            if(cp<8080){
+                if(cp<8077){
+                    if(cp<8075){
+                        if(cp<8074){
+                            return 0;
+                        }
+                        if(cp==8074){return 1998593794;}
+                        return 0;
+                    }
+                    if(cp==8075){return 1998593795;}
+                    if(cp<8076){
+                        return 0;
+                    }
+                    if(cp==8076){return 1998593796;}
+                    return 0;
+                }
+                if(cp==8077){return 1998593797;}
+                if(cp<8079){
+                    if(cp<8078){
+                        return 0;
+                    }
+                    if(cp==8078){return 1998593798;}
+                    return 0;
+                }
+                if(cp==8079){return 1998593799;}
+                return 0;
+            }
+            if(cp==8080){return 1998593824;}
+            if(cp<8083){
+                if(cp<8082){
+                    if(cp<8081){
+                        return 0;
+                    }
+                    if(cp==8081){return 1998593825;}
+                    return 0;
+                }
+                if(cp==8082){return 1998593826;}
+                return 0;
+            }
+            if(cp==8083){return 1998593827;}
+            if(cp<8085){
+                if(cp<8084){
+                    return 0;
+                }
+                if(cp==8084){return 1998593828;}
+                return 0;
+            }
+            if(cp==8085){return 1998593829;}
+            return 0;
+        }
+        if(cp==8086){return 1998593830;}
+        if(cp<8093){
+            if(cp<8090){
+                if(cp<8088){
+                    if(cp<8087){
+                        return 0;
+                    }
+                    if(cp==8087){return 1998593831;}
+                    return 0;
+                }
+                if(cp==8088){return 1998593824;}
+                if(cp<8089){
+                    return 0;
+                }
+                if(cp==8089){return 1998593825;}
+                return 0;
+            }
+            if(cp==8090){return 1998593826;}
+            if(cp<8092){
+                if(cp<8091){
+                    return 0;
+                }
+                if(cp==8091){return 1998593827;}
+                return 0;
+            }
+            if(cp==8092){return 1998593828;}
+            return 0;
+        }
+        if(cp==8093){return 1998593829;}
+        if(cp<8096){
+            if(cp<8095){
+                if(cp<8094){
+                    return 0;
+                }
+                if(cp==8094){return 1998593830;}
+                return 0;
+            }
+            if(cp==8095){return 1998593831;}
+            return 0;
+        }
+        if(cp==8096){return 1998593888;}
+        if(cp<8098){
+            if(cp<8097){
+                return 0;
+            }
+            if(cp==8097){return 1998593889;}
+            return 0;
+        }
+        if(cp==8098){return 1998593890;}
+        return 0;
+    }
+    if(cp==8099){return 1998593891;}
+    if(cp<8147){
+        if(cp<8114){
+            if(cp<8106){
+                if(cp<8103){
+                    if(cp<8101){
+                        if(cp<8100){
+                            return 0;
+                        }
+                        if(cp==8100){return 1998593892;}
+                        return 0;
+                    }
+                    if(cp==8101){return 1998593893;}
+                    if(cp<8102){
+                        return 0;
+                    }
+                    if(cp==8102){return 1998593894;}
+                    return 0;
+                }
+                if(cp==8103){return 1998593895;}
+                if(cp<8105){
+                    if(cp<8104){
+                        return 0;
+                    }
+                    if(cp==8104){return 1998593888;}
+                    return 0;
+                }
+                if(cp==8105){return 1998593889;}
+                return 0;
+            }
+            if(cp==8106){return 1998593890;}
+            if(cp<8109){
+                if(cp<8108){
+                    if(cp<8107){
+                        return 0;
+                    }
+                    if(cp==8107){return 1998593891;}
+                    return 0;
+                }
+                if(cp==8108){return 1998593892;}
+                return 0;
+            }
+            if(cp==8109){return 1998593893;}
+            if(cp<8111){
+                if(cp<8110){
+                    return 0;
+                }
+                if(cp==8110){return 1998593894;}
+                return 0;
+            }
+            if(cp==8111){return 1998593895;}
+            return 0;
+        }
+        if(cp==8114){return 1998593904;}
+        if(cp<8131){
+            if(cp<8119){
+                if(cp<8116){
+                    if(cp<8115){
+                        return 0;
+                    }
+                    if(cp==8115){return 1998586801;}
+                    return 0;
+                }
+                if(cp==8116){return 1998586796;}
+                if(cp<8118){
+                    return 0;
+                }
+                if(cp==8118){return 1749025713;}
+                return 0;
+            }
+            if(cp==8119){return 4191340074107825;}
+            if(cp<8130){
+                if(cp<8124){
+                    return 0;
+                }
+                if(cp==8124){return 1998586801;}
+                return 0;
+            }
+            if(cp==8130){return 1998593908;}
+            return 0;
+        }
+        if(cp==8131){return 1998586807;}
+        if(cp<8135){
+            if(cp<8134){
+                if(cp<8132){
+                    return 0;
+                }
+                if(cp==8132){return 1998586798;}
+                return 0;
+            }
+            if(cp==8134){return 1749025719;}
+            return 0;
+        }
+        if(cp==8135){return 4191340074107831;}
+        if(cp<8146){
+            if(cp<8140){
+                return 0;
+            }
+            if(cp==8140){return 1998586807;}
+            return 0;
+        }
+        if(cp==8146){return 3377701347918777;}
+        return 0;
+    }
+    if(cp==8147){return 3382099394429881;}
+    if(cp<8188){
+        if(cp<8167){
+            if(cp<8163){
+                if(cp<8151){
+                    if(cp<8150){
+                        return 0;
+                    }
+                    if(cp==8150){return 1749025721;}
+                    return 0;
+                }
+                if(cp==8151){return 3667972417651641;}
+                if(cp<8162){
+                    return 0;
+                }
+                if(cp==8162){return 3377701347918789;}
+                return 0;
+            }
+            if(cp==8163){return 3382099394429893;}
+            if(cp<8166){
+                if(cp<8164){
+                    return 0;
+                }
+                if(cp==8164){return 1650459585;}
+                return 0;
+            }
+            if(cp==8166){return 1749025733;}
+            return 0;
+        }
+        if(cp==8167){return 3667972417651653;}
+        if(cp<8180){
+            if(cp<8179){
+                if(cp<8178){
+                    return 0;
+                }
+                if(cp==8178){return 1998593916;}
+                return 0;
+            }
+            if(cp==8179){return 1998586825;}
+            return 0;
+        }
+        if(cp==8180){return 1998586830;}
+        if(cp<8183){
+            if(cp<8182){
+                return 0;
+            }
+            if(cp==8182){return 1749025737;}
+            return 0;
+        }
+        if(cp==8183){return 4191340074107849;}
+        return 0;
+    }
+    if(cp==8188){return 1998586825;}
+    if(cp<64262){
+        if(cp<64259){
+            if(cp<64257){
+                if(cp<64256){
+                    return 0;
+                }
+                if(cp==64256){return 213909606;}
+                return 0;
+            }
+            if(cp==64257){return 220201062;}
+            if(cp<64258){
+                return 0;
+            }
+            if(cp==64258){return 226492518;}
+            return 0;
+        }
+        if(cp==64259){return 461795097575526;}
+        if(cp<64261){
+            if(cp<64260){
+                return 0;
+            }
+            if(cp==64260){return 474989237108838;}
+            return 0;
+        }
+        if(cp==64261){return 243269747;}
+        return 0;
+    }
+    if(cp==64262){return 243269747;}
+    if(cp<64277){
+        if(cp<64276){
+            if(cp<64275){
+                return 0;
+            }
+            if(cp==64275){return 2931819892;}
+            return 0;
+        }
+        if(cp==64276){return 2896168308;}
+        return 0;
+    }
+    if(cp==64277){return 2908751220;}
+    if(cp<64279){
+        if(cp<64278){
+            return 0;
+        }
+        if(cp==64278){return 2931819902;}
+        return 0;
+    }
+    if(cp==64279){return 2912945524;}
+    return 0;
+}
+// END GENERATED UNICODE CASE DATA

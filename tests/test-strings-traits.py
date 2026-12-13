@@ -53,6 +53,34 @@ class StringsTraits(unittest.TestCase):
                   '}\n',
                   '9 2 0 true true false 8\n2 Ana Souza true\ntrue\n1 bia Beatriz\n9\n')
 
+    def test_hashmap_iteration_in_safe(self):
+        # keys()/values() devolvem own Array; for (k in mapa) percorre uma
+        # cópia das chaves, então o corpo pode alterar o mapa.
+        self.both('safe fn soma(borrow m: HashMap<int, int>): int {\n'
+                  '    let total = 0;\n'
+                  '    for (k in m) { total += k * m.get(k); }\n'
+                  '    for (v in m.values()) { total += v; }\n'
+                  '    return total;\n'
+                  '}\n'
+                  'fn main() {\n'
+                  '    let m = new HashMap<int, int>();\n'
+                  '    m.set(2, 3); m.set(5, 7); m.set(-4, 10);\n'
+                  '    print(soma(m));\n'
+                  '    own ks: Array<int> = m.keys();\n'
+                  '    let soma_chaves = 0;\n'
+                  '    for (k in ks) { soma_chaves += k; }\n'
+                  '    print(soma_chaves, len(ks));\n'
+                  '    for (k in m.keys()) { if (k > 0) { m.remove(k); } }\n'
+                  '    print(len(m), m.get(-4));\n'
+                  '    let r = 0;\n'
+                  '    while (r < 3000) { for (k in m) { m.set(k, m.get(k) + 1); } r += 1; }\n'
+                  '    print(m.get(-4));\n'
+                  '}\n', '21\n3 3\n1 10\n3010\n')
+        self.rejected('fn main() { let m = new HashMap<int, int>(); m.set(1, 2); print(len(m.keys())); }',
+                      'resultado own de keys() exige vínculo own local')
+        self.rejected('fn main() { let m = new HashMap<int, int>(); let ks: Array<int> = m.values(); }',
+                      'resultado own de values() exige vínculo own local')
+
     def test_print_f64_shortest_decimal(self):
         self.both('fn main() {\n'
                   '    print(1.5, 0.1 + 0.2, 1e300, 2.0 / 3.0, 3.0, 5e-324, -0.0);\n'

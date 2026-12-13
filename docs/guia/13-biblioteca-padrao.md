@@ -195,9 +195,23 @@ fn main() {
 - `std/str` trabalha sobre `slice<byte>` sem alocar: `equals`, `compare`,
   `find`, `contains`, `count`, `trim`, `split_next`/`piece` e a classificação
   ASCII (`is_digit`, `upper`...). Separadores são texto (`";"`), não `byte`.
+- Para maiúsculas e minúsculas com acentos e qualquer alfabeto, use
+  `std/casing`: `casing::to_upper`, `to_lower` e `equals_ignore_case` seguem o
+  Unicode 17 (`"ação"` vira `"AÇÃO"`, `"straße"` vira `"STRASSE"`).
+
+```assis
+import "std/casing.assis";
+
+fn main() {
+    own grito = casing::to_upper("Olá, João!");
+    print(grito);
+    print(casing::equals_ignore_case("SÃO PAULO", "são paulo"));
+}
+```
 
 Manuais: [BIBLIOTECA-list.md](../BIBLIOTECA-list.md),
-[BIBLIOTECA-str.md](../BIBLIOTECA-str.md).
+[BIBLIOTECA-str.md](../BIBLIOTECA-str.md),
+[BIBLIOTECA-casing.md](../BIBLIOTECA-casing.md).
 
 ## JSON: `std/json`
 
@@ -289,6 +303,7 @@ Manual: [BIBLIOTECA-random.md](../BIBLIOTECA-random.md).
 |---|---|---|
 | Texto que cresce | `String` (sem import) | [capítulo 7](07-colecoes-e-texto.md) |
 | Buscar e dividir texto sem alocar | `std/str` | acima |
+| Maiúsculas/minúsculas com acentos, comparar sem caixa | `std/casing` | acima |
 | Dicionário com chave de texto | `HashMap<String, V>` ou `collections::StringMap` | [capítulo 7](07-colecoes-e-texto.md) |
 | Conjunto, fila, pilha, prioridade | `std/collections` | [capítulo 7](07-colecoes-e-texto.md) |
 | Bytes, inteiros big/little endian | `std/binary` | [capítulo 7](07-colecoes-e-texto.md) |

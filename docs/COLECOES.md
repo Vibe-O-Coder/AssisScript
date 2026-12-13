@@ -85,13 +85,17 @@ Remove a chave e retorna true se existia. Mantém a cadeia de colisões por tomb
 
 Remove todas as entradas e tombstones em O(capacidade), preservando os buffers. Objetos armazenados continuam sob responsabilidade do chamador.
 
-### keys(): Array<K>
+### keys(): own Array<K>
 
-Cria um novo Array<K> com as chaves presentes em ordem não especificada. Custo O(capacidade). O chamador deve liberar o array retornado.
+Cria um novo Array<K> com as chaves presentes em ordem não especificada. Custo O(capacidade). O resultado é `own`: em código safe, guarde-o em `own ks = m.keys()` (liberado no fim do bloco) ou percorra direto com `for (k in m.keys())`. Código legado ainda pode guardar em `let` e chamar `free`.
 
-### values(): Array<V>
+### values(): own Array<V>
 
-Cria um novo Array<V> com os valores presentes. Usa a mesma ordem de keys se não houver alterações entre chamadas. Custo O(capacidade); o chamador libera o array.
+Cria um novo Array<V> com os valores presentes. Usa a mesma ordem de keys se não houver alterações entre chamadas. Custo O(capacidade); mesmas regras de posse de `keys()`.
+
+### for (chave in mapa)
+
+Percorre as chaves de um `HashMap` intrínseco, também em código safe. O laço trabalha sobre uma cópia das chaves (`keys()`), então o corpo pode chamar `set` e `remove` no próprio mapa. Para os valores, use `for (v in mapa.values())`.
 
 ### dispose(): void
 

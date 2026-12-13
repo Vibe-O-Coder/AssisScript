@@ -54,7 +54,7 @@ jobs:
       - run: |
           mkdir -p build/review-tests
           set -o pipefail
-          make test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 test-alpha9 test-alpha10 test-alpha11 test-alpha12 test-alpha13 test-usability test-alpha15 test-readability test-stdlib-core test-stdlib-data test-stdlib-extra test-strings-traits test-control-flow 2>&1 | tee build/review-tests/native-linux.log
+          make test test-pe test-dev test-evolution test-generics test-functions test-generic-classes test-collections-ast test-ownership-functions test-values test-files test-text-bytes test-cli test-alpha8 test-alpha9 test-alpha10 test-alpha11 test-alpha12 test-alpha13 test-usability test-alpha15 test-readability test-stdlib-core test-stdlib-data test-stdlib-extra test-casing test-strings-traits test-control-flow 2>&1 | tee build/review-tests/native-linux.log
       - name: Record current native and example validation
         run: python3 tools/test-native.py --output build/review-tests/linux-release.json && python3 tools/validate-examples.py --output build/review-tests/examples-linux.json
       - name: Guide, editor help and snippets compile with the current syntax
@@ -162,7 +162,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Ownership function tests failed' }
           python tests/test-debug-large-free.py
           if ($LASTEXITCODE -ne 0) { throw 'Debug heap residency or diagnostics regressed' }
-          foreach ($suite in @('values','files','text-bytes','cli','numbers','packages','json','system','tooling','slices','managed-classes','backend-alpha9','optimization','english-api','release-policy','ffi','http','process','applications-bc','safe-default','net','move-enums','closures','usability','backend-evolution','complete-ir','increment','owned-mutation','htdl-readiness','arena','fallible-allocation','fallible-slots','arena-removal','shared-buffer-budget','buffer-preallocation','document-tree','document-memory','htdl-parser','stdlib-core','stdlib-data')) {
+          foreach ($suite in @('values','files','text-bytes','cli','numbers','packages','json','system','tooling','slices','managed-classes','backend-alpha9','optimization','english-api','release-policy','ffi','http','process','applications-bc','safe-default','net','move-enums','closures','usability','backend-evolution','complete-ir','increment','owned-mutation','htdl-readiness','arena','fallible-allocation','fallible-slots','arena-removal','shared-buffer-budget','buffer-preallocation','document-tree','document-memory','htdl-parser','stdlib-core','stdlib-data','casing')) {
             python ('tests/test-' + $suite + '.py')
             if ($LASTEXITCODE -ne 0) { throw ('New suite failed: ' + $suite) }
           }
@@ -247,6 +247,7 @@ jobs:
       - run: python3 tests/test-strings-traits.py
       - run: python3 tests/test-stdlib-data.py
       - run: python3 tests/test-stdlib-extra.py
+      - run: python3 tests/test-casing.py
       - run: python3 tests/test-backend-evolution.py
       - run: python3 tests/test-complete-ir.py
       - run: python3 tests/test-ssa.py

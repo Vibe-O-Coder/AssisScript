@@ -14,7 +14,7 @@ struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,use
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
-struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard; };
+struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard,legacy_own; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe,reached;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir;void *ssa;int ssa_label,ssa_size;Vec trait_generics;bool trait_helper; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure,trait;Vec implements,implements_at,trait_methods,trait_defaults; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
@@ -1290,7 +1290,7 @@ static Type check_expr(Node *n){
         if(slice_type(a)){ty=slice_element(a);n->lvalue=!value_type(ty);}else if(a.depth){ty=pointed(a);n->lvalue=true;}else if(equal_type(a,type_str))ty=type_u8;
         else if(collection_of(a)&&!collection_of(a)->map){ty=collection_of(a)->key;n->lvalue=true;}
         else if(object_method_call(n,a,"get",n->b)){ty=n->ty;check_depth--;return ty;}
-        else if(n->a->kind==N_NAME&&!strncmp(n->a->t->text,"$items",6))error(n->t,"for (x in ...) aceita intervalo a..b, Array, slice<byte> ou text; este tipo ainda não pode ser percorrido");
+        else if(n->a->kind==N_NAME&&!strncmp(n->a->t->text,"$items",6))error(n->t,"for (x in ...) aceita intervalo a..b, Array, HashMap (chaves), slice<byte> ou text; este tipo ainda não pode ser percorrido");
         else error(n->t,"índice exige texto, Array ou ponteiro");break;
     case N_BUILTIN:
         if(n->op==T_INTERP){ty=string_interpolate(n);check_depth--;return ty;}
@@ -1467,6 +1467,15 @@ static int check_statement(Node *n,bool scoped){
         if(scoped){bindings.n=old;scope_start=previous;}break;
     }
     case N_LET:{
+        if(!strncmp(n->t->text,"$items",6)&&n->decl.kind==TY_INFER){
+            /* for (k in mapa) walks a snapshot of the keys: the loop owns the
+             * array from keys(), so the map itself may change in the body. */
+            Type source=check_expr(n->a);Collection *c=collection_of(source);
+            if(c&&c->map&&!source.depth){
+                Node *member=node(N_MEMBER,synthetic_token(n->a->t,T_ID,"keys"));member->a=n->a;
+                Node *call=node(N_CALL,n->a->t);call->a=member;n->a=call;n->ownership=1;n->immutable=false;
+            }
+        }
         if(n->result_temp&&n->a->try_propagate)(void)check_expr(n->a);
         if(n->result_temp&&n->decl.kind==TY_INFER&&checking->result.kind!=TY_INFER&&!isvoid(checking->result))n->decl=checking->result;
         bool inferred=n->decl.kind==TY_INFER;
@@ -1486,11 +1495,17 @@ static int check_statement(Node *n,bool scoped){
                 /* `val s = "..."` takes the built text: s becomes its owner. */
                 Node *name=mem(sizeof(*name));*name=*init;Node *m=node(N_BUILTIN,init->t);m->op=T_MOVE;push(&m->items,name);n->a=init=m;(void)check_expr(m);
             }
+            /* keys()/values() of a collection with class elements: a legacy
+             * plain let, as before they returned own. */
+            Collection *rc=init->kind==N_CALL&&init->fn&&init->fn->owner&&init->fn->result_mode==1&&init->a->kind==N_MEMBER?collection_of(init->a->a->ty):NULL;
+            Collection *result=rc?collection_of(n->decl):NULL;
+            if(result&&(!plain_type(result->key)||(result->map&&!plain_type(result->value))))goto no_inferred_ownership;
             bool fresh=init->kind==N_ARRAY||(init->kind==N_NEW&&!value_type(init->ty))||
                 (init->kind==N_BUILTIN&&(init->op==T_MOVE||init->op==T_ALLOC||init->op==T_BUFFER||init->op==T_TRY_BUFFER||init->op==T_FILE_OPEN))||
                 (init->kind==N_CALL&&((init->fn&&init->fn->result_mode==1)||(!init->fn&&function_value(init->a->ty)&&init->a->ty.ref->result_mode==1)));
             n->ownership=fresh?1:2;inferred_ownership=true;
         }
+        no_inferred_ownership:
         if(n->immutable&&!inferred_ownership&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
         if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;

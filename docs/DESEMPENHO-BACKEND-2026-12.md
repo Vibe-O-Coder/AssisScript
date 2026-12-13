@@ -270,6 +270,15 @@ alocação são os de `src/ssa.h`, que agora recebe os registradores do alvo
   inteira no gerador acumulador. Hoje as mesmas funções entram na SSA nos
   dois alvos (exemplos e benchmarks de `benchmarks/c-comparativo`).
 
+Depois dos PRs 48, 49, 51 e 52, o emissor ARM64 também cobre value
+structs e fatias em registradores (resultado em x0–x3 e x10–x13), closures e
+ponteiros de função (inclusive com agregados), `try_new`, texto legado
+(`SV_STRLEN`/`SV_STREQ`), `f32` (bits em registrador inteiro, operações por
+`a_operation`/`a_cast` do gerador ARM64), intrínsecos de runtime (`SV_RT`,
+inclusive `File` e `__assis_grow`), `is`/`as`, locais com `&` e `assert`
+com mensagem. Em exemplos, `tests/cases` e benchmarks, o número de funções
+SSA no ARM64 é o mesmo do x86_64, exceto um `c_callback` usado como inteiro.
+
 Teste sem máquina ARM: `python3 tests/test-ssa.py --alvo linux-arm64
 --executor qemu-aarch64-static` (o CI roda `tests/test-ssa.py` nativo nos
 jobs ARM64). Sob qemu (que só aproxima o custo por instrução), o ganho
