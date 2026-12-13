@@ -821,8 +821,8 @@ static void gen_stmt(Node *n){
 static size_t entry_offset;
 #include "arm64_emit.h"
 static void generate(void){
-    if(target_arm64){generate_arm64();return;}
     prepare_ssa();
+    if(target_arm64){generate_arm64();return;}
     if(target_windows)bytes(&code,runtime_win_blob,sizeof(runtime_win_blob));else if(target_macos)bytes(&code,runtime_macos_blob,sizeof(runtime_macos_blob));else bytes(&code,runtime_blob,sizeof(runtime_blob));
     for(int i=0;i<all_functions.n;i++){Function *f=all_functions.v[i];f->label=new_label();if(f->ssa)f->ssa_label=new_label();if(f->callback){f->callback_label=new_label();if(callback_state_label<0)callback_state_label=new_label();}if(f->foreign)f->import_label=foreign_import(f,f->foreign_library[target_windows?1:0]);}
     for(int i=0;i<classes.n;i++){Class *c=classes.v[i];c->label=new_label();if(has_owned_fields(c)||!c->record)c->drop_label=new_label();}

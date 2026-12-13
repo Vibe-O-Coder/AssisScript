@@ -10,7 +10,11 @@ divisões e deslocamentos que podem falhar em execução, e compara a saída,
 o diagnóstico e o status do binário otimizado (SSA) com --no-opt (emissor
 de referência) e --no-ssa (emissor acumulador).
 
-Uso: python3 tests/test-ssa.py [--programas N] [--semente S]
+Uso: python3 tests/test-ssa.py [--programas N] [--semente S] [--alvo DESTINO] [--executor CMD]
+
+--alvo compila para outro destino (ex.: linux-arm64) e --executor roda os
+binários por um emulador (ex.: qemu-aarch64-static). Também por ambiente:
+ASSIS_SSA_TARGET e ASSIS_SSA_RUNNER.
 """
 import argparse, os, random, subprocess, sys, tempfile
 from pathlib import Path
@@ -461,7 +465,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--programas', type=int, default=int(os.environ.get('ASSIS_SSA_PROGRAMS', '120')))
     ap.add_argument('--semente', type=int, default=20261212)
+    ap.add_argument('--alvo', default=os.environ.get('ASSIS_SSA_TARGET', ''))
+    ap.add_argument('--executor', default=os.environ.get('ASSIS_SSA_RUNNER', ''))
     a = ap.parse_args()
+    target = ['--target', a.alvo] if a.alvo else []
+    runner = a.executor.split() if a.executor else []
     rng = random.Random(a.semente)
     checked = skipped = 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -473,12 +481,12 @@ def main():
             outputs = []
             for flags in ([], ['--no-ssa'], ['--no-opt']):
                 exe = tmp / f'p{i}{"".join(flags).replace("-", "_")}{EXE}'
-                code, out, err = run([str(ASSIS), 'build', '--legacy', str(path), '-o', str(exe)] + flags)
+                code, out, err = run([str(ASSIS), 'build', '--legacy', str(path), '-o', str(exe)] + target + flags)
                 if code:
                     outputs = None
                     break
                 try:
-                    outputs.append(run([str(exe)]))
+                    outputs.append(run(runner + [str(exe)]))
                 except subprocess.TimeoutExpired:
                     outputs.append(('timeout', b'', b''))
             if outputs is None:
