@@ -52,7 +52,7 @@ try {
         $stem = $sourceFile.FullName.Substring(0, $sourceFile.FullName.Length - 6)
         $binary = Join-Path $isolatedRoot 'programa.exe'
         $built = Run-Process -File $assis -Arguments @('build', $sourceFile.FullName, '-o', $binary)
-        Assert-True ($built.Code -eq 0) ($sourceFile.Name + ' nao compilou: ' + $built.Err)
+        Assert-True ($built.Code -eq 0) ($sourceFile.Name + ' nao compilou (status ' + $built.Code + ' = 0x' + ([uint32]($built.Code -band 0xFFFFFFFFL)).ToString('X8') + '): ' + $built.Err)
         $result = Run-Process -File $binary
         $expectedCode = [int]([IO.File]::ReadAllText($stem + '.status', $utf8).Trim())
         Assert-Code $result $expectedCode $sourceFile.Name
