@@ -6,7 +6,8 @@ if como valor, chamadas (incluindo recursão e funções pequenas inlinadas),
 e (metade dos programas) f64, i8/i32/u16/u64, byte, Array<int>/Array<f64>
 com índices que podem sair dos limites, classes com campos, métodos,
 herança e despacho virtual,
-divisões e deslocamentos que podem falhar em execução, e compara a saída,
+divisões e deslocamentos que podem falhar em execução, texto legado (text: len,
+índice que pode sair do limite, ==, !=), e compara a saída,
 o diagnóstico e o status do binário otimizado (SSA) com --no-opt (emissor
 de referência) e --no-ssa (emissor acumulador).
 
@@ -437,6 +438,10 @@ class GenMem:
             'fn run(borrow c: closure(int): int, x: int): int { return c(x) * 10 + 1; }',
             'fn qdeep(q: Q, k: int): Q { if (k <= 0) { return q; } val r: Q = qdeep(new Q(q.a + k, q.b * 0.5 + 1.0), k - 1); return new Q(r.a * 3 - k, r.b + f64(k)); }',
             'fn viaold(k: int): int { val t = "xyz"; own lf: Leaf = new Leaf(k); borrow s: slice<byte> = utf8("hello, world"); val q: Q = qstep(new Q(k, 1.5), k & 3); print(smid(s, k & 7, 3)); return ssum(smid(s, k & 7, 3)) + q.a + int(q.b) + len(t) + rsum(rdeep(k & 3, 2.0)) + qsum(half2(lf, k)) + ev(erec(emk(k, 2.5), 2)) + run(x => x + k, 2) + apply(twice, k); }',
+            'unsafe fn tcount(t: text, c: byte): int { let n: int = 0; let i: int = 0; while (i < len(t)) { if (t[i] == c) { n += 1; } i += 1; } return n; }',
+            'unsafe fn tpick(k: int): text { if (k % 3 == 0) { return "zero"; } if (k % 3 == 1) { return ""; } return "AssisScript"; }',
+            'unsafe fn tmix(k: int): int { val t: text = tpick(k); let r: int = len(t) * 100 + tcount(t, byte(115)); if (t == "zero") { r += 7; } if (t != tpick(k + 1)) { r += 1000; } if (k >= 0 && k < len(t)) { r += int(t[k]); } return r; }',
+            'unsafe fn tat(k: int, i: int): int { return int(tpick(k)[i]); }',
             'fn total(borrow v: Array<int>, k: int): int { let t: int = 0; let i: int = 0; while (i < len(v)) { t += v[i] * k; i += 1; } return t; }',
             'fn main(): int {',
             f'    own a: Array<int> = [{self.r.randint(0, 9)}, {self.r.randint(0, 9)}]; own d: Array<f64> = [0.5];',
@@ -448,7 +453,8 @@ class GenMem:
         for _ in range(self.r.randint(3, 9)):
             lines += self.statement(scope, 2, '    ')
         printed = [self.show(n, t) for n, t in scope][:6] or ['0']
-        lines += [f'    print({", ".join(printed)});', '    print(s, ssum(s), scount(s, byte(108), 0), qsum(qstep(new Q(3, 2.5), 4)), qsum(qdeep(new Q(1, 0.5), 5)), eat2(l, s), n.eat(s), viaold(5));', '    print(total(a, 1), len(d), n.v, int(n.f * 1000.0), int(n.w), call(l, 2));', '    return 0;', '}']
+        lines += [f'    print({", ".join(printed)});', '    print(s, ssum(s), scount(s, byte(108), 0), qsum(qstep(new Q(3, 2.5), 4)), qsum(qdeep(new Q(1, 0.5), 5)), eat2(l, s), n.eat(s), viaold(5));', '    print(total(a, 1), len(d), n.v, int(n.f * 1000.0), int(n.w), call(l, 2));',
+                  f'    unsafe {{ print(tmix({self.r.randint(-1, 13)}), tmix({self.r.randint(-1, 13)}), tpick({self.r.randint(0, 5)}), tat({self.r.randint(0, 5)}, {self.pick([0, 1, 3, 4, 10, 11])})); }}', '    return 0;', '}']
         return '\n'.join(lines) + '\n'
 
 
