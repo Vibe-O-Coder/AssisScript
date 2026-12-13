@@ -33,6 +33,8 @@ static bool ssa_arm64_supported(void){
     for(int i=0;i<S->values.n;i++){
         SsaValue *v=SV(i);if(v->dead||v->replaced>=0||(v->block>=0&&!SB(v->block)->reachable))continue;
         if(v->kind==SV_PRINT&&v->mode)return false;   /* assert message on stderr: x86_64 only */
+        if(ssa_f32(v->ty)||ssa_f32(v->aty))return false;   /* f32 as bits in a general register: x86_64 only */
+        if(v->kind==SV_ADDR&&v->type!=ST_REF&&v->type!=ST_STR)return false;   /* c_callback as an integer */
         switch(v->kind){
         case SV_CONST:case SV_PARAM:case SV_PHI:case SV_BIN:case SV_NEG:case SV_NOT:case SV_LNOT:case SV_STR:
         case SV_CAST:case SV_LOAD:case SV_STORE:case SV_NULLCHK:case SV_BOUNDCHK:case SV_DROP:case SV_ALLOC:case SV_RTALLOC:
