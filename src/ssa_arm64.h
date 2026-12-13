@@ -30,18 +30,21 @@ static void ssa_arm64_select(void){
 /* Every value kind and form this emitter knows. Anything else (a kind added
  * later for x86_64 only, say) keeps the function in the accumulator. */
 static bool ssa_arm64_supported(void){
-    /* Aggregates in registers (flat functions and calls, try_new) are x86_64 only. */
-    if(S->flat)return false;
     for(int i=0;i<S->values.n;i++){
         SsaValue *v=SV(i);if(v->dead||v->replaced>=0||(v->block>=0&&!SB(v->block)->reachable))continue;
-        if(v->flat||(v->kind==SV_ALLOC&&v->op))return false;
         if(v->kind==SV_PRINT&&v->mode)return false;   /* assert message on stderr: x86_64 only */
         switch(v->kind){
         case SV_CONST:case SV_PARAM:case SV_PHI:case SV_BIN:case SV_NEG:case SV_NOT:case SV_LNOT:case SV_STR:
-        case SV_CAST:case SV_LOAD:case SV_STORE:case SV_NULLCHK:case SV_BOUNDCHK:case SV_DROP:case SV_ALLOC:case SV_RTALLOC:break;
-        case SV_CALL:if(v->mode!=SC_DIRECT&&v->mode!=SC_VIRTUAL)return false;if(!v->callee||(v->nargs>6&&v->mode==SC_DIRECT&&v->callee->ssa))return false;break;
-        case SV_PRINT:for(int a=0;a<v->nargs;a++){int t=SV(v->args[a])->type;if(t!=ST_STR&&t!=ST_F64&&t!=ST_BOOL&&t!=ST_REF&&t!=ST_INT)return false;if(t==ST_STR&&SV(v->args[a])->kind!=SV_STR)return false;}break;
-        default:return false;   /* includes kinds added later (SV_ADDR, SV_PTRADD, SV_PART...) */
+        case SV_CAST:case SV_LOAD:case SV_STORE:case SV_NULLCHK:case SV_BOUNDCHK:case SV_DROP:case SV_ALLOC:case SV_RTALLOC:
+        case SV_ADDR:case SV_PTRADD:case SV_PART:case SV_BITS:break;
+        case SV_CALL:
+            if(v->mode<SC_DIRECT||v->mode>SC_INDIRECT||v->scale>8)return false;
+            if((v->mode==SC_DIRECT||v->mode==SC_VIRTUAL)&&!v->callee)return false;
+            if(v->flat&&!v->callee)return false;   /* flat closure / function pointer: x86_64 only */
+            if(v->mode==SC_DIRECT&&v->callee->ssa&&v->nargs>6)return false;
+            break;
+        case SV_PRINT:for(int a=0;a<v->nargs;a++){int t=SV(v->args[a])->type;if(t!=ST_STR&&t!=ST_F64&&t!=ST_BOOL&&t!=ST_REF&&t!=ST_INT)return false;}break;
+        default:return false;   /* kinds added later for x86_64 only */
         }
         if(v->type!=ST_INT&&v->type!=ST_BOOL&&v->type!=ST_VOID&&v->type!=ST_STR&&v->type!=ST_F64&&v->type!=ST_REF)return false;
     }
@@ -274,9 +277,77 @@ static void y_binary(int id){
     }
     y_norm(v->ty,w);y_put(id,w);
 }
+/* Registers of the scalars of an aggregate result (register ABI): x0-x3 are
+ * scratch, x10-x13 only hold values that no return or call keeps alive. */
+static const int y_ret_regs[8]={0,1,2,3,10,11,12,13};
+static int y_last_call=-1;
+static int y_round16(int size){return (size+15)&~15;}
+/* After a register ABI call: the result scalars to their parts. Up to four
+ * come in scratch registers; with more, every source is saved first (a part
+ * may live in x10-x13). */
+static void y_take_results(int id,int n){
+    if(n<=4){for(int k=0;k<n;k++){int part=id+1+k;if(ssa_needs_location(SV(part)))y_put(part,y_ret_regs[k]);}return;}
+    for(int k=0;k<n;k++)a_push(y_ret_regs[k]);
+    for(int k=n-1;k>=0;k--){a_pop(0);int part=id+1+k;if(ssa_needs_location(SV(part)))y_put(part,0);}
+}
+/* Return: scalar 0 in x0, the others of an aggregate in y_ret_regs. */
+static void y_return(SsaBlock *b){
+    int n=0;while(n<7&&b->xret[n]>=0)n++;
+    if(n==0){if(b->ret>=0)y_get(0,b->ret);else a_imm(0,0);return;}
+    if(n<4){y_get(0,b->ret);for(int k=0;k<n;k++)y_get(y_ret_regs[k+1],b->xret[k]);return;}
+    y_get(0,b->ret);a_push(0);for(int k=0;k<n;k++){y_get(0,b->xret[k]);a_push(0);}
+    for(int k=n;k>=0;k--)a_pop(y_ret_regs[k]);
+}
+/* A flat call through the stack ABI (accumulator callee, vtable): each
+ * aggregate goes in a temporary above the arguments, passed by address, and
+ * an aggregate result comes back through a hidden pointer pushed first. */
+static void y_flat_stack_call(SsaValue *v,int id){
+    Function *callee=v->callee;int receiver=callee->owner?1:0,nlog=callee->params.n+receiver;
+    int *temp=mem((size_t)(nlog?nlog:1)*sizeof(int)),total=0,result_at=-1;
+    for(int i=0;i<nlog;i++){
+        temp[i]=-1;if(i<receiver)continue;Type t=((Var*)callee->params.v[i-receiver])->ty;
+        if(ssa_agg(t)){temp[i]=total;total+=ssa_round8(value_size(t));}
+    }
+    bool agg_result=ssa_agg(callee->result);if(agg_result){result_at=total;total+=ssa_round8(value_size(callee->result));}
+    total=y_round16(total);
+    if(total)a_add(31,31,-(int64_t)total);
+    for(int i=0,at=0;i<nlog;i++){
+        if(temp[i]<0){at++;continue;}
+        Type t=((Var*)callee->params.v[i-receiver])->ty;SsaLayout L;ssa_layout(t,&L);int size=ssa_round8(value_size(t));
+        a_add(3,31,temp[i]);
+        for(int o=0;o<size;o+=8)a_mem(false,31,3,o,8);
+        for(int k=0;k<L.n;k++,at++){
+            int x=v->args[at];
+            if(SV(x)->type==ST_F64){int d=y_dreg_of(x,0);y_access(true,L.ty[k],true,d,3,-1,1,L.offset[k]);}
+            else y_access(true,L.ty[k],false,y_reg_of(x,0),3,-1,1,L.offset[k]);
+        }
+    }
+    int pushed=0;
+    if(agg_result){a_add(0,31,result_at);a_push(0);pushed++;}
+    for(int i=0,at=0;i<nlog;i++){
+        if(temp[i]<0){y_get(0,v->args[at++]);a_push(0);pushed++;continue;}
+        SsaLayout L;ssa_layout(((Var*)callee->params.v[i-receiver])->ty,&L);at+=L.n;
+        a_add(0,31,temp[i]+16*pushed);a_push(0);pushed++;
+    }
+    if(v->mode){a_mem(true,0,31,(nlog-1)*16,8);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->op*8);a_mem(true,0,2,0,8);a_rr(0x8b000000u,0,0,2);a_ins(0xd63f0000);}
+    else a_call(callee->label);
+    a_clean(pushed);
+    if(agg_result){
+        /* x0 = the hidden pointer: each scalar straight to its part. */
+        SsaLayout R;ssa_layout(callee->result,&R);a_mov(3,0);
+        for(int k=0;k<R.n;k++){
+            int part=id+1+k;if(!ssa_needs_location(SV(part)))continue;
+            if(SV(part)->type==ST_F64){int w=SV(part)->reg>=0?SV(part)->reg:0;y_access(false,R.ty[k],true,w,3,-1,1,R.offset[k]);y_dput(part,w);}
+            else{y_access(false,R.ty[k],false,0,3,-1,1,R.offset[k]);y_put(part,0);}
+        }
+    }
+    if(total)a_add(31,31,total);
+    free(temp);
+}
 static void y_call(int id){
     SsaValue *v=SV(id);Function *callee=v->callee;int n=v->nargs;
-    if(!v->mode&&callee->ssa){
+    if(v->flat&&(v->mode||!callee->ssa)){y_flat_stack_call(v,id);if(v->type!=ST_VOID)y_put(id,0);return;}
+    if(v->mode==SC_DIRECT&&callee->ssa){
         SsaMove *moves=mem((size_t)(n?n:1)*sizeof(*moves));int m=0;
         for(int i=0;i<n;i++)if(SV(v->args[i])->type!=ST_F64){moves[m].dst_reg=ssa_arg_regs[i];moves[m].dst_slot=-1;moves[m].src=v->args[i];moves[m].src_reg=-1;m++;}
         y_parallel(moves,m,false);free(moves);
@@ -284,26 +355,71 @@ static void y_call(int id){
         a_call(callee->ssa_label);
     }else{
         for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
-        if(v->mode){
+        if(v->mode==SC_INDIRECT){a_mem(true,0,31,(n-1)*16,8);a_ins(0xd63f0000);}
+        else if(v->mode){
             a_mem(true,0,31,(n-1)*16,8);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->op*8);a_mem(true,0,2,0,8);a_rr(0x8b000000u,0,0,2);a_ins(0xd63f0000);
         }else a_call(callee->label);
         a_clean(n);
     }
+    if(v->scale){y_take_results(id,v->scale);return;}
     if(v->type!=ST_VOID)y_put(id,0);
 }
+/* Stack ABI entry of a flat function: an aggregate argument is the address
+ * of the caller's copy; an aggregate result goes through the hidden pointer
+ * pushed before the arguments, which is also returned in x0. */
+static void y_flat_entry(Function *f){
+    int receiver=f->owner?1:0,nlog=f->params.n+receiver,at=0;
+    for(int i=0;i<nlog;i++){
+        int off=16*(nlog-1-i);Type t=i<receiver?type_i64:((Var*)f->params.v[i-receiver])->ty;
+        if(i<receiver||!ssa_agg(t)){a_mem(true,ssa_arg_regs[at++],31,off,8);continue;}
+        SsaLayout L;ssa_layout(t,&L);a_mem(true,0,31,off,8);
+        for(int k=0;k<L.n;k++)y_access(false,ssa_bits_type(L.ty[k]),false,ssa_arg_regs[at++],0,-1,1,L.offset[k]);
+    }
+    if(!ssa_agg(f->result))return;
+    SsaLayout R;ssa_layout(f->result,&R);int size=ssa_round8(value_size(f->result));
+    a_ins(0xa9bf7bfd);a_mov(29,31);a_call(f->ssa_label);
+    a_mem(true,15,29,16+16*nlog,8);
+    for(int o=0;o<size;o+=8)a_mem(false,31,15,o,8);
+    for(int k=0;k<R.n;k++)y_access(true,ssa_bits_type(R.ty[k]),false,y_ret_regs[k],15,-1,1,R.offset[k]);
+    a_mov(0,15);a_mov(31,29);a_ins(0xa8c17bfd);a_ins(0xd65f03c0);
+}
 static void y_print(SsaValue *v){
-    int n=v->nargs;for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
-    for(int i=0;i<n;i++){
+    int n=v->nargs,count=v->flat?(int)v->imm:n;for(int i=0;i<n;i++){y_get(0,v->args[i]);a_push(0);}
+    for(int i=0,at=0;i<count;i++){
         if(i&&v->op!=T_WRITE){a_imm(0,32);a_imm(1,1);a_rt(RT_print_char);}
-        int type=SV(v->args[i])->type;Type t=v->tys[i];a_mem(true,0,31,(n-1-i)*16,8);a_imm(1,1);
+        Type t=v->tys[i];
+        if(slice_type(t)){a_mem(true,1,31,(n-1-at)*16,8);a_mem(true,2,31,(n-2-at)*16,8);a_imm(0,1);a_rt(RT_write);at+=2;continue;}
+        int type=SV(v->args[at])->type;a_mem(true,0,31,(n-1-at)*16,8);a_imm(1,1);at++;
         a_rt(type==ST_STR?RT_print_str:type==ST_F64?RT_print_float:type==ST_BOOL?RT_print_bool:type==ST_REF?RT_print_ptr:ssa_unsigned(t)?RT_print_uint:RT_print_int);
     }
     a_clean(n);if(v->op!=T_WRITE){a_imm(0,10);a_imm(1,1);a_rt(RT_print_char);}
 }
 static void y_value(int id){
     SsaValue *v=SV(id);
+    if(v->kind!=SV_PART)y_last_call=v->kind==SV_CALL?id:-1;
     switch(v->kind){
     case SV_PARAM:case SV_PHI:case SV_CONST:case SV_STR:return;
+    case SV_ADDR:{
+        if(!ssa_needs_location(v))return;int w=v->reg>=0?v->reg:0;
+        a_address(w,v->callee?(v->op?v->callee->callback_label:v->callee->label):string_label(v->text,v->length));y_put(id,w);return;
+    }
+    case SV_PTRADD:{
+        if(!ssa_needs_location(v))return;
+        int base=y_reg_of(v->a,1),w=v->reg>=0?v->reg:0;uint64_t k;
+        if(ssa_is_const(v->b,&k)){int64_t d=(int64_t)k*v->scale;if(d>-4096&&d<4096)a_add(w,base,d);else{a_imm(2,(uint64_t)d);a_rr(0x8b000000u,w,base,2);}}
+        else{
+            int index=y_reg_of(v->b,2),sh=ssa_log2(v->scale);
+            if(sh>=0)a_ins(0x8b000000u|((unsigned)sh<<10)|((unsigned)index<<16)|((unsigned)base<<5)|(unsigned)w);
+            else{a_imm(3,(uint64_t)v->scale);a_ins(0x9b000000u|(3u<<16)|((unsigned)base<<10)|((unsigned)index<<5)|(unsigned)w);}
+        }
+        y_put(id,w);return;
+    }
+    case SV_BITS:{
+        if(!ssa_needs_location(v))return;
+        if(v->type==ST_F64){int w=v->reg>=0?v->reg:0;y_get(1,v->a);y_fmov_dx(w,1);y_dput(id,w);return;}
+        int w=v->reg>=0?v->reg:0;y_get(w,v->a);y_put(id,w);return;
+    }
+    case SV_PART:if(y_last_call!=v->op)fatal("SSA: parte de resultado longe da chamada");return;   /* written by its call */
     case SV_NEG:case SV_NOT:case SV_LNOT:{
         if(!ssa_needs_location(v))return;
         if(v->type==ST_F64){int w=v->reg>=0?v->reg:0,a=y_dreg_of(v->a,0);a_ins(0x1e614000u|((unsigned)a<<5)|(unsigned)w);y_dput(id,w);return;}
@@ -341,12 +457,14 @@ static void y_value(int id){
     case SV_DROP:y_get(0,v->a);a_release(v->ty);return;
     case SV_ALLOC:{
         BackendValue *c=v->bv;
-        a_imm(0,(uint64_t)c->layout->size);a_site(1,v->site);a_rt(RT_alloc);
+        a_imm(0,(uint64_t)c->layout->size);a_site(1,v->site);a_rt(v->op?RT_try_alloc:RT_alloc);
+        int refused=-1;if(v->op){refused=new_label();y_cbz(0,refused);}
         if(c->tagged){a_imm(1,(uint64_t)c->offset);a_mem(false,1,0,0,8);}
         else{
             a_address(1,c->layout->label);a_mem(false,1,0,0,8);
             for(int i=0;i<c->fields.n;i++){Field *f=c->fields.v[i];if(equal_type(f->ty,type_str)){a_address(1,string_label("",0));a_mem(false,1,0,f->offset,8);}}
         }
+        if(refused>=0)mark(refused,&code);
         y_put(id,0);return;
     }
     case SV_RTALLOC:{
@@ -367,7 +485,8 @@ static void ssa_emit_arm64(Function *f){
     S=f->ssa;y_ntraps=0;
     unsigned bytes=ssa_frame_bytes();
     /* Stack ABI entry: arguments pushed left to right, 16 bytes each. */
-    for(int i=0;i<S->nparams;i++)a_mem(true,ssa_arg_regs[i],31,16*(S->nparams-1-i),8);
+    if(S->flat)y_flat_entry(f);
+    else for(int i=0;i<S->nparams;i++)a_mem(true,ssa_arg_regs[i],31,16*(S->nparams-1-i),8);
     mark(f->ssa_label,&code);
     a_ins(0xa9bf7bfd);a_mov(29,31);
     a_mov(0,31);a_add(0,0,-(int64_t)bytes);a_mem(true,1,27,104,8);a_cmp(0,1);y_bcond(3,y_trap(11,f->t));
@@ -398,11 +517,11 @@ static void ssa_emit_arm64(Function *f){
             if(target!=next)a_branch(t->label);break;
         }
         case SJ_BRANCH:y_condition_branch(b,next);break;
-        case SJ_RET:if(b->ret>=0)y_get(0,b->ret);else a_imm(0,0);y_epilogue();break;
-        case SJ_TRAP:a_panic(b->reason,b->site);break;
+        case SJ_RET:y_return(b);y_epilogue();break;
+        case SJ_TRAP:a_panic(b->reason,b->site?b->site:f->t);break;
         default:fatal("SSA: bloco sem terminador");
         }
     }
-    for(int i=0;i<y_ntraps;i++){mark(y_traps[i].label,&code);a_panic(y_traps[i].reason,y_traps[i].site);}
+    for(int i=0;i<y_ntraps;i++){mark(y_traps[i].label,&code);a_panic(y_traps[i].reason,y_traps[i].site?y_traps[i].site:f->t);}
     y_ntraps=0;S=NULL;
 }
