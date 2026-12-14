@@ -51,6 +51,48 @@ public pure fn coefficients(frequency:int,damping:int):Matrix{
 }
 // END SSC COEFFICIENTS
 
+// BEGIN SSC GENERATOR
+// Canonical integer generator `ssc-gen-q28-v2` (SSC 0.2). Mirrored bit for bit by
+// tools/ssc_generator.py. Internal values are Q28 and every product stays below 2^63
+// for frequency 0.5..10 Hz and dampingRatio 0.1..4 (both Q16).
+// With wdt = omega/120 and a = zeta*wdt, u = wdt^2*(zeta^2-1):
+//   c = cos(sqrt(-u)) or cosh(sqrt(u)) = sum u^n/(2n)!,  q = sin(b)/b or sinh(b)/b = sum u^n/(2n+1)!,
+//   m11 = e(c+aq), m12 = e q/120, m21 = -120 wdt^2 e q, m22 = e(c-aq), e = exp(-a).
+// The same formulas cover under-, critically and over-damped springs.
+pure fn q28_mul(a:int,b:int):int{return (a*b+134217728)>>28;}
+pure fn q28_div(t:int,d:int):int{if(t>=0){return (t+d/2)/d;}return -((-t+d/2)/d);}
+pure fn q28_out(v:int):int{if(v>=0){return (v+2048)>>12;}return -((-v+2048)>>12);}
+/// Matrix for any frequency in 0.5..10 Hz and dampingRatio in 0.1..4 (Q16). Code 402 outside.
+public safe fn generate(frequency:int,damping:int):Matrix{
+    if(frequency<32768 || frequency>655360 || damping<6554 || damping>262144){return new Matrix(402,0,0,0,0);}
+    val one:int=268435456;
+    // 921124707295 = round(2*pi/120 * 2^44).
+    val wdt:int=(frequency*921124707295+2147483648)>>32;
+    val zeta2:int=(damping*damping+8)>>4;
+    val w2:int=q28_mul(wdt,wdt);val u:int=q28_mul(w2,zeta2-one);val a:int=(damping*wdt+32768)>>16;
+    let e:int=one;let t:int=one;let n:int=1;
+    while(true){t=q28_div(q28_mul(t,-a),n);if(t==0){break;}e+=t;n++;}
+    let c:int=one;t=one;n=1;
+    while(true){t=q28_div(q28_mul(t,u),(2*n-1)*(2*n));if(t==0){break;}c+=t;n++;}
+    let q:int=one;t=one;n=1;
+    while(true){t=q28_div(q28_mul(t,u),(2*n)*(2*n+1));if(t==0){break;}q+=t;n++;}
+    val aq:int=q28_mul(a,q);val eq:int=q28_mul(e,q);
+    return new Matrix(0,q28_out(q28_mul(e,c+aq)),q28_out(q28_div(eq,120)),q28_out(-q28_mul(w2,eq)*120),q28_out(q28_mul(e,c-aq)));
+}
+/// SSC 0.2 profile: the frozen v1 matrix on the 42-point grid, the generator elsewhere.
+public safe fn matrix(frequency:int,damping:int):Matrix{
+    val frozen:Matrix=coefficients(frequency,damping);if(frozen.code==0){return frozen;}return generate(frequency,damping);
+}
+// END SSC GENERATOR
+
+/// Channels (axes): 1 offsetX, 2 offsetY, 3 scale, 4 rotate (degrees), 5 opacity. FS style ids 14, 15, 27, 28, 29.
+public pure fn style_property(axis:int):int{
+    if(axis==1){return 14;}if(axis==2){return 15;}if(axis==3){return 27;}if(axis==4){return 28;}if(axis==5){return 29;}return 0;
+}
+/// Rest thresholds in Q16: |x| below the first and |v| below the second for three steps.
+pure fn rest_position(axis:int):int{if(axis==3){return 16;}if(axis==5){return 64;}return 1024;}
+pure fn rest_speed(axis:int):int{if(axis==3 || axis==5){return 512;}return 32768;}
+
 /// Checked int64 product with Q16 scaling. Physical velocity is wider than Q32.
 public pure fn product(a:int,b:int):fluxstyle::Number{
     if(a==0 || b==0){return new fluxstyle::Number(0,0);}
@@ -61,10 +103,11 @@ public pure fn product(a:int,b:int):fluxstyle::Number{
 }
 final class Channel{
     private let matrix:Matrix;private let target:int;private let position:int;private let velocity:int;
-    private let calm:int;private let resting:bool;private let active:bool;
-    fn init(borrow mut self,frequency:int,damping:int,target:int):void{
-        self.matrix=coefficients(frequency,damping);
-        if(self.matrix.code!=0 || !fluxstyle::in_range(target)){return;}
+    private let calm:int;private let resting:bool;private let active:bool;private let still:int;private let slow:int;
+    fn init(borrow mut self,axis:int,frequency:int,damping:int,target:int):void{
+        self.matrix=matrix(frequency,damping);
+        if(self.matrix.code!=0 || !fluxstyle::in_range(target) || style_property(axis)==0){return;}
+        self.still=rest_position(axis);self.slow=rest_speed(axis);
         self.target=target;self.position=target;self.resting=true;self.active=true;
     }
     fn is_open(borrow self):bool{return self.active;}
@@ -99,57 +142,93 @@ final class Channel{
         val position:int=self.target+relative;
         if(!fluxstyle::in_range(position)){self.snap();return 401;}
         self.position=position;self.velocity=velocity;
-        if(relative> -1024 && relative<1024 && velocity> -32768 && velocity<32768){self.calm++;}else{self.calm=0;}
+        if(relative> -self.still && relative<self.still && velocity> -self.slow && velocity<self.slow){self.calm++;}else{self.calm=0;}
         if(self.calm>=3){self.snap();}return 0;
     }
 }
 
-/// One node, up to two channels. Aggregate page/channel quota belongs to the host.
+/// One node, up to five channels (one per axis). Aggregate page/channel quota belongs to the host.
 public final class Motion{
-    private own x:Channel;private own y:Channel;private let bound:doctree::NodeId;
+    private own x:Channel;private own y:Channel;private own s:Channel;private own r:Channel;private own o:Channel;
+    private let bound:doctree::NodeId;
     private let revision:int;private let mask:int;private let code:int;private let remainder:int;
     private let tab_paused:bool;private let node_hidden:bool;private let protected:bool;private let active:bool;
-    fn init(borrow mut self,node:doctree::NodeId,version:int,mask:int,fx:int,dx:int,fy:int,dy:int,tx:int,ty:int,status:int):void{
+    /// Created by Program.attach, which then adds one channel per bound axis with `add`.
+    fn init(borrow mut self,node:doctree::NodeId,version:int,mask:int,status:int):void{
         self.code=status;if(status!=0){return;}
-        if(version<=0 || doctree::absent(node) || mask<0 || mask>3){self.code=403;return;}
-        if((mask&1)!=0){self.x=try_new Channel(fx,dx,tx);if(self.x==null || !self.x.is_open()){self.code=403;return;}}
-        if((mask&2)!=0){self.y=try_new Channel(fy,dy,ty);if(self.y==null || !self.y.is_open()){self.code=403;return;}}
+        if(version<=0 || doctree::absent(node) || mask<0 || mask>31){self.code=403;return;}
         self.bound=node;self.revision=version;self.mask=mask;self.active=true;
-        if(((mask&1)!=0 && (tx< -268435456 || tx>268435456)) || ((mask&2)!=0 && (ty< -268435456 || ty>268435456))){self.code=401;}
+    }
+    fn add(borrow mut self,axis:int,frequency:int,damping:int,target:int):void{
+        if(!self.active || axis<1 || axis>5 || (self.mask&(1<<(axis-1)))==0){return;}
+        own channel:Channel=try_new Channel(axis,frequency,damping,target);
+        if(channel==null || !channel.is_open()){self.code=403;self.close();return;}
+        if(target< -268435456 || target>268435456){self.code=401;}
+        if(axis==1){self.x=move(channel);}else if(axis==2){self.y=move(channel);}else if(axis==3){self.s=move(channel);}
+        else if(axis==4){self.r=move(channel);}else{self.o=move(channel);}
     }
     fn is_open(borrow self):bool{return self.active;}
     fn status(borrow self):int{return self.code;}
     fn version(borrow self):int{return self.revision;}
-    fn channels(borrow self):int{if(!self.active){return 0;}return int(self.x!=null)+int(self.y!=null);}
+    fn axes(borrow self):int{if(!self.active){return 0;}return self.mask;}
+    fn channels(borrow self):int{if(!self.active){return 0;}return int(self.x!=null)+int(self.y!=null)+int(self.s!=null)+int(self.r!=null)+int(self.o!=null);}
+    private fn snap_all(borrow mut self):void{
+        if(self.x!=null){self.x.snap();}if(self.y!=null){self.y.snap();}if(self.s!=null){self.s.snap();}
+        if(self.r!=null){self.r.snap();}if(self.o!=null){self.o.snap();}
+    }
+    private fn freeze_all(borrow mut self):void{
+        if(self.x!=null){self.x.freeze();}if(self.y!=null){self.y.freeze();}if(self.s!=null){self.s.freeze();}
+        if(self.r!=null){self.r.freeze();}if(self.o!=null){self.o.freeze();}
+    }
+    private fn step_all(borrow mut self):void{
+        if(self.x!=null){val c:int=self.x.step();if(c!=0){self.code=c;}}if(self.y!=null){val c:int=self.y.step();if(c!=0){self.code=c;}}
+        if(self.s!=null){val c:int=self.s.step();if(c!=0){self.code=c;}}if(self.r!=null){val c:int=self.r.step();if(c!=0){self.code=c;}}
+        if(self.o!=null){val c:int=self.o.step();if(c!=0){self.code=c;}}
+    }
     /// Trusted coordinator: preserve dynamics when rebuilding the same binding.
     /// A different identity/channel profile starts at its own current target.
     fn inherit(borrow mut self,borrow previous:Motion):bool{
         if(!self.active || !previous.active || self.mask!=previous.mask || self.revision<previous.revision ||
            self.bound.instance!=previous.bound.instance || self.bound.slot!=previous.bound.slot ||
            self.bound.generation!=previous.bound.generation){return false;}
-        // Compare both axes before changing either channel.
-        if(self.x!=null && !self.x.compatible(previous.x)){return false;}
-        if(self.y!=null && !self.y.compatible(previous.y)){return false;}
+        // Compare every axis before changing any channel.
+        if(self.x!=null && !self.x.compatible(previous.x)){return false;}if(self.y!=null && !self.y.compatible(previous.y)){return false;}
+        if(self.s!=null && !self.s.compatible(previous.s)){return false;}if(self.r!=null && !self.r.compatible(previous.r)){return false;}
+        if(self.o!=null && !self.o.compatible(previous.o)){return false;}
         if(self.x!=null){self.x.inherit(previous.x);}if(self.y!=null){self.y.inherit(previous.y);}
+        if(self.s!=null){self.s.inherit(previous.s);}if(self.r!=null){self.r.inherit(previous.r);}
+        if(self.o!=null){self.o.inherit(previous.o);}
         self.remainder=previous.remainder;self.tab_paused=previous.tab_paused;
         self.node_hidden=previous.node_hidden;self.protected=previous.protected;return true;
     }
     fn at(borrow self,axis:int):fluxstyle::Number{
         if(!self.active){return new fluxstyle::Number(403,0);}
         if(axis==1 && self.x!=null){return new fluxstyle::Number(0,self.x.value());}
-        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.value());}return new fluxstyle::Number(302,0);
+        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.value());}
+        if(axis==3 && self.s!=null){return new fluxstyle::Number(0,self.s.value());}
+        if(axis==4 && self.r!=null){return new fluxstyle::Number(0,self.r.value());}
+        if(axis==5 && self.o!=null){return new fluxstyle::Number(0,self.o.value());}
+        return new fluxstyle::Number(302,0);
     }
     fn speed(borrow self,axis:int):fluxstyle::Number{
         if(!self.active){return new fluxstyle::Number(403,0);}
         if(axis==1 && self.x!=null){return new fluxstyle::Number(0,self.x.speed());}
-        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.speed());}return new fluxstyle::Number(302,0);
+        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.speed());}
+        if(axis==3 && self.s!=null){return new fluxstyle::Number(0,self.s.speed());}
+        if(axis==4 && self.r!=null){return new fluxstyle::Number(0,self.r.speed());}
+        if(axis==5 && self.o!=null){return new fluxstyle::Number(0,self.o.speed());}
+        return new fluxstyle::Number(302,0);
     }
-    fn asleep(borrow self):bool{return self.active && (self.x==null || self.x.asleep()) && (self.y==null || self.y.asleep());}
+    fn asleep(borrow self):bool{
+        return self.active && (self.x==null || self.x.asleep()) && (self.y==null || self.y.asleep()) && (self.s==null || self.s.asleep()) &&
+            (self.r==null || self.r.asleep()) && (self.o==null || self.o.asleep());
+    }
     /// Whether another timer sample can advance dynamics. Protected/hidden and
     /// paused states keep no scheduling debt and do not request busy redraws.
     fn moving(borrow self):bool{return self.active && !self.tab_paused && !self.node_hidden && !self.protected && !self.asleep();}
     fn close(borrow mut self):void{
         self.active=false;self.remainder=0;own x:Channel=move(self.x);own y:Channel=move(self.y);
+        own s:Channel=move(self.s);own r:Channel=move(self.r);own o:Channel=move(self.o);
     }
     private fn live(borrow self,borrow document:documents::Document):bool{
         return self.active && document.is_open() && document.nodes().contains(self.bound);
@@ -158,36 +237,39 @@ public final class Motion{
         if(!self.live(document)){self.close();return 403;}
         val node:doctree::NodeId=style.node();
         if(node.instance!=self.bound.instance || node.slot!=self.bound.slot || node.generation!=self.bound.generation || style.version()<=self.revision){return 403;}
-        if(((self.mask&1)!=0 && !style.has(14)) || ((self.mask&2)!=0 && !style.has(15))){return 302;}
-        if(((self.mask&1)!=0 && !fluxstyle::in_range(style.value(14))) || ((self.mask&2)!=0 && !fluxstyle::in_range(style.value(15)))){return 401;}
+        for(let axis:int=1;axis<=5;axis++){if((self.mask&(1<<(axis-1)))==0){continue;}
+            if(!style.has(style_property(axis))){return 302;}if(!fluxstyle::in_range(style.value(style_property(axis)))){return 401;}}
         let status:int=0;
-        if(self.x!=null){val r:int=self.x.retarget(style.value(14));if(r!=0){status=r;}}
-        if(self.y!=null){val r:int=self.y.retarget(style.value(15));if(r!=0){status=r;}}
+        if(self.x!=null){val c:int=self.x.retarget(style.value(14));if(c!=0){status=c;}}
+        if(self.y!=null){val c:int=self.y.retarget(style.value(15));if(c!=0){status=c;}}
+        if(self.s!=null){val c:int=self.s.retarget(style.value(27));if(c!=0){status=c;}}
+        if(self.r!=null){val c:int=self.r.retarget(style.value(28));if(c!=0){status=c;}}
+        if(self.o!=null){val c:int=self.o.retarget(style.value(29));if(c!=0){status=c;}}
         self.revision=style.version();self.code=status;return status;
     }
     fn advance(borrow mut self,borrow document:documents::Document,elapsed_ms:int,tab_visible:bool,node_visible:bool,protected:bool,reduced:bool):int{
         if(!self.live(document)){self.close();return 403;}
         if(elapsed_ms<0 || elapsed_ms>60000){self.remainder=0;self.code=401;return 401;}
         self.code=0;
-        if(reduced){if(self.x!=null){self.x.snap();}if(self.y!=null){self.y.snap();}self.remainder=0;}
+        if(reduced){self.snap_all();self.remainder=0;}
         if(!node_visible){self.node_hidden=true;self.remainder=0;return 0;}
-        if(self.node_hidden){self.node_hidden=false;if(self.x!=null){self.x.snap();}if(self.y!=null){self.y.snap();}self.remainder=0;return 0;}
+        if(self.node_hidden){self.node_hidden=false;self.snap_all();self.remainder=0;return 0;}
         if(!tab_visible){self.tab_paused=true;self.remainder=0;return 0;}
         if(self.tab_paused){self.tab_paused=false;self.remainder=0;return 0;}
-        if(protected){self.protected=true;if(self.x!=null){self.x.freeze();}if(self.y!=null){self.y.freeze();}self.remainder=0;return 0;}
+        if(protected){self.protected=true;self.freeze_all();self.remainder=0;return 0;}
         if(self.protected){self.protected=false;self.remainder=0;return 0;}
         if(reduced){return 0;}
         val total:int=self.remainder+elapsed_ms*120;let due:int=total/1000;self.remainder=total%1000;if(due>8){due=8;}
-        for(let i:int=0;i<due;i++){
-            if(self.x!=null){val r:int=self.x.step();if(r!=0){self.code=r;}}
-            if(self.y!=null){val r:int=self.y.step();if(r!=0){self.code=r;}}
-        }return self.code;
+        for(let i:int=0;i<due;i++){self.step_all();}
+        return self.code;
     }
 }
 
-/// Finite-profile SSC grammar and static/binding checks; no runtime coefficient generation.
+/// SSC grammar and static/binding checks. SSC 0.1 uses the finite 42-matrix profile;
+/// `ssc 0.2;` adds presets, scale/rotate/opacity channels and the integer generator.
 public final class Program{
-    private own source:*byte;private own motions:*int;private own channels:*int;private own bindings:*int;
+    private own source:*byte;private own motions:*int;private own channels:*int;private own bindings:*int;private own presets:*int;
+    private let preset_count:int;private let v2:bool;
     private let length:int;private let cursor:int;private let begin:int;private let end:int;private let token:int;
     private let value:int;private let unit:int;private let motion_count:int;private let channel_count:int;private let binding_count:int;
     private let code:int;private let first:int;private let last:int;private let work:int;private let active:bool;
@@ -238,46 +320,101 @@ public final class Program{
     private fn expect_word(borrow mut self,borrow value:slice<byte>):void{if(self.code!=0){return;}if(!self.word(value)){self.fail(101,self.begin,self.end);return;}self.next();}
     private fn axis(borrow mut self):int{
         let axis:int=0;if(self.word(utf8("offsetX"))){axis=1;}if(self.word(utf8("offsetY"))){axis=2;}
+        if(self.v2){if(self.word(utf8("scale"))){axis=3;}if(self.word(utf8("rotate"))){axis=4;}if(self.word(utf8("opacity"))){axis=5;}}
         if(axis==0){self.fail(203,self.begin,self.end);return 0;}self.next();return axis;
     }
+    /// Built-in presets (SSC 0.2): gentle 2Hz/1, snappy 6Hz/0.9, bouncy 4Hz/0.4, slow 1Hz/1. 0 when unknown.
+    private fn builtin(borrow self,start:int,end:int):int{
+        if(self.eq(start,end,utf8("gentle"))){return 1;}if(self.eq(start,end,utf8("snappy"))){return 2;}
+        if(self.eq(start,end,utf8("bouncy"))){return 3;}if(self.eq(start,end,utf8("slow"))){return 4;}return 0;
+    }
+    private fn reserved(borrow self,start:int,end:int):bool{
+        return self.eq(start,end,utf8("motion")) || self.eq(start,end,utf8("bind")) || self.eq(start,end,utf8("to")) ||
+            (self.v2 && (self.eq(start,end,utf8("preset")) || self.eq(start,end,utf8("ssc")) || self.builtin(start,end)!=0));
+    }
+    /// Literal frequency (kind 2, Hz) or dampingRatio (kind 3, number) at the current token.
+    private fn setting(borrow mut self,kind:int):int{
+        let negative:bool=false;if(self.token==45){negative=true;self.next();}
+        if(self.token!=2){self.fail(204,self.begin,self.end);return 0;}
+        if((kind==2 && self.unit!=5) || (kind==3 && self.unit!=2)){self.fail(204,self.begin,self.end);return 0;}
+        let value:int=self.value;if(negative){value= -value;}self.next();return value;
+    }
+    /// Channel records (8 ints): motion, axis, frequency, damping, start, end, preset span (-1 without preset).
     private fn channel(borrow mut self,motion:int):void{
         val start:int=self.begin;self.next();self.expect(40);let args:int=0;let axis:int=0;let frequency:int=0;let damping:int=0;
-        for(let i:int=0;i<3 && self.code==0;i++){
+        let preset_start:int= -1;let preset_end:int= -1;
+        for(let i:int=0;i<4 && self.code==0;i++){
             let kind:int=0;if(self.word(utf8("target"))){kind=1;}if(self.word(utf8("frequency"))){kind=2;}if(self.word(utf8("dampingRatio"))){kind=3;}
+            if(self.v2 && self.word(utf8("preset"))){kind=4;}
             if(kind==0 || (args&(1<<kind))!=0){self.fail(201,self.begin,self.end);return;}args|=1<<kind;
             self.next();self.expect(58);
             if(kind==1){self.expect_word(utf8("fs"));self.expect(46);self.expect_word(utf8("target"));self.expect(46);axis=self.axis();}
-            else{let negative:bool=false;if(self.token==45){negative=true;self.next();}
-                if(self.token!=2){self.fail(204,self.begin,self.end);return;}
-                if((kind==2 && self.unit!=5) || (kind==3 && self.unit!=2)){self.fail(204,self.begin,self.end);return;}
-                let value:int=self.value;if(negative){value= -value;}
-                if(kind==2){frequency=value;}else{damping=value;}self.next();}
-            if(i<2){if(self.token!=44){self.fail(201,self.begin,self.end);return;}self.next();}
+            else if(kind==4){if(self.token!=1){self.fail(101,self.begin,self.end);return;}preset_start=self.begin;preset_end=self.end;self.next();}
+            else if(kind==2){frequency=self.setting(2);}else{damping=self.setting(3);}
+            if(self.code!=0){return;}if(self.token!=44){break;}self.next();
         }
-        if(args!=14 || self.token==44){self.fail(201,start,self.end);return;}self.expect(41);self.expect(200);self.expect_word(utf8("presentation"));self.expect(46);
-        val output:int=self.axis();if(axis!=output){self.fail(203,start,self.end);return;}self.expect(59);
-        if(frequency<32768 || frequency>655360 || damping<6554 || damping>262144){self.fail(202,start,self.begin);return;}
-        if(coefficients(frequency,damping).code!=0){self.fail(402,start,self.begin);return;}
+        // 0.1: target + frequency + dampingRatio. 0.2 also: target + preset.
+        if(self.code!=0){return;}if(args!=14 && args!=18){self.fail(201,start,self.end);return;}
+        self.expect(41);self.expect(200);self.expect_word(utf8("presentation"));self.expect(46);
+        val output:int=self.axis();if(axis!=output){self.fail(203,start,self.end);return;}self.expect(59);if(self.code!=0){return;}
         if(self.channel_count==64){self.fail(403,start,self.begin);return;}
-        for(let i:int=0;i<self.channel_count;i++){if(self.channels[i*6]==motion && self.channels[i*6+1]==axis){self.fail(301,start,self.begin);return;}}
-        val p:int=self.channel_count*6;self.channels[p]=motion;self.channels[p+1]=axis;self.channels[p+2]=frequency;self.channels[p+3]=damping;
-        self.channels[p+4]=start;self.channels[p+5]=self.begin;self.channel_count++;
+        for(let i:int=0;i<self.channel_count;i++){if(self.channels[i*8]==motion && self.channels[i*8+1]==axis){self.fail(301,start,self.begin);return;}}
+        val p:int=self.channel_count*8;self.channels[p]=motion;self.channels[p+1]=axis;self.channels[p+2]=frequency;self.channels[p+3]=damping;
+        self.channels[p+4]=start;self.channels[p+5]=self.begin;self.channels[p+6]=preset_start;self.channels[p+7]=preset_end;self.channel_count++;
+    }
+    /// Preset records (4 ints): name span, frequency, damping. `preset Name { frequency: 3Hz; dampingRatio: 0.9; }`
+    private fn preset(borrow mut self):void{
+        self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);if(self.code!=0){return;}
+        if(self.preset_count==32 || end-start>128){self.fail(403,start,end);return;}
+        if(self.reserved(start,end)){self.fail(205,start,end);return;}
+        for(let i:int=0;i<self.preset_count;i++){if(self.same(start,end,self.presets[i*4],self.presets[i*4+1])){self.fail(205,start,end);return;}}
+        self.expect(123);let args:int=0;let frequency:int=0;let damping:int=0;
+        while(self.code==0 && self.token!=125 && self.token!=0){
+            let kind:int=0;if(self.word(utf8("frequency"))){kind=2;}if(self.word(utf8("dampingRatio"))){kind=3;}
+            if(kind==0 || (args&(1<<kind))!=0){self.fail(201,self.begin,self.end);return;}args|=1<<kind;self.next();self.expect(58);
+            if(kind==2){frequency=self.setting(2);}else{damping=self.setting(3);}self.expect(59);
+        }
+        if(self.code!=0){return;}if(args!=12){self.fail(201,start,self.begin);return;}self.expect(125);if(self.code!=0){return;}
+        if(frequency<32768 || frequency>655360 || damping<6554 || damping>262144){self.fail(202,start,end);return;}
+        val p:int=self.preset_count*4;self.presets[p]=start;self.presets[p+1]=end;self.presets[p+2]=frequency;self.presets[p+3]=damping;self.preset_count++;
+    }
+    /// After parsing: resolve presets, then check the profile of every channel.
+    private fn resolve_channels(borrow mut self):void{
+        for(let i:int=0;i<self.channel_count && self.code==0;i++){val p:int=i*8;val start:int=self.channels[p+4];val end:int=self.channels[p+5];
+            if(self.channels[p+6]>=0){val a:int=self.channels[p+6];val b:int=self.channels[p+7];let found:bool=false;
+                for(let j:int=0;j<self.preset_count;j++){if(self.same(a,b,self.presets[j*4],self.presets[j*4+1])){
+                    self.channels[p+2]=self.presets[j*4+2];self.channels[p+3]=self.presets[j*4+3];found=true;break;}}
+                if(!found){val k:int=self.builtin(a,b);if(k==0){self.fail(205,a,b);return;}
+                    if(k==1){self.channels[p+2]=131072;self.channels[p+3]=65536;}if(k==2){self.channels[p+2]=393216;self.channels[p+3]=58982;}
+                    if(k==3){self.channels[p+2]=262144;self.channels[p+3]=26214;}if(k==4){self.channels[p+2]=65536;self.channels[p+3]=65536;}}}
+            val frequency:int=self.channels[p+2];val damping:int=self.channels[p+3];
+            if(frequency<32768 || frequency>655360 || damping<6554 || damping>262144){self.fail(202,start,end);return;}
+            if(!self.v2 && coefficients(frequency,damping).code!=0){self.fail(402,start,end);return;}
+            if(matrix(frequency,damping).code!=0){self.fail(402,start,end);return;}
+        }
     }
     private fn motion(borrow mut self):void{
         self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);
         if(self.motion_count==32 || end-start>128){self.fail(403,start,end);return;}
-        if(self.eq(start,end,utf8("motion")) || self.eq(start,end,utf8("bind")) || self.eq(start,end,utf8("to"))){self.fail(205,start,end);return;}
+        if(self.reserved(start,end)){self.fail(205,start,end);return;}
         for(let i:int=0;i<self.motion_count;i++){if(self.same(start,end,self.motions[i*2],self.motions[i*2+1])){self.fail(205,start,end);return;}}
         val index:int=self.motion_count;self.motion_count++;self.motions[index*2]=start;self.motions[index*2+1]=end;self.expect(123);
         while(self.code==0 && self.token!=125 && self.token!=0){if(!self.word(utf8("spring"))){self.fail(101,self.begin,self.end);return;}self.channel(index);}self.expect(125);
     }
+    /// `bind .a to M;` and, in SSC 0.2, lists such as `bind .a, #b to M;`. One record per selector.
     private fn binding(borrow mut self):void{
-        self.next();val kind:int=self.token;if(kind!=35 && kind!=46){self.fail(101,self.begin,self.end);return;}
-        val start:int=self.cursor;if(self.cursor==self.length || !self.letter(int(self.source[self.cursor]))){self.fail(101,start,start);return;}
-        self.cursor++;while(self.cursor<self.length && (self.letter(int(self.source[self.cursor])) || self.digit(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
-        val end:int=self.cursor;if(end-start>128){self.fail(403,start,end);return;}self.next();self.expect_word(utf8("to"));
-        val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(59);if(self.binding_count==128){self.fail(403,start,end);return;}
-        val p:int=self.binding_count*6;self.bindings[p]=kind;self.bindings[p+1]=start;self.bindings[p+2]=end;self.bindings[p+3]=a;self.bindings[p+4]=b;self.bindings[p+5]= -1;self.binding_count++;
+        val first:int=self.binding_count;
+        while(self.code==0){
+            self.next();val kind:int=self.token;if(kind!=35 && kind!=46){self.fail(101,self.begin,self.end);return;}
+            val start:int=self.cursor;if(self.cursor==self.length || !self.letter(int(self.source[self.cursor]))){self.fail(101,start,start);return;}
+            self.cursor++;while(self.cursor<self.length && (self.letter(int(self.source[self.cursor])) || self.digit(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
+            val end:int=self.cursor;if(end-start>128){self.fail(403,start,end);return;}
+            if(self.binding_count==128){self.fail(403,start,end);return;}
+            val p:int=self.binding_count*6;self.bindings[p]=kind;self.bindings[p+1]=start;self.bindings[p+2]=end;self.bindings[p+5]= -1;self.binding_count++;
+            self.next();if(!self.v2 || self.token!=44){break;}
+        }
+        self.expect_word(utf8("to"));val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(59);
+        for(let i:int=first;i<self.binding_count;i++){self.bindings[i*6+3]=a;self.bindings[i*6+4]=b;}
     }
     fn init(borrow mut self,borrow input:slice<byte>,max_bytes:int):void{
         if(len(input)>65536 || max_bytes<20000+len(input)){self.fail(403,0,0);return;}
@@ -285,10 +422,17 @@ public final class Program{
         self.length=len(input);for(let i:int=0;i<len(input);i++){self.source[i]=input[i];}
         val bad:int=unicode::error(input);if(bad>=0){self.fail(101,bad,bad+1);return;}
         for(let i:int=0;i<len(input);i++){if(input[i]<32 && !htdl::space(int(input[i]))){self.fail(101,i,i+1);return;}}
-        self.motions=try_alloc<int>(64);self.channels=try_alloc<int>(64*6);self.bindings=try_alloc<int>(128*6);
-        if(self.motions==null || self.channels==null || self.bindings==null){self.fail(403,0,0);return;}
+        self.motions=try_alloc<int>(64);self.channels=try_alloc<int>(64*8);self.bindings=try_alloc<int>(128*6);self.presets=try_alloc<int>(32*4);
+        if(self.motions==null || self.channels==null || self.bindings==null || self.presets==null){self.fail(403,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
-        self.next();while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}else{self.fail(101,self.begin,self.end);}}
+        self.next();
+        // Optional header `ssc 0.2;` enables presets and the scale/rotate/opacity channels; `ssc 0.1;` is the default.
+        if(self.word(utf8("ssc"))){self.next();
+            if(self.token!=2 || self.unit!=2 || (self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
+            else{self.v2=self.value==13107;self.next();self.expect(59);}}
+        while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}
+            else if(self.v2 && self.word(utf8("preset"))){self.preset();}else{self.fail(101,self.begin,self.end);}}
+        if(self.code==0){self.resolve_channels();}
         for(let i:int=0;i<self.binding_count && self.code==0;i++){val p:int=i*6;
             for(let j:int=0;j<self.motion_count;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.motions[j*2],self.motions[j*2+1])){self.bindings[p+5]=j;break;}}
             if(self.bindings[p+5]<0){self.fail(205,self.bindings[p+3],self.bindings[p+4]);}}
@@ -314,19 +458,22 @@ public final class Program{
     }
     fn attach(borrow mut self,borrow document:documents::Document,node:doctree::NodeId,borrow style:fluxstyle::Style):own Motion{
         if(self.active){self.code=0;self.first=0;self.last=0;}self.work=0;
-        let status:int=0;let selected:int=0;let mask:int=0;let fx:int=0;let dx:int=0;let fy:int=0;let dy:int=0;let tx:int=0;let ty:int=0;
+        let status:int=0;let selected:int=0;let mask:int=0;
         val target:doctree::NodeId=style.node();
         if(!self.active || !document.is_open() || !document.nodes().contains(node) || style.version()<=0 ||
            target.instance!=node.instance || target.slot!=node.slot || target.generation!=node.generation){status=403;}
         if(status==0){
             for(let i:int=0;i<self.binding_count && self.code==0;i++){if(self.matches(document.nodes(),node,i)){selected|=1<<self.bindings[i*6+5];}}
             if(self.code!=0){status=self.code;}
-            for(let i:int=0;i<self.channel_count && status==0;i++){val p:int=i*6;if((selected&(1<<self.channels[p]))==0){continue;}
+            for(let i:int=0;i<self.channel_count && status==0;i++){val p:int=i*8;if((selected&(1<<self.channels[p]))==0){continue;}
                 val axis:int=self.channels[p+1];if((mask&(1<<(axis-1)))!=0){status=301;self.fail(status,self.channels[p+4],self.channels[p+5]);break;}mask|=1<<(axis-1);
-                if(!style.has(13+axis)){status=302;self.fail(status,self.channels[p+4],self.channels[p+5]);break;}
-                if(axis==1){fx=self.channels[p+2];dx=self.channels[p+3];tx=style.value(14);}
-                else{fy=self.channels[p+2];dy=self.channels[p+3];ty=style.value(15);}}
+                if(!style.has(style_property(axis))){status=302;self.fail(status,self.channels[p+4],self.channels[p+5]);break;}}
         }
-        return try_new Motion(node,style.version(),mask,fx,dx,fy,dy,tx,ty,status);
+        own motion:Motion=try_new Motion(node,style.version(),mask,status);
+        if(motion!=null && status==0){
+            for(let i:int=0;i<self.channel_count;i++){val p:int=i*8;if((selected&(1<<self.channels[p]))==0){continue;}
+                motion.add(self.channels[p+1],self.channels[p+2],self.channels[p+3],style.value(style_property(self.channels[p+1])));}
+        }
+        return motion;
     }
 }
