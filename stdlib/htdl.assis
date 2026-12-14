@@ -76,10 +76,11 @@ public safe fn value_equals(borrow tree:doctree::Tree,id:doctree::NodeId,borrow 
     if(doctree::absent(id) || value_size(tree,id)!=len(value)){return false;}
     for(let i:int=0;i<len(value);i++){if(value_byte(tree,id,i)!=value[i]){return false;}}return true;
 }
-/// Fixed attribute keys 1..30: see PERFIL-HTDL-CATALOGO-V1.md. Dynamic data-*
+/// Fixed attribute keys 1..50: 1..30 in PERFIL-HTDL-CATALOGO-V1.md, 31..36 in
+/// HTDL-0.2.md and 37..50 in HTDL-0.3.md. Dynamic data-*
 /// records use kind=200 and data_attribute, never an ambiguous numeric lookup.
 public safe fn attribute(borrow tree:doctree::Tree,node:doctree::NodeId,key:int):doctree::NodeId{
-    if(key<1 || key>36){return new doctree::NodeId();}
+    if(key<1 || key>50){return new doctree::NodeId();}
     let child:doctree::NodeId=tree.first_child(node);
     while(!doctree::absent(child)){if(tree.kind(child)==100+key){return child;}child=tree.next_sibling(child);}
     return new doctree::NodeId();
@@ -129,24 +130,61 @@ safe fn kind_v2(borrow tree:doctree::Tree,t:doctree::NodeId):int{
     if(value_equals(tree,t,utf8("aside"))){return 40;}if(value_equals(tree,t,utf8("details"))){return 41;}
     if(value_equals(tree,t,utf8("summary"))){return 42;}if(value_equals(tree,t,utf8("select"))){return 43;}
     if(value_equals(tree,t,utf8("option"))){return 44;}if(value_equals(tree,t,utf8("textarea"))){return 45;}
+    return kind_v3(tree,t);
+}
+/// HTDL 0.3 types (46..63); valid only in documents with version="0.3".
+safe fn kind_v3(borrow tree:doctree::Tree,t:doctree::NodeId):int{
+    if(value_equals(tree,t,utf8("video"))){return 46;}if(value_equals(tree,t,utf8("audio"))){return 47;}
+    if(value_equals(tree,t,utf8("track"))){return 48;}if(value_equals(tree,t,utf8("definitions"))){return 49;}
+    if(value_equals(tree,t,utf8("term"))){return 50;}if(value_equals(tree,t,utf8("definition"))){return 51;}
+    if(value_equals(tree,t,utf8("dialog"))){return 52;}if(value_equals(tree,t,utf8("group"))){return 53;}
+    if(value_equals(tree,t,utf8("legend"))){return 54;}if(value_equals(tree,t,utf8("progress"))){return 55;}
+    if(value_equals(tree,t,utf8("meter"))){return 56;}if(value_equals(tree,t,utf8("mark"))){return 57;}
+    if(value_equals(tree,t,utf8("small"))){return 58;}if(value_equals(tree,t,utf8("abbreviation"))){return 59;}
+    if(value_equals(tree,t,utf8("time"))){return 60;}if(value_equals(tree,t,utf8("subscript"))){return 61;}
+    if(value_equals(tree,t,utf8("superscript"))){return 62;}if(value_equals(tree,t,utf8("keyboard"))){return 63;}
     return 0;
 }
-/// Highest semantic type ID known to this library (HTDL 0.2 catalog).
-public pure fn max_kind():int{return 45;}
-/// True when the document root declares version="0.2".
-public safe fn version_02(borrow tree:doctree::Tree):bool{
-    val root:doctree::NodeId=tree.root();if(doctree::absent(root)){return false;}
-    return value_equals(tree,attribute(tree,root,2),utf8("0.2"));
+/// Highest semantic type ID known to this library (HTDL 0.3 catalog).
+public pure fn max_kind():int{return 63;}
+/// Catalog level declared by the root: 1 for "0.1", 2 for "0.2", 3 for "0.3",
+/// 0 for anything else. Each level accepts every type of the previous ones.
+public safe fn version(borrow tree:doctree::Tree):int{
+    val root:doctree::NodeId=tree.root();if(doctree::absent(root)){return 0;}
+    val v:doctree::NodeId=attribute(tree,root,2);
+    if(value_equals(tree,v,utf8("0.1"))){return 1;}if(value_equals(tree,v,utf8("0.2"))){return 2;}
+    if(value_equals(tree,v,utf8("0.3"))){return 3;}return 0;
 }
-safe fn kind_in(borrow tree:doctree::Tree,node:doctree::NodeId,v2:bool):int{
-    val k:int=kind(tree,node);if(k>23 && !v2){return 0;}return k;
+/// True when the document root declares exactly version="0.2".
+public safe fn version_02(borrow tree:doctree::Tree):bool{return version(tree)==2;}
+/// True when the document root declares exactly version="0.3".
+public safe fn version_03(borrow tree:doctree::Tree):bool{return version(tree)==3;}
+safe fn kind_in(borrow tree:doctree::Tree,node:doctree::NodeId,level:int):int{
+    val k:int=kind(tree,node);if((k>23 && level<2) || (k>45 && level<3)){return 0;}return k;
 }
-pure fn phrasing_parent(k:int):bool{return k==6 || k==8 || k==20 || k==25 || k==26 || k==28 || k==35 || k==36 || k==38 || k==42;}
-pure fn inline_kind(k:int):bool{return k==7 || k==17 || (k>=25 && k<=29);}
+pure fn phrasing_parent(k:int):bool{
+    return k==6 || k==8 || k==20 || k==25 || k==26 || k==28 || k==35 || k==36 || k==38 || k==42 || k==50 || k==54 || (k>=57 && k<=62);
+}
+pure fn inline_kind(k:int):bool{return k==7 || k==17 || (k>=25 && k<=29) || (k>=57 && k<=63);}
 pure fn text_allowed(k:int):bool{
-    return k==3 || k==6 || k==7 || k==8 || k==9 || k==17 || k==20 || (k>=25 && k<=28) || k==32 || k==35 || k==36 || k==38 || k==42 || k==44 || k==45;
+    return k==3 || k==6 || k==7 || k==8 || k==9 || k==17 || k==20 || (k>=25 && k<=28) || k==32 || k==35 || k==36 || k==38 || k==42 || k==44 || k==45 ||
+        k==50 || k==54 || (k>=57 && k<=63);
 }
 pure fn control_kind(k:int):bool{return k==21 || k==43 || k==45;}
+/// Elements that a label can name: form controls plus progress and meter.
+pure fn labelable(k:int):bool{return control_kind(k) || k==55 || k==56;}
+/// Input kinds: 1 text (also when absent), 2 number, 3 checkbox, then the 0.3
+/// kinds 4 email, 5 url, 6 password, 7 search, 8 tel, 9 date, 10 range, 11 radio.
+safe fn input_kind(borrow tree:doctree::Tree,node:doctree::NodeId):int{
+    val a:doctree::NodeId=attribute(tree,node,18);if(doctree::absent(a) || value_equals(tree,a,utf8("text"))){return 1;}
+    if(value_equals(tree,a,utf8("number"))){return 2;}if(value_equals(tree,a,utf8("checkbox"))){return 3;}
+    if(value_equals(tree,a,utf8("email"))){return 4;}if(value_equals(tree,a,utf8("url"))){return 5;}
+    if(value_equals(tree,a,utf8("password"))){return 6;}if(value_equals(tree,a,utf8("search"))){return 7;}
+    if(value_equals(tree,a,utf8("tel"))){return 8;}if(value_equals(tree,a,utf8("date"))){return 9;}
+    if(value_equals(tree,a,utf8("range"))){return 10;}if(value_equals(tree,a,utf8("radio"))){return 11;}
+    return 0;
+}
+pure fn text_like(ik:int):bool{return ik==1 || (ik>=4 && ik<=8);}
 public safe fn first_element(borrow tree:doctree::Tree,node:doctree::NodeId):doctree::NodeId{
     let c:doctree::NodeId=tree.first_child(node);
     while(!doctree::absent(c)){if(tree.kind(c)==1){return c;}c=tree.next_sibling(c);}return c;
@@ -170,7 +208,7 @@ public safe fn find_id(borrow tree:doctree::Tree,borrow id:slice<byte>):doctree:
 /// Ordered local selector: semantic type (0=any), one exact normalized class
 /// token (empty=any), and an optional live cursor. No CSS or authority lookup.
 public safe fn query(borrow tree:doctree::Tree,type_id:int,borrow token:slice<byte>,after:doctree::NodeId):doctree::NodeId{
-    if(type_id<0 || type_id>45 || len(token)>65536){return new doctree::NodeId();}
+    if(type_id<0 || type_id>max_kind() || len(token)>65536){return new doctree::NodeId();}
     for(let i:int=0;i<len(token);i++){if(space(int(token[i]))){return new doctree::NodeId();}}
     let n:doctree::NodeId=tree.root();
     if(!doctree::absent(after)){if(!tree.contains(after)){return new doctree::NodeId();}n=next_node(tree,after);}
@@ -310,6 +348,13 @@ final class Parser{
         if(equal_source(s,a,b,utf8("rows"))){return 34;}
         if(equal_source(s,a,b,utf8("open"))){return 35;}
         if(equal_source(s,a,b,utf8("selected"))){return 36;}
+        if(equal_source(s,a,b,utf8("poster"))){return 37;}if(equal_source(s,a,b,utf8("controls"))){return 38;}
+        if(equal_source(s,a,b,utf8("loop"))){return 39;}if(equal_source(s,a,b,utf8("muted"))){return 40;}
+        if(equal_source(s,a,b,utf8("autoplay"))){return 41;}if(equal_source(s,a,b,utf8("min"))){return 42;}
+        if(equal_source(s,a,b,utf8("max"))){return 43;}if(equal_source(s,a,b,utf8("step"))){return 44;}
+        if(equal_source(s,a,b,utf8("min-length"))){return 45;}if(equal_source(s,a,b,utf8("max-length"))){return 46;}
+        if(equal_source(s,a,b,utf8("datetime"))){return 47;}if(equal_source(s,a,b,utf8("expansion"))){return 48;}
+        if(equal_source(s,a,b,utf8("a11y-description"))){return 49;}if(equal_source(s,a,b,utf8("multiple"))){return 50;}
         if(b-a>=6 && s[a]==100 && s[a+1]==97 && s[a+2]==116 && s[a+3]==97 && s[a+4]==45){
             if(s[a+5]<97 || s[a+5]>122){return 0;}
             for(let i:int=a+6;i<b;i++){val c:int=int(s[i]);if(!(c>=97 && c<=122) && !digit(c) && c!=45){return 0;}}
@@ -490,8 +535,67 @@ final class Parser{
         for(let i:int=0;i<8;i++){if(value_byte(t,a,i)!=prefix[i]){return false;}}
         return value_byte(t,a,8)!=47 && value_byte(t,a,8)!=63 && value_byte(t,a,8)!=35;
     }
+    /// Decimal for min/max/step/value: optional '-', 1..12 integer digits without
+    /// leading zero, optional '.' plus 1..6 digits. No exponent, no '+', no spaces.
+    private fn decimal(borrow self,borrow t:doctree::Tree,a:doctree::NodeId):bool{
+        val n:int=value_size(t,a);if(n<1 || n>20){return false;}
+        let i:int=0;if(value_byte(t,a,0)==45){i=1;}val first:int=i;
+        while(i<n && digit(int(value_byte(t,a,i)))){i++;}
+        val digits:int=i-first;if(digits<1 || digits>12 || (digits>1 && value_byte(t,a,first)==48)){return false;}
+        if(i==n){return true;}if(value_byte(t,a,i)!=46){return false;}i++;val fraction:int=i;
+        while(i<n && digit(int(value_byte(t,a,i)))){i++;}
+        return i==n && i-fraction>=1 && i-fraction<=6;
+    }
+    /// Value of a valid decimal in millionths (exact for every accepted form).
+    private fn decimal_value(borrow self,borrow t:doctree::Tree,a:doctree::NodeId):int{
+        val n:int=value_size(t,a);let i:int=0;let negative:bool=false;if(value_byte(t,a,0)==45){negative=true;i=1;}
+        let whole:int=0;while(i<n && value_byte(t,a,i)!=46){whole=whole*10+int(value_byte(t,a,i))-48;i++;}
+        let fraction:int=0;let scale:int=1000000;
+        if(i<n){i++;while(i<n){scale/=10;fraction+=(int(value_byte(t,a,i))-48)*scale;i++;}}
+        let result:int=whole*1000000+fraction;if(negative){result=-result;}return result;
+    }
+    /// Canonical non-negative count 0..999999 (min-length, max-length, date step).
+    private fn count(borrow self,borrow t:doctree::Tree,a:doctree::NodeId):bool{
+        val n:int=value_size(t,a);if(n<1 || n>6 || (n>1 && value_byte(t,a,0)==48)){return false;}
+        for(let i:int=0;i<n;i++){if(!digit(int(value_byte(t,a,i)))){return false;}}return true;
+    }
+    private fn count_value(borrow self,borrow t:doctree::Tree,a:doctree::NodeId):int{
+        let r:int=0;for(let i:int=0;i<value_size(t,a);i++){r=r*10+int(value_byte(t,a,i))-48;}return r;
+    }
+    private fn pair(borrow self,borrow t:doctree::Tree,a:doctree::NodeId,i:int):int{
+        if(i+2>value_size(t,a) || !digit(int(value_byte(t,a,i))) || !digit(int(value_byte(t,a,i+1)))){return -1;}
+        return (int(value_byte(t,a,i))-48)*10+int(value_byte(t,a,i+1))-48;
+    }
+    /// YYYY-MM-DD at offset i (month 01..12, day 01..31).
+    private fn date_at(borrow self,borrow t:doctree::Tree,a:doctree::NodeId,i:int):bool{
+        if(i+10>value_size(t,a) || self.pair(t,a,i)<0 || self.pair(t,a,i+2)<0 || value_byte(t,a,i+4)!=45 || value_byte(t,a,i+7)!=45){return false;}
+        val m:int=self.pair(t,a,i+5);val d:int=self.pair(t,a,i+8);return m>=1 && m<=12 && d>=1 && d<=31;
+    }
+    /// HH:MM or HH:MM:SS at offset i; returns the length read, 0 when invalid.
+    private fn clock_at(borrow self,borrow t:doctree::Tree,a:doctree::NodeId,i:int):int{
+        if(i+5>value_size(t,a) || value_byte(t,a,i+2)!=58){return 0;}
+        val h:int=self.pair(t,a,i);val m:int=self.pair(t,a,i+3);if(h<0 || h>23 || m<0 || m>59){return 0;}
+        if(i+5<value_size(t,a) && value_byte(t,a,i+5)==58){val sec:int=self.pair(t,a,i+6);if(sec<0 || sec>59){return 0;}return 8;}
+        return 5;
+    }
+    /// datetime: date, clock, or dateTclock with optional Z or +HH:MM/-HH:MM.
+    private fn datetime(borrow self,borrow t:doctree::Tree,a:doctree::NodeId):bool{
+        val n:int=value_size(t,a);if(n>25){return false;}
+        if(n==10 && self.date_at(t,a,0)){return true;}
+        if(n>=5 && n<=8 && self.clock_at(t,a,0)==n){return true;}
+        if(n<16 || !self.date_at(t,a,0) || value_byte(t,a,10)!=84){return false;}
+        val c:int=self.clock_at(t,a,11);if(c==0){return false;}val rest:int=11+c;
+        if(rest==n){return true;}if(rest+1==n){return value_byte(t,a,rest)==90;}
+        return rest+6==n && (value_byte(t,a,rest)==43 || value_byte(t,a,rest)==45) && self.clock_at(t,a,rest+1)==5;
+    }
+    private fn compare_bytes(borrow self,borrow t:doctree::Tree,a:doctree::NodeId,b:doctree::NodeId):int{
+        for(let i:int=0;i<value_size(t,a) && i<value_size(t,b);i++){
+            val d:int=int(value_byte(t,a,i))-int(value_byte(t,b,i));if(d!=0){return d;}}
+        return value_size(t,a)-value_size(t,b);
+    }
     private fn validate_catalog(borrow mut self,borrow t:doctree::Tree,n:doctree::NodeId,parent_kind:int):void{
-        val type:doctree::NodeId=attribute(t,n,1);val v2:bool=version_02(t);val k:int=kind_in(t,n,v2);
+        val type:doctree::NodeId=attribute(t,n,1);val level:int=version(t);val v2:bool=level>=2;val v3:bool=level>=3;
+        val k:int=kind_in(t,n,level);let ik:int=0;if(k==21){ik=input_kind(t,n);}
         if(doctree::absent(type)){self.invalid(t,n,201);return;}
         if(k==0){self.invalid(t,type,203);return;}
         if((parent_kind==0 && k!=1) || (parent_kind!=0 && k==1)){self.invalid(t,n,204);return;}
@@ -513,12 +617,34 @@ final class Parser{
                     ((k==35 || k==36) && (key==33 || key==34)) || (k==41 && key==35) || (k==44 && (key==8 || key==19 || key==36)) ||
                     ((k==43 || k==45) && (key==8 || key==11 || key==21)) || (k==45 && (key==20 || key==26)) || ((k==43 || k==45) && key==27) ||
                     ((k==33 || k==37 || k==39 || k==40) && key==10);
-                if(!allowed){self.invalid(t,a,203);return;}
-                if((key==7 || key==8 || key==16 || key==21 || key==22 || key==35 || key==36) && !value_equals(t,a,utf8("true")) && !value_equals(t,a,utf8("false"))){self.invalid(t,a,206);return;}
+                // HTDL 0.3 attributes (keys 37..50, and lang on any body element).
+                val allowed3:bool=((k==46 || k==47) && (key==13 || (key>=38 && key<=41))) || (k==46 && key==37) ||
+                    ((k==46 || k==47 || k==52 || k==55 || k==56) && key==10) ||
+                    (k==48 && (key==13 || key==18 || key==10)) || (k==52 && key==35) || (k==53 && key==8) ||
+                    (k==55 && (key==19 || key==43)) || (k==56 && (key==19 || key==42 || key==43)) ||
+                    (k==59 && key==48) || (k==60 && key==47) ||
+                    (k==21 && key>=42 && key<=44 && (ik==2 || ik==9 || ik==10)) ||
+                    (k==21 && (key==45 || key==46) && text_like(ik)) || (k==45 && (key==45 || key==46)) ||
+                    (k==43 && key==50) || (body && (key==3 || key==49));
+                if(!allowed && !(v3 && allowed3)){self.invalid(t,a,203);return;}
+                if((key==7 || key==8 || key==16 || key==21 || key==22 || key==35 || key==36 || (key>=38 && key<=41) || key==50) && !value_equals(t,a,utf8("true")) && !value_equals(t,a,utf8("false"))){self.invalid(t,a,206);return;}
                 if(key==5 && !self.identifier(t,a,false)){self.invalid(t,a,206);return;}
                 if(key==9 && !value_equals(t,a,utf8("button")) && !value_equals(t,a,utf8("submit"))){self.invalid(t,a,206);return;}
                 if(key==10 && !self.nonempty(t,a)){self.invalid(t,a,206);return;}
-                if(key==18 && !value_equals(t,a,utf8("text")) && !value_equals(t,a,utf8("number")) && !value_equals(t,a,utf8("checkbox"))){self.invalid(t,a,206);return;}
+                if(key==18 && k==21 && (ik==0 || (ik>3 && !v3))){self.invalid(t,a,206);return;}
+                if(key==18 && k==48 && !value_equals(t,a,utf8("captions")) && !value_equals(t,a,utf8("subtitles")) &&
+                   !value_equals(t,a,utf8("descriptions")) && !value_equals(t,a,utf8("chapters"))){self.invalid(t,a,206);return;}
+                if(key==3 && k!=1 && !self.nonempty(t,a)){self.invalid(t,a,206);return;}
+                if(key==37 && !self.address(t,a,false)){self.invalid(t,a,206);return;}
+                val numeric:bool=(key>=42 && key<=44 && k==21 && ik!=9) || ((key==19 || key==42 || key==43) && (k==55 || k==56));
+                if(numeric && !self.decimal(t,a)){self.invalid(t,a,206);return;}
+                if(key==44 && k==21 && ik!=9 && self.decimal_value(t,a)<=0){self.invalid(t,a,206);return;}
+                if((key==42 || key==43) && k==21 && ik==9 && (value_size(t,a)!=10 || !self.date_at(t,a,0))){self.invalid(t,a,206);return;}
+                if(key==44 && k==21 && ik==9 && (!self.count(t,a) || value_byte(t,a,0)==48)){self.invalid(t,a,206);return;}
+                if((key==45 || key==46) && !self.count(t,a)){self.invalid(t,a,206);return;}
+                if(key==47 && !self.datetime(t,a)){self.invalid(t,a,206);return;}
+                if(key==48 && !self.nonempty(t,a)){self.invalid(t,a,206);return;}
+                if(key==49 && !self.identifier(t,a,false)){self.invalid(t,a,206);return;}
                 if(key==24 && !value_equals(t,a,utf8("off")) && !value_equals(t,a,utf8("polite")) && !value_equals(t,a,utf8("assertive"))){self.invalid(t,a,206);return;}
                 if(key>=25 && key<=30 && !self.identifier(t,a,true)){self.invalid(t,a,206);return;}
                 if(key==31 && k==24 && !value_equals(t,a,utf8("fluxstyle")) && !value_equals(t,a,utf8("ssc"))){self.invalid(t,a,206);return;}
@@ -532,7 +658,7 @@ final class Parser{
             if(!self.nonempty(t,attribute(t,n,3))){self.invalid(t,n,206);return;}}
         if(k==8){val level:doctree::NodeId=attribute(t,n,4);
             if(doctree::absent(level) || value_size(t,level)!=1 || value_byte(t,level,0)<49 || value_byte(t,level,0)>54){self.invalid(t,n,206);return;}}
-        if((k==3 || k==8 || k==20 || k==38 || k==42 || k==44 || ((k==9 || k==17) && doctree::absent(attribute(t,n,10)))) && !self.has_text(t,n,k==9 || k==17)){self.invalid(t,n,206);return;}
+        if((k==3 || k==8 || k==20 || k==38 || k==42 || k==44 || k==50 || k==54 || k==59 || ((k==9 || k==17) && doctree::absent(attribute(t,n,10)))) && !self.has_text(t,n,k==9 || k==17)){self.invalid(t,n,206);return;}
         if(k==24 && (!self.address(t,attribute(t,n,13),false) || doctree::absent(attribute(t,n,31)))){self.invalid(t,n,206);return;}
         if(k==24){val src:doctree::NodeId=attribute(t,n,13);
             // Fragments never identify part of an FS/SSC resource (draft 15, section 2).
@@ -545,31 +671,62 @@ final class Parser{
         if(k==11 && !value_equals(t,attribute(t,n,14),utf8("source")) && !value_equals(t,attribute(t,n,14),utf8("wasm"))){self.invalid(t,n,206);return;}
         if(k==17 && !self.address(t,attribute(t,n,15),true)){self.invalid(t,n,206);return;}
         if(k==20 && !self.identifier(t,attribute(t,n,17),false)){self.invalid(t,n,206);return;}
-        if(k==21 && !doctree::absent(attribute(t,n,22)) && !value_equals(t,attribute(t,n,18),utf8("checkbox"))){self.invalid(t,n,206);return;}
+        if(k==21 && !doctree::absent(attribute(t,n,22)) && ik!=3 && ik!=11){self.invalid(t,n,206);return;}
+        if(k==21 && ik==11 && doctree::absent(attribute(t,n,11))){self.invalid(t,n,206);return;}
+        if(k==21 || k==45){val low:doctree::NodeId=attribute(t,n,45);val high:doctree::NodeId=attribute(t,n,46);
+            if(!doctree::absent(low) && !doctree::absent(high) && self.count_value(t,low)>self.count_value(t,high)){self.invalid(t,high,206);return;}}
+        if(k==21){val low:doctree::NodeId=attribute(t,n,42);val high:doctree::NodeId=attribute(t,n,43);
+            if(!doctree::absent(low) && !doctree::absent(high) &&
+               ((ik==9 && self.compare_bytes(t,low,high)>0) || (ik!=9 && self.decimal_value(t,low)>self.decimal_value(t,high)))){self.invalid(t,high,206);return;}}
+        if(k==46 || k==47){
+            if(!self.address(t,attribute(t,n,13),false)){self.invalid(t,n,206);return;}
+            // Privacy default: a page may start playback by itself only without sound.
+            val autoplay:doctree::NodeId=attribute(t,n,41);
+            if(value_equals(t,autoplay,utf8("true")) && !value_equals(t,attribute(t,n,40),utf8("true"))){self.invalid(t,autoplay,206);return;}
+            if(doctree::absent(attribute(t,n,10))){self.invalid(t,n,207);return;}}
+        if(k==48){val track:doctree::NodeId=attribute(t,n,18);
+            if(!self.address(t,attribute(t,n,13),false) || doctree::absent(track)){self.invalid(t,n,206);return;}
+            if((value_equals(t,track,utf8("captions")) || value_equals(t,track,utf8("subtitles"))) && doctree::absent(attribute(t,n,3))){self.invalid(t,n,206);return;}}
+        if(k==52 && doctree::absent(attribute(t,n,10))){self.invalid(t,n,207);return;}
+        if(k==60 && doctree::absent(attribute(t,n,47))){self.invalid(t,n,206);return;}
+        if(k==55){let high:int=1000000;val m:doctree::NodeId=attribute(t,n,43);val v:doctree::NodeId=attribute(t,n,19);
+            if(!doctree::absent(m)){high=self.decimal_value(t,m);}
+            if(high<=0){self.invalid(t,m,206);return;}
+            if(!doctree::absent(v) && (self.decimal_value(t,v)<0 || self.decimal_value(t,v)>high)){self.invalid(t,v,206);return;}}
+        if(k==56){let low:int=0;let high:int=1000000;val v:doctree::NodeId=attribute(t,n,19);
+            if(!doctree::absent(attribute(t,n,42))){low=self.decimal_value(t,attribute(t,n,42));}
+            if(!doctree::absent(attribute(t,n,43))){high=self.decimal_value(t,attribute(t,n,43));}
+            if(doctree::absent(v) || low>=high){self.invalid(t,n,206);return;}
+            if(self.decimal_value(t,v)<low || self.decimal_value(t,v)>high){self.invalid(t,v,206);return;}}
         if(k==23 && doctree::absent(attribute(t,n,23))){self.invalid(t,n,206);return;}
         if(k==22 && !doctree::absent(self.ancestor(t,n,22))){self.invalid(t,n,204);return;}
         if(k==9 && value_equals(t,attribute(t,n,9),utf8("submit")) && doctree::absent(self.ancestor(t,n,22))){self.invalid(t,n,204);return;}
         if(k==12 && (!doctree::absent(self.ancestor(t,n,14)) || !doctree::absent(self.ancestor(t,n,15)) || !doctree::absent(self.ancestor(t,n,16)))){self.invalid(t,n,204);return;}
         let elements:int=0;let titles:int=0;let metas:int=0;let scripts:int=0;let child:doctree::NodeId=t.first_child(n);
-        let captions:int=0;let caption_at:int=0;let summaries:int=0;let parts:int=0;let selected:int=0;
+        let captions:int=0;let caption_at:int=0;let summaries:int=0;let parts:int=0;let selected:int=0;let legends:int=0;let last_kind:int=0;
         while(!doctree::absent(child) && self.code==0){
             if(!self.spend(t,n)){return;}
             if(t.kind(child)==1){
-                val ck:int=kind_in(t,child,v2);elements++;if(ck==3){titles++;}if(ck==10){metas++;}if(ck==11){scripts++;}
-                if(ck==38){captions++;caption_at=elements;}if(ck==42){summaries++;}
+                val ck:int=kind_in(t,child,level);elements++;if(ck==3){titles++;}if(ck==10){metas++;}if(ck==11){scripts++;}
+                if(ck==38){captions++;caption_at=elements;}if(ck==42){summaries++;}if(ck==54){legends++;}last_kind=ck;
                 if((k==33 && ck==34) || (k==34 && (ck==35 || ck==36)) || (k==43 && ck==44) || (k==37 && ck!=38)){parts++;}
                 if(k==43 && ck==44 && value_equals(t,attribute(t,child,36),utf8("true"))){selected++;}
-                val structural:bool=k==4 || k==5 || (k>=12 && k<=16) || k==19 || k==22 || k==31 || k==39 || k==40 || k==41;
+                val structural:bool=k==4 || k==5 || (k>=12 && k<=16) || k==19 || k==22 || k==31 || k==39 || k==40 || k==41 ||
+                    k==51 || k==52 || k==53;
                 val body_child:bool=ck==5 || ck==6 || ck==8 || ck==9 || (ck>=12 && ck<=18) || (ck>=20 && ck<=23) ||
-                    ck==30 || ck==31 || ck==32 || ck==33 || ck==37 || ck==39 || ck==40 || ck==41 || ck==43 || ck==45;
+                    ck==30 || ck==31 || ck==32 || ck==33 || ck==37 || ck==39 || ck==40 || ck==41 || ck==43 || ck==45 ||
+                    ck==46 || ck==47 || ck==49 || ck==52 || ck==53 || ck==55 || ck==56;
                 val v2_bad:bool=(k==33 && !((ck==38 && elements==1) || ck==34)) || (k==34 && ck!=35 && ck!=36) ||
                     (k==37 && ck!=38 && !body_child) || (k==41 && elements==1 && ck!=42) || (k==43 && ck!=44) ||
-                    (k==17 && !(ck==7 || (ck>=25 && ck<=29))) || (phrasing_parent(k) && !inline_kind(ck));
+                    (k==17 && !(ck==7 || (ck>=25 && ck<=29) || (ck>=57 && ck<=63))) || (phrasing_parent(k) && !inline_kind(ck)) ||
+                    (k==53 && elements==1 && ck!=54) || ((k==46 || k==47) && ck!=48) ||
+                    (k==49 && ((ck!=50 && ck!=51) || (elements==1 && ck!=50)));
                 if((k==1 && !((elements==1 && ck==2) || (elements==2 && ck==4))) ||
                    (k==2 && !(ck==3 || ck==10 || ck==11 || ck==24)) || k==3 || k==7 || k==10 || k==11 || k==21 || k==23 ||
-                   k==24 || k==29 || k==30 || (structural && !(body_child || (k==41 && ck==42))) || (k==18 && ck!=19) ||
+                   k==24 || k==29 || k==30 || k==48 || k==55 || k==56 ||
+                   (structural && !(body_child || (k==41 && ck==42) || (k==53 && ck==54))) || (k==18 && ck!=19) ||
                    (!v2 && (k==6 || k==8 || k==17 || k==20) && ck!=7) ||
-                   ((k==9 || k==27 || k==32 || k==44 || k==45) && ck!=7) || (v2 && v2_bad)){
+                   ((k==9 || k==27 || k==32 || k==44 || k==45 || k==63) && ck!=7) || (v2 && v2_bad)){
                     if(doctree::absent(attribute(t,child,1))){self.invalid(t,child,201);}
                     else if(ck==0){self.invalid(t,attribute(t,child,1),203);}else{self.invalid(t,child,204);}return;}
             }else if(t.kind(child)==2 && !text_allowed(k)){
@@ -578,8 +735,9 @@ final class Parser{
         }
         if((k==1 && elements!=2) || (k==2 && (titles!=1 || metas>1 || scripts>1))){self.invalid(t,n,204);return;}
         if(((k==33 || k==34 || k==43 || k==37) && parts==0) || ((k==33 || k==37) && captions>1) ||
-           (k==37 && captions==1 && caption_at!=1 && caption_at!=elements) || (k==41 && summaries!=1)){self.invalid(t,n,204);return;}
-        if(k==43 && selected>1){self.invalid(t,n,206);}
+           (k==37 && captions==1 && caption_at!=1 && caption_at!=elements) || (k==41 && summaries!=1) ||
+           (k==53 && legends!=1) || (k==49 && last_kind!=51)){self.invalid(t,n,204);return;}
+        if(k==43 && selected>1 && !value_equals(t,attribute(t,n,50),utf8("true"))){self.invalid(t,n,206);}
     }
     private fn references(borrow mut self,borrow t:doctree::Tree,n:doctree::NodeId):void{
         val k:int=kind(t,n);let events:bool=false;
@@ -589,12 +747,23 @@ final class Parser{
             if(!doctree::absent(head)){c=first_element(t,head);}
             while(!doctree::absent(c)){if(kind(t,c)==11){script=true;}c=next_element(t,c);}
             if(!script){self.invalid(t,n,301);return;}}
-        if(!(k==12 || k==20 || control_kind(k))){return;}
+        val described:doctree::NodeId=attribute(t,n,49);
+        if(!doctree::absent(described)){
+            let seen:bool=false;let q:doctree::NodeId=t.root();
+            while(!doctree::absent(q)){
+                self.work+=127;if(!self.spend(t,n)){return;}
+                if(t.kind(q)==1 && q.slot!=n.slot && self.same_value(t,described,attribute(t,q,5))){seen=true;break;}
+                q=next_node(t,q);
+            }
+            if(!seen){self.invalid(t,described,207);return;}
+        }
+        if(!(k==12 || k==20 || labelable(k))){return;}
         val name:doctree::NodeId=attribute(t,n,11);val id:doctree::NodeId=attribute(t,n,5);val target:doctree::NodeId=attribute(t,n,17);
         val form:doctree::NodeId=self.ancestor(t,n,22);
-        val needs_label:bool=control_kind(k) && doctree::absent(attribute(t,n,10));
+        val needs_label:bool=labelable(k) && doctree::absent(attribute(t,n,10));
+        val radio:bool=k==21 && input_kind(t,n)==11;
         val check_name:bool=control_kind(k) && !doctree::absent(name) && !doctree::absent(form);
-        if(control_kind(k) && !needs_label && !check_name){return;}
+        if(labelable(k) && !needs_label && !check_name){return;}
         let labelled:bool=false;let found:bool=false;
         let p:doctree::NodeId=t.root();
         while(!doctree::absent(p) && self.code==0){
@@ -602,14 +771,15 @@ final class Parser{
             self.work+=127;if(!self.spend(t,n)){return;}
             if(t.kind(p)==1){val pk:int=kind(t,p);
                 if(k==12 && pk==12 && p.slot<n.slot){self.invalid(t,n,204);return;}
-                if(k==20 && self.same_value(t,target,attribute(t,p,5))){if(!control_kind(pk)){self.invalid(t,n,207);return;}found=true;}
+                if(k==20 && self.same_value(t,target,attribute(t,p,5))){if(!labelable(pk)){self.invalid(t,n,207);return;}found=true;}
                 if(needs_label && pk==20 && self.same_value(t,id,attribute(t,p,17))){labelled=true;}
-                if(check_name && control_kind(pk) && p.slot<n.slot && self.same_value(t,name,attribute(t,p,11))){
+                // Radio buttons of one group share their name on purpose.
+                if(check_name && control_kind(pk) && p.slot<n.slot && !(radio && pk==21 && input_kind(t,p)==11) && self.same_value(t,name,attribute(t,p,11))){
                     val other:doctree::NodeId=self.ancestor(t,p,22);if(other.instance==form.instance && other.slot==form.slot){self.invalid(t,name,205);return;}}
             }p=next_node(t,p);
         }
         if(k==20 && !found){if(doctree::absent(target)){self.invalid(t,n,207);}else{self.invalid(t,target,207);}return;}
-        if(control_kind(k) && doctree::absent(attribute(t,n,10)) && !labelled){self.invalid(t,n,207);}
+        if(labelable(k) && doctree::absent(attribute(t,n,10)) && !labelled){self.invalid(t,n,207);}
     }
     private fn compare_id(borrow self,borrow t:doctree::Tree,a:int,b:int):int{
         val x:doctree::NodeId=new doctree::NodeId(t.root().instance,a,1);
