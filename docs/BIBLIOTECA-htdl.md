@@ -1,6 +1,7 @@
 > Fonte oficial: [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-). Esta biblioteca é uma cópia sincronizada com `tools/sync-ecosystem.py`; veja o [estado do ecossistema](ecossistema/ESTADO-ATUAL.md).
 
 Desde 13/12/2026 o parser aceita também documentos `version="0.2"`, com 22 tipos novos parecidos com os do HTML (IDs 24 a 45): veja [HTDL 0.2](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-/blob/main/docs/HTDL-0.2.md). O leitor e o frame do navegador continuam mostrando só 0.1.
+
 # htdl — parser HTDL e catálogo estático
 
 Continuação de 02/11/2026: `stage_catalog`/`load_catalog` validam os 23 tipos
