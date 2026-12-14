@@ -1,0 +1,12 @@
+<div type="document" version="0.1" lang="en">
+  <div type="head">
+    <div type="title">Counter</div>
+    <div type="script" src="./web-counter.assis" format="source"></div>
+  </div>
+  <div type="body">
+    <div type="paragraph" id="count">0</div>
+    <div type="button" id="add" on:click="increment">Add one</div>
+    <div type="button" id="reset" on:click="reset">Reset</div>
+    <div type="paragraph" id="status"></div>
+  </div>
+</div>

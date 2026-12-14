@@ -32,7 +32,8 @@ static void safe_node(Node *n){
     if(n->kind==N_CALL){
         if(n->legacy_own)error(n->t,"resultado own de %s() exige vínculo own local (own x = ...) ou for (x in ...)",n->a->t->text);
         if(n->fn&&n->fn->owner){
-            if((!collection_of(n->a->a->ty)&&!n->fn->receiver_mode)||!n->a->a->ownership)error(n->t,"método legado em safe exige unsafe { ... }");safe_resource(n->a->a->ty,n->t);
+            if(n->fn->owner->value&&n->fn->receiver_mode){/* value struct receiver: copied, no ownership mode */}
+            else{if((!collection_of(n->a->a->ty)&&!n->fn->receiver_mode)||!n->a->a->ownership)error(n->t,"método legado em safe exige unsafe { ... }");safe_resource(n->a->a->ty,n->t);}
         }else{
             TypeRef *r=call_contract(n);
             if(!r->safe){

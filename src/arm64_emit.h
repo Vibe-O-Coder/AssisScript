@@ -95,7 +95,7 @@ static void a_call_value(BackendValue*v){
     if(v->mode==BC_CLOSURE){a_mem(true,0,31,(extra-1)*16,8);a_push(0);extra++;}
     for(int i=0;i<v->arguments.n;i++){a_value(v->arguments.v[i]);a_push(0);}
     if(v->mode==BC_INDIRECT){a_mem(true,0,31,(v->arguments.n+extra-1)*16,8);a_nonnull(v->site);a_ins(0xd63f0000);}
-    else if(v->mode==BC_VIRTUAL||v->mode==BC_CLOSURE){a_mem(true,0,31,v->arguments.n*16,8);a_nonnull(v->site);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->offset*8);a_mem(true,0,2,0,8);a_rr(0x8b000000,0,0,2);a_ins(0xd63f0000);}
+    else if((v->mode==BC_VIRTUAL&&!(v->callee&&v->callee->owner&&v->callee->owner->value))||v->mode==BC_CLOSURE){a_mem(true,0,31,v->arguments.n*16,8);a_nonnull(v->site);a_mem(true,0,0,0,8);a_add(2,0,(int64_t)v->offset*8);a_mem(true,0,2,0,8);a_rr(0x8b000000,0,0,2);a_ins(0xd63f0000);}
     else a_call(v->callee->label);a_clean(v->arguments.n+extra);
 }
 static void a_construct(BackendValue*v){

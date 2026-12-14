@@ -1,0 +1,13 @@
+namespace state;
+// Page state read by FluxStyle as input x = state("key", default). Keys follow
+// [a-z][a-z0-9_.-]*; a missing key reads as 0/false. State lasts while the page is open.
+extern("assis_web_v1","assis_web_v1","state_get") fn native_get(borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","state_set") fn native_set(borrow key:slice<byte>,value:int):int;
+extern("assis_web_v1","assis_web_v1","state_remove") fn native_remove(borrow key:slice<byte>):int;
+
+public fn get_int(borrow key:slice<byte>):int{unsafe{return native_get(key);}}
+public fn set_int(borrow key:slice<byte>,value:int):void{unsafe{native_set(key,value);}}
+public fn get_bool(borrow key:slice<byte>):bool{unsafe{return native_get(key)!=0;}}
+public fn set_bool(borrow key:slice<byte>,value:bool):void{unsafe{native_set(key,int(value));}}
+/// Back to the FluxStyle default.
+public fn remove(borrow key:slice<byte>):void{unsafe{native_remove(key);}}

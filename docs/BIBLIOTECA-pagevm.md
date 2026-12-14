@@ -3,7 +3,14 @@
 Continuação de 02/11/2026: o destino experimental `page-asv2` compila fonte
 real com IR tipada para a extensão ASV2. [Contrato e layout completos](ecossistema/PERFIL-PAGINA-ASV2.md),
 [SDK](BIBLIOTECA-page.md) e [host/escalonador](BIBLIOTECA-pagehost.md).
-ASV1 e version()=1 são preservados; format_version()=2 anuncia a extensão.
+ASV1 e version()=1 são preservados. format_version()=3 anuncia o ASV3 do
+AssisWeb API v1 ([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)): segmento de
+texto, 32 registradores por frame, imports 32..49 e handlers exportados por
+nome. `format()`, `export_count()`, `find_export(nome)`, `text_length`,
+`text_byte`, `begin_handler(...)` (r0 = argumento) e `fail(...)` (estado -14)
+servem ao host [webpage](BIBLIOTECA-webpage.md). No ASV3 a chamada leva até
+8 registradores de argumento e o retorno com `c = 1` devolve um par (tag e
+conteúdo de `Option`/`Result`); par sem chamador dá estado -13.
 ASV2 admite até quatro argumentos, constantes i64 completas, bitwise/shift/
 resto, imports htdl_v1 1..8 e trap explícito. -11 indica deslocamento inválido
 e -12 saída inalcançável. Unknown versions/imports continuam recusados.

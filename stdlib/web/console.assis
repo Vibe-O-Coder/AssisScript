@@ -1,0 +1,9 @@
+namespace console;
+// Goes to the tab's developer console, never to a file or a server.
+extern("assis_web_v1","assis_web_v1","console_write") fn native_write(level:int,borrow content:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","console_write_number") fn native_write_number(level:int,value:int):int;
+
+public fn log(borrow content:slice<byte>):void{unsafe{native_write(0,content);}}
+public fn warn(borrow content:slice<byte>):void{unsafe{native_write(1,content);}}
+public fn error(borrow content:slice<byte>):void{unsafe{native_write(2,content);}}
+public fn log_number(value:int):void{unsafe{native_write_number(0,value);}}
