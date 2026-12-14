@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Sincroniza as cópias de HTDL, FluxStyle e SansSCript na stdlib com os repositórios próprios.
+"""Sincroniza as cópias de HTDL, FluxStyle, SansSCript e do motor do AssisBrowser na stdlib.
 
 Desde a etapa 3 do roteiro, cada linguagem tem um repositório oficial e o
-AssisScript só distribui uma cópia em stdlib/. Este script compara (ou copia)
+AssisScript só distribui uma cópia em stdlib/. Desde a etapa 4, o motor de
+página do navegador (page*, frame*, viewer, reader, window, flowpage,
+motionpage) vive no AssisBrowser. Este script compara (ou copia)
 ``std/<módulo>.assis`` de cada checkout para ``stdlib/<módulo>.assis``.
 
 Uso:
@@ -20,12 +22,18 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
+BROWSER = ('ASSISBROWSER_ROOT', 'AssisBrowser')
 # módulo: (variável, pasta irmã / repositório no GitHub)
 SOURCES = {
     'htdl': ('HTDL_ROOT', 'Hypertext-Div-Language-HTDL-'),
     'fluxstyle': ('FLUXSTYLE_ROOT', 'FluxStyle-FS-'),
     'sanscript': ('SANSSCRIPT_ROOT', 'SansSCript-SSC-'),
 }
+# Motor de página do navegador: fonte oficial em AssisBrowser/std/.
+for _module in ('flowpage', 'framehost', 'framereader', 'frameworker', 'localresources', 'motionpage', 'page',
+                'pageclipboard', 'pagecompiler', 'pageedit', 'pageframe', 'pagehost', 'pageime', 'pagepresent',
+                'pagereader', 'pageresources', 'pagevm', 'pagewire', 'pageworker', 'reader', 'viewer', 'window'):
+    SOURCES[_module] = BROWSER
 
 
 def checkout(variable, sibling):

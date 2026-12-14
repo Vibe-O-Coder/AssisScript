@@ -1,3 +1,12 @@
+> **Continuação de 14/12/2026 — etapa 4: motor do navegador no AssisBrowser.**
+> O motor de página (`flowpage`, `motionpage`, `page*`, `frame*`, `viewer`,
+> `reader`, `window`) tem fonte oficial em `std/` do
+> [AssisBrowser](https://github.com/Vibe-O-Coder/AssisBrowser). A cópia em
+> `stdlib/` continua aqui para os exemplos e testes, e é atualizada com
+> `python3 tools/sync-ecosystem.py --apply` (checkout em `../AssisBrowser` ou
+> `ASSISBROWSER_ROOT`). Os providers nativos (`providers/`) seguem neste
+> repositório por enquanto.
+
 > **Continuação de 13/12/2026 — etapa 3: repositórios próprios.**
 > HTDL, FluxStyle e SansSCript agora têm fonte oficial nos repositórios
 > [Hypertext-Div-Language-HTDL-](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-),
