@@ -1,5 +1,15 @@
 namespace document;
 extern("assis_web_v1","assis_web_v1","document_find_by_id") fn native_find_by_id(borrow id:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","document_query_by_id") fn native_query_by_id(borrow id:slice<byte>):int;
+
+/// The node with this id, or None. Use with match or `?`.
+public fn find_by_id(borrow id:slice<byte>):Option<Node>{
+    unsafe{
+        val handle:int=native_query_by_id(id);
+        if(handle==0){return new Option<Node>.None();}
+        return new Option<Node>.Some(new Node(handle));
+    }
+}
 
 /// The node with this id. Stops the page with "NotFound" if there is none.
 public fn require_by_id(borrow id:slice<byte>):Node{unsafe{return new Node(native_find_by_id(id));}}

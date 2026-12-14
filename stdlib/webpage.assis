@@ -231,7 +231,7 @@ public final class Page{
     }
     private fn answer(borrow mut self,import_id:int,a:int,b:int):int{
         val id:int=import_id-32;
-        if(id==0){
+        if(id==0 || id==18){
             if(!self.text_valid(a,64)){self.failure_code=4;return 0;}
             val size:int=self.machine.text_length(a);
             for(let n:int=0;n<self.node_total;n++){
@@ -239,7 +239,7 @@ public final class Page{
                 for(let i:int=0;i<size;i++){if(int(self.ids[self.id_at[n]+i])!=self.machine.text_byte(a,i)){same=false;break;}}
                 if(same){return self.handle(n);}
             }
-            self.failure_code=1;return 0;
+            if(id==0){self.failure_code=1;}return 0;
         }
         if(id>=1 && id<=9){
             val n:int=self.node_of(a);if(n<0){return 0;}

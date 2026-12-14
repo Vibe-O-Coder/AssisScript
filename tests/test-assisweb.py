@@ -99,8 +99,56 @@ class AssisWeb(backend.PageBackend):
         self.run_host((example/'web-counter.assis').read_text(encoding='utf-8'),' '.join(body.split()),
             'assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);'
             'assert(click(p,utf8("reset"))==0);assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
-            'show(p,utf8("count"));console(p);',
-            '1\n0 counter reset\n')
+            'show(p,utf8("count"));show(p,utf8("status"));console(p);',
+            '1\nCounter was reset.\n0 counter reset\n')
+
+    def test_option_result_and_question_mark_use_two_registers(self):
+        code='''import "std/web.assis";
+fn label(id: slice<byte>): Option<Node> {
+    val node = document::find_by_id(id)?;
+    node.set_text("found");
+    return new Option<Node>.Some(node);
+}
+fn check(n: int): Result<int, WebError> {
+    if (n < 0) { return new Result<int, WebError>.Err(new WebError.InvalidValue()); }
+    return new Result<int, WebError>.Ok(n * 2);
+}
+fn twice(n: int): Result<int, WebError> {
+    val a = check(n)?;
+    return check(a);
+}
+fn main() {
+    match (label("title")) { Some(node) { console::log("has title"); } None { console::log("no title"); } }
+    match (label("missing")) { Some(node) { console::log("bad"); } None { console::log("no missing"); } }
+    match (twice(5)) { Ok(v) { console::log_number(v); } Err(e) { console::log("err"); } }
+    match (twice(-1)) { Ok(v) { console::log_number(v); } Err(e) { match (e) { InvalidValue { console::log("invalid"); } _ { console::log("other"); } } } }
+}
+'''
+        body='<div type="paragraph" id="title">Hi</div>'
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,'assert(p.settle(1000));assert(p.failure()==0);show(p,utf8("title"));console(p);',
+                    'found\n0 has title\n0 no missing\n0 20\n0 invalid\n',flags)
+
+    def test_pairs_pass_through_calls_locals_and_tail_calls(self):
+        code='''import "std/web.assis";
+fn wrap(n: int, flag: bool): Option<int> { if (flag) { return new Option<int>.Some(n); } return new Option<int>.None(); }
+fn unwrap_or(value: Option<int>, fallback: int): int { match (value) { Some(v) { return v; } None { return fallback; } } }
+fn count_down(n: int, acc: Option<int>): Option<int> {
+    if (n == 0) { return acc; }
+    return count_down(n - 1, new Option<int>.Some(unwrap_or(acc, 0) + n));
+}
+fn main() {
+    let a = wrap(7, true);
+    let b = wrap(8, false);
+    let c = a;
+    console::log_number(unwrap_or(c, -1) + unwrap_or(b, 100));
+    console::log_number(unwrap_or(count_down(4, new Option<int>.None()), -1));
+}
+'''
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,'<div type="paragraph" id="x">x</div>','assert(p.settle(1000));console(p);','0 107\n0 10\n',flags)
 
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()
@@ -182,11 +230,25 @@ fn main() {
         for source,message in [
                 ('import "std/web.assis";\nclass Box{let v:int;}\nfn main(){}','value struct com um campo'),
                 ('import "std/web.assis";\nvalue struct Pair{let a:int;let b:int;}\nfn main(){}','value struct com um campo'),
-                ('import "std/web.assis";\nfn main(){ let s = "a" + "b"; console::log(s); }','perfil')]:
+                ('import "std/web.assis";\nfn main(){ let s = "a" + "b"; console::log(s); }','perfil'),
+                ('import "std/web.assis";\nenum Two{ A(int,int); B; }\nfn main(){}','enum com um campo'),
+                ('import "std/web.assis";\nfn pick(): Option<slice<byte>> { return new Option<slice<byte>>.None(); }\nfn main(){}','Copy'),
+                ('import "std/web.assis";\nfn main(): Option<int> { return new Option<int>.None(); }','assinatura'),
+                ('import "std/web.assis";\nfn f(a: Option<int>, b: Option<int>, c: Option<int>, d: Option<int>, e: int): int { return e; }\nfn main(){}','8 registradores')]:
             with self.subTest(source=source):
                 file=self.source(source,'page.assis')
                 r=self.invoke('build',file,'--target','page-asv2','-o',self.temp/'x.asv3')
                 self.assertNotEqual(r.returncode,0);self.assertIn(message,r.stderr)
+
+    def test_vm_refuses_a_pair_return_without_a_caller(self):
+        program=b'ASV3'+struct.pack('<IIIII',1,0,0,0,0)+bytes([11,0,0,1])+struct.pack('<I',0)
+        path=self.temp/'pair.asv3';path.write_bytes(program)
+        host=(HOST.replace('PATH',json.dumps(str(path))).replace('DOCUMENT',json.dumps(document('<div type="paragraph" id="x">x</div>')))
+              .replace('BODY','assert(!p.settle(1000));print(p.status());'))
+        file=self.source(host,'host.assis');binary=self.temp/'host'
+        built=self.invoke('build',file,'-o',binary);self.assertEqual(built.returncode,0,built.stderr)
+        ran=subprocess.run([str(binary)],capture_output=True,text=True,timeout=60)
+        self.assertEqual((ran.returncode,ran.stdout),(0,'-13\n'))
 
     def test_stream_worker_embeds_the_web_sdk(self):
         out=self.compile_web(COUNTER).read_bytes()

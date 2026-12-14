@@ -9,19 +9,31 @@ static bool page_web;
 static Buffer page_data;
 static Class *page_class(Type t){return !t.depth&&t.kind==TY_OBJ?find_class(t.name):NULL;}
 static bool page_scalar_class(Class *c){
-    if(!c||!c->value||c->type_params.n||c->generic)return false;
+    if(!c||!c->value||c->type_params.n||(c->generic&&!page_web))return false;
     if(c->tagged){for(int i=0;i<c->variants.n;i++)if(((Variant*)c->variants.v[i])->fields.n)return false;return true;}
     if(c->fields.n!=1||c->methods.n!=c->own_methods.n)return false;
     Field *f=c->fields.v[0];return !f->ty.depth&&(f->ty.kind==TY_I64||f->ty.kind==TY_BOOL);
 }
 static bool page_text_type(Type t){return slice_type(t)&&equal_type(slice_element(t),type_u8);}
-static bool page_type(Type t){return !t.depth&&(t.kind==TY_I64||t.kind==TY_BOOL||page_scalar_class(page_class(t)));}
+static bool page_one_type(Type t){return !t.depth&&(t.kind==TY_I64||t.kind==TY_BOOL||page_scalar_class(page_class(t)));}
+/* ASV3 pairs: an enum whose variants carry at most one one-register field
+ * (Option<Node>, Result<int, WebError>) lives in two registers: tag, payload. */
+static bool page_pair_class(Class *c){
+    if(!page_web||!c||!c->value||!c->tagged||c->type_params.n)return false;
+    bool payload=false;
+    for(int i=0;i<c->variants.n;i++){Variant *v=c->variants.v[i];if(v->fields.n>1)return false;
+        if(v->fields.n){Field *f=v->fields.v[0];if(!page_one_type(f->ty)||f->owned)return false;payload=true;}}
+    return payload;
+}
+static bool page_pair_type(Type t){return !t.depth&&page_pair_class(page_class(t));}
+static int page_width(Type t){return page_pair_type(t)?2:1;}
+static bool page_type(Type t){return page_one_type(t)||page_pair_type(t);}
 /* These names describe VM imports, never a native dynamic-library allowance. */
 static const char *page_web_imports[]={"document_find_by_id","node_set_text","node_set_number","node_set_hidden","node_set_disabled",
     "node_is_hidden","node_is_disabled","node_is_checked","node_focus","node_kind","event_kind","event_target","event_prevent_default",
-    "state_get","state_set","state_remove","console_write","console_write_number"};
+    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id"};
 /* Parameter shapes: i int/handle, b bool, t borrowed text. */
-static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii"};
+static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t"};
 #define PAGE_WEB_FIRST 32
 static int page_web_count(void){return (int)(sizeof(page_web_imports)/sizeof(page_web_imports[0]));}
 static int page_import(Function *f){
@@ -55,7 +67,8 @@ static bool page_is_temp(Var *v){
     if(v->t&&v->t->kind==T_STR&&page_text_type(v->ty))return true; /* literal text temporaries: the literal is inlined */
     for(int i=0;i<page_temps.n;i++)if(page_temps.v[i]==v)return true;return false;
 }
-static int page_local_count(Function *f){int n=0;for(int i=0;i<f->vars.n;i++)if(!page_is_temp(f->vars.v[i]))n++;return n;}
+static int page_local_count(Function *f){int n=0;for(int i=0;i<f->vars.n;i++){Var *v=f->vars.v[i];if(!page_is_temp(v))n+=page_width(v->ty);}return n;}
+static int page_param_registers(Function *f){int n=f->owner&&f->receiver_mode?1:0;for(int i=0;i<f->params.n;i++)n+=page_width(((Var*)f->params.v[i])->ty);return n;}
 static void page_require_text(Node *n){
     /* Text is a literal or a local/parameter holding one; there is no text arithmetic yet. */
     if(n->kind==N_STR)return;
@@ -75,10 +88,10 @@ static void page_check_node(Node *n){
     case N_INT:case N_BOOL:case N_NAME:case N_UNARY:case N_BINARY:case N_COND:case N_SELF:
         if(n->kind==N_NAME&&page_text_type(n->ty))break; /* a text local is one packed register */
         page_require_type(n->ty,n->t);break;
-    case N_NEW:if(!page_scalar_class(n->cls))error(n->t,"page-asv2: new só de value struct com um campo int/bool ou enum sem dados");
+    case N_NEW:if(!page_scalar_class(n->cls)&&!page_pair_class(n->cls))error(n->t,"page-asv2: new só de value struct com um campo int/bool ou enum sem dados");
         page_require_type(n->ty,n->t);break;
     case N_MEMBER:if(!page_scalar_class(page_class(n->a->ty)))error(n->t,"page-asv2: campo fora do perfil");page_require_type(n->ty,n->t);break;
-    case N_MATCH:if(!page_scalar_class(n->cls)||!n->cls->tagged)error(n->t,"page-asv2: match só em enum sem dados");break;
+    case N_MATCH:if(!(page_scalar_class(n->cls)&&n->cls->tagged)&&!page_pair_class(n->cls))error(n->t,"page-asv2: match só em enum sem dados");break;
     case N_ARM:break;
     case N_BUILTIN:
         if(n->op==T_UTF8){page_require_text(n);return;}
@@ -93,18 +106,19 @@ static void page_check_node(Node *n){
 }
 static bool page_receiver(Function *f){return f->owner&&f->receiver_mode;}
 static void page_check_profile(void){
-    if(source_bytes>65536||tokens.n>16384||source_files.n+source_aliases.n>16||all_functions.n>128||generic_functions.n||generic_classes.n)
-        fatal("page-asv2: limite do perfil (64 KiB/16384 tokens/16 módulos/128 funções, sem generics)");
-    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(!page_scalar_class(c))error(c->t,"page-asv2: só value struct com um campo int/bool ou enum sem dados");}
     for(int i=0;i<all_functions.n;i++)if(((Function*)all_functions.v[i])->foreign)page_import(all_functions.v[i]);
+    /* Generic enums are allowed for AssisWeb: each instance (Option<Node>) is checked as its own class. */
+    if(source_bytes>65536||tokens.n>16384||source_files.n+source_aliases.n>16||all_functions.n>128||generic_functions.n||(generic_classes.n&&!page_web))
+        fatal("page-asv2: limite do perfil (64 KiB/16384 tokens/16 módulos/128 funções, sem generics)");
+    for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(c->type_params.n&&page_web)continue;if(!page_scalar_class(c)&&!page_pair_class(c))error(c->t,page_web?"page-asv2: só value struct com um campo int/bool, enum sem dados ou enum com um campo int/bool/Node por variante":"page-asv2: só value struct com um campo int/bool ou enum sem dados");}
     /* ASV3 frames have 32 registers; AssisWeb pages may use 24 of them for locals. */
     int max_locals=page_web?24:8;
     for(int i=0;i<global_constants.n;i++){GlobalConstant *g=global_constants.v[i];page_require_type(g->ty,g->t);page_check_node(g->value);}
     for(int i=0;i<all_functions.n;i++){
         Function *f=all_functions.v[i];
         if(f->foreign){if(!page_import(f))error(f->t,"page-asv2: extern fora do SDK do perfil");continue;}
-        if((f->owner&&(!page_scalar_class(f->owner)||!page_receiver(f)))||f->callback||f->params.n+page_receiver(f)>4||f->result_mode||(!page_type(f->result)&&!isvoid(f->result)))
-            error(f->t,"page-asv2: assinatura fora do perfil (0..4 argumentos int/bool/value struct/texto)");
+        if((f->owner&&(!page_scalar_class(f->owner)||!page_receiver(f)))||f->callback||page_param_registers(f)>(page_web?8:4)||f->result_mode||(!page_type(f->result)&&!isvoid(f->result))||(f==main_function&&page_pair_type(f->result)))
+            error(f->t,page_web?"page-asv2: assinatura fora do perfil (até 8 registradores de argumento; Option/Result ocupam 2)":"page-asv2: assinatura fora do perfil (0..4 argumentos int/bool/value struct/texto)");
         page_check_node(f->body);
         if(page_local_count(f)+page_receiver(f)>max_locals)error(f->t,page_web?"page-asv2: limite de 24 locais incluindo argumento":"page-asv2: limite de oito locais incluindo argumento");
         for(int j=0;j<f->vars.n;j++){Var *v=f->vars.v[j];
@@ -122,7 +136,7 @@ static PageInstruction *page_op(int op,int a,int b,int c,int32_t immediate){
 }
 static int page_local(Function *f,Var *v){
     if(page_is_temp(v))fatal("page-asv2: temporário sem registrador");
-    int at=page_receiver(f)?1:0;for(int i=0;i<f->vars.n;i++){Var *o=f->vars.v[i];if(o==v)return at;if(!page_is_temp(o))at++;}
+    int at=page_receiver(f)?1:0;for(int i=0;i<f->vars.n;i++){Var *o=f->vars.v[i];if(o==v)return at;if(!page_is_temp(o))at+=page_width(o->ty);}
     fatal("page-asv2: local não resolvido");return 0;
 }
 static int page_frame_base(Function *f){return page_local_count(f)+(page_receiver(f)?1:0);}
@@ -141,6 +155,11 @@ static void page_binary(int op,int r,int right,Token *site){
 }
 static void page_scalar(IRExpr *v,Function *f,int r);
 static void page_value(BackendValue *v,Function *f,int r);
+static void page_copy(int to,int from,int width){for(int i=0;i<width;i++)if(to+i!=from+i)page_op(16,to+i,from+i,0,0);}
+/* Arguments go to consecutive registers from r; a pair takes two. Returns the count. */
+static int page_arguments(Vec *arguments,Function *f,int r){
+    int at=r;for(int i=0;i<arguments->n;i++){BackendValue *a=arguments->v[i];page_value(a,f,at);at+=page_width(a->type);}return at-r;
+}
 static void page_room(Token *site,int r){if(r>=(page_web?32:16))error(site,page_web?"page-asv2: expressão excede 32 registradores; use locais intermediários":"page-asv2: expressão excede 16 registradores; use locais intermediários");}
 static void page_lazy_begin(int op,int r,int *skip,int *end){
     *skip=page_code.n;page_op(9,r,0,0,0);*end=-1;
@@ -171,18 +190,19 @@ static void page_value(BackendValue *v,Function *f,int r){
     switch(v->kind){
     case BV_SCALAR:page_scalar(v->scalar,f,r);break;
     case BV_CONSTANT:page_constant(r,v->bits);break;
-    case BV_LOCAL:page_op(16,r,page_local(f,v->local),0,0);break;
+    case BV_LOCAL:page_room(v->site,r+page_width(v->type)-1);page_copy(r,page_local(f,v->local),page_width(v->type));break;
     case BV_CALL:
         if(v->mode==BC_VIRTUAL||v->mode==BC_SUPER){
             if(!v->callee||!page_scalar_class(v->callee->owner))error(v->site,"page-asv2: método fora do perfil");
-            page_value(v->a,f,r);for(int i=0;i<v->arguments.n;i++)page_value(v->arguments.v[i],f,r+1+i);
-            page_op(10,r,r,v->arguments.n,0)->callee=v->callee;break;
+            page_value(v->a,f,r);int count=1+page_arguments(&v->arguments,f,r+1);
+            page_op(10,r,r,count-1,0)->callee=v->callee;break;
         }
         if(v->mode!=BC_DIRECT)error(v->site,"page-asv2: chamada indireta fora do perfil");
-        for(int i=0;i<v->arguments.n;i++)page_value(v->arguments.v[i],f,r+i);
-        if(!v->arguments.n)page_constant(r,0);
+        {int count=page_arguments(&v->arguments,f,r);
+        if(page_pair_type(v->type))page_room(v->site,r+1);
+        if(!count)page_constant(r,0);
         if(v->callee->foreign){int id=page_import(v->callee);page_op(12,r,r,page_import_arity(id)==2?r+1:0,id);}
-        else page_op(10,r,r,v->arguments.n?v->arguments.n-1:0,0)->callee=v->callee;break;
+        else page_op(10,r,r,count?count-1:0,0)->callee=v->callee;}break;
     case BV_BINARY:
         page_value(v->a,f,r);
         if(v->op==T_AND||v->op==T_OR){int skip,end;page_lazy_begin(v->op,r,&skip,&end);page_value(v->b,f,r);page_lazy_end(skip,end);break;}
@@ -194,11 +214,19 @@ static void page_value(BackendValue *v,Function *f,int r){
     case BV_SELF:if(!page_receiver(f))error(v->site,"page-asv2: self fora de método");page_op(16,r,0,0,0);break;
     case BV_STRING:page_constant(r,page_text(v->text,v->length,v->site));break;
     case BV_UTF8:page_constant(r,page_text(v->text,v->length,v->site));break;
-    case BV_ADDR_LOCAL:page_op(16,r,page_local(f,v->local),0,0);break; /* newtype: its address stands for its value */
-    case BV_ADDR_FIELD:case BV_LOAD:case BV_TAKE:page_value(v->a,f,r);break;
+    case BV_ADDR_LOCAL:page_room(v->site,r+page_width(v->local->ty)-1);page_copy(r,page_local(f,v->local),page_width(v->local->ty));break; /* its address stands for its value */
+    case BV_ADDR_FIELD:
+        page_value(v->a,f,r);
+        if(page_pair_type(v->a->type)){if(v->offset!=0&&v->offset!=8)error(v->site,"page-asv2: campo de enum fora do perfil");if(v->offset==8)page_op(16,r,r+1,0,0);}
+        break;
+    case BV_LOAD:case BV_TAKE:page_value(v->a,f,r);break;
     case BV_NONNULL:page_value(v->a,f,r);break;
-    case BV_MATERIALIZE:page_value(v->a,f,r);if(!page_is_temp(v->local))page_op(16,page_local(f,v->local),r,0,0);break;
+    case BV_MATERIALIZE:page_value(v->a,f,r);if(!page_is_temp(v->local))page_copy(page_local(f,v->local),r,page_width(v->local->ty));break;
     case BV_CONSTRUCT:
+        if(page_pair_class(v->layout)){
+            page_room(v->site,r+1);if(v->arguments.n)page_value(v->arguments.v[0],f,r+1);else page_constant(r+1,0);
+            page_constant(r,(uint64_t)v->offset);break;
+        }
         if(!page_scalar_class(v->layout))error(v->site,"page-asv2: construção fora do perfil");
         if(v->tagged)page_constant(r,(uint64_t)v->offset);else page_value(v->arguments.v[0],f,r);break;
     case BV_COND:{
@@ -216,21 +244,21 @@ static void page_write(const char *path){
             BackendBlock *b=bf->blocks.v[j];pf->blocks[j]=page_code.n;
             for(int k=0;k<b->instructions.n;k++){
                 BackendInstruction *op=b->instructions.v[k];
-                if(op->kind==BI_STORE_LOCAL){page_value(op->value,f,r);page_op(16,page_local(f,op->local),r,0,0);}
+                if(op->kind==BI_STORE_LOCAL){page_value(op->value,f,r);page_copy(page_local(f,op->local),r,page_width(op->local->ty));}
                 else if(op->kind==BI_EVAL)page_value(op->value,f,r);
                 else if(op->kind==BI_SAVE_RETURN){if(op->value)page_value(op->value,f,r);else page_constant(r,0);}
                 else if(op->kind!=BI_SITE&&op->kind!=BI_SCOPE_BEGIN&&op->kind!=BI_SCOPE_END)error(op->site,"page-asv2: instrução IR fora do perfil");
             }
-            if(b->terminator==BT_RETURN)page_op(11,r,0,0,0);
+            if(b->terminator==BT_RETURN)page_op(11,r,0,page_pair_type(f->result)?1:0,0);
             else if(b->terminator==BT_JUMP)page_op(8,0,0,0,0)->block=b->yes;
             else if(b->terminator==BT_BRANCH){page_value(b->condition,f,r);page_op(9,r,0,0,0)->block=b->no;page_op(8,0,0,0,0)->block=b->yes;}
             else if(b->terminator==BT_TAIL){
-                for(int k=0;k<b->arguments.n;k++)page_value(b->arguments.v[k],f,r+k);
-                for(int k=0;k<b->arguments.n;k++)page_op(16,k,r+k,0,0);page_op(8,0,0,0,0)->block=0;
+                int count=page_arguments(&b->arguments,f,r);
+                for(int k=0;k<count;k++)page_op(16,k,r+k,0,0);page_op(8,0,0,0,0)->block=0;
             }else if(b->terminator==BT_MATCH){
-                page_value(b->condition,f,r);
+                page_value(b->condition,f,r);int t=r+page_width(b->condition->type);page_room(b->condition->site,t);
                 for(int k=0;k<b->cases.n;k++){BackendCase *choice=b->cases.v[k];
-                    page_constant(r+1,(uint64_t)choice->tag);page_op(6,r+1,r,r+1,0);page_op(15,r+1,r+1,0,0);page_op(9,r+1,0,0,0)->block=choice->target;}
+                    page_constant(t,(uint64_t)choice->tag);page_op(6,t,r,t,0);page_op(15,t,t,0,0);page_op(9,t,0,0,0)->block=choice->target;}
                 page_op(26,0,0,0,0);
             }else page_op(26,0,0,0,0); /* explicit unreachable/missing-return trap */
         }

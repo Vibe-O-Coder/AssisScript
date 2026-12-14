@@ -39,6 +39,9 @@ para um handler faz o host recusar a página ao carregar.
 | `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()` |
 | `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility` (fase 1 entrega Load e Click) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
+| `Option<T>` | `None` ou `Some(valor)` |
+| `Result<T, E>` | `Ok(valor)` ou `Err(erro)` |
+| `WebError` | `NotFound`, `NodeGone`, `WrongKind`, `InvalidValue`, `QuotaExceeded`, `NotAllowed` |
 
 `set_text` nunca interpreta marcação: `"<div>"` aparece como texto.
 `set_disabled` vale para botões, campos, `Select` e `Textarea`; `focus` também
@@ -48,7 +51,7 @@ para `Link`.
 
 | Namespace | Funções |
 |---|---|
-| `document` | `require_by_id(id): Node` |
+| `document` | `find_by_id(id): Option<Node>`, `require_by_id(id): Node` |
 | `state` | `get_int`, `set_int`, `get_bool`, `set_bool`, `remove` |
 | `console` | `log`, `warn`, `error`, `log_number` |
 
@@ -56,8 +59,21 @@ O estado é lido pelo FluxStyle (`input x = state("count", 0)`); o SansSCript
 anima a mudança. A página não mexe em geometria nem em estilo: ela muda
 estado, texto e marcações, e o FS/SSC decidem a aparência e o movimento.
 
-## Erros
+## Erros, Option e Result
 
-Na fase 1, uso errado para a página com um motivo (NotFound, NodeGone,
-WrongKind, InvalidValue, QuotaExceeded, NotAllowed) em vez de devolver código.
-Ver o [contrato](ecossistema/PERFIL-PAGINA-ASV3.md#falhas-de-contrato).
+Quando a página pode reagir, a API devolve `Option` ou `Result`, e `?` devolve
+cedo o `None` ou o `Err`:
+
+```assis
+fn rename(id: slice<byte>): Option<Node> {
+    val node = document::find_by_id(id)?;
+    node.set_text("Renamed");
+    return new Option<Node>.Some(node);
+}
+```
+
+As funções da própria página também podem devolver `Option` e `Result` de um
+valor de um registrador (`int`, `bool`, `Node`, um enum sem dados). Uso errado
+da API (um nó de outra geração, `focus` fora de um evento do usuário) continua
+parando a página com o motivo no console. Ver o
+[contrato](ecossistema/PERFIL-PAGINA-ASV3.md#falhas-de-contrato).

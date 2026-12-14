@@ -1,0 +1,18 @@
+// Shared AssisWeb types, imported by std/web.assis. Kept outside any namespace.
+/// A value that may be missing. `?` returns None early from a function that
+/// also returns an Option.
+enum Option<T>{ None; Some(T); }
+/// Success or a reason. `?` returns the Err early from a function that also
+/// returns a Result with the same error type.
+enum Result<T,E>{ Ok(T); Err(E); }
+/// Why a web call failed. The host's failure code is the tag plus one.
+enum WebError{ NotFound; NodeGone; WrongKind; InvalidValue; QuotaExceeded; NotAllowed; }
+
+/// Host codes are the declaration order (Load is 0).
+enum EventKind{ Load; Click; Input; Change; Submit; Key; Focus; Blur; Toggle; Visibility; }
+/// The tag is the HTDL semantic type number (Other is 0 for unknown types).
+enum NodeKind{ Other; Document; Head; Title; Body; Container; Paragraph; Text; Heading; Button;
+    Meta; Script; Main; Section; Header; Footer; Nav; Link; List; Item; Label; Input; Form; Image;
+    Presentation; Emphasis; Strong; Code; Span; Break; Separator; Quote; Preformatted; Table; Row; Cell;
+    HeaderCell; Figure; Caption; Article; Aside; Details; Summary; Select; SelectOption; Textarea; }
+

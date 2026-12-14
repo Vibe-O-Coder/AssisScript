@@ -25,6 +25,12 @@ compilação. Instalar ou editar esses arquivos em disco não muda a página.
   `Node` e `Event`) e enums sem dados (como `EventKind`) ocupam um registrador.
   Métodos de `value struct` são chamadas diretas.
 - **`match`** sobre enums sem dados, com `_`.
+- **Pares (fase 2).** Um enum em que cada variante carrega no máximo um campo
+  de um registrador (`Option<Node>`, `Result<int, WebError>`) ocupa dois
+  registradores: tag e conteúdo. Vale para locais, argumentos, retorno,
+  `match` e `?`. Enums genéricos são aceitos; cada instância é checada.
+  Uma função de página tem até 8 registradores de argumento (um par conta 2);
+  `main` não retorna par.
 - **32 registradores por frame** (ASV2: 16) e até 24 locais por função
   (ASV2: 8). Temporários e variáveis que guardam texto literal não gastam
   registrador.
@@ -47,6 +53,11 @@ Little-endian, sem padding nem ponteiros:
 | 24.. | instruções, 8 bytes cada, como no ASV2 |
 | depois | segmento de texto (inicializa a memória da VM) |
 | depois | exports: u32 pc, u8 tamanho do nome (1..64), nome ASCII |
+
+A chamada (op 10) aceita até 8 registradores de argumento (`c` ≤ 7). O
+retorno (op 11) com `c = 1` devolve dois registradores (`a`, `a+1`) para o
+destino e o seguinte; sem chamador, ou com destino no último registrador, a VM
+para com estado -13.
 
 O arquivo inteiro tem no máximo 256 KiB. Nomes de export são únicos e o pc
 aponta para o início de uma função.
@@ -76,6 +87,7 @@ Os imports ASV2 (1..8, `htdl_v1`) continuam iguais. A API web usa os números
 | 47 | state_remove | texto | 0 |
 | 48 | console_write | nível 0..2, texto | 0 |
 | 49 | console_write_number | nível, int | 0 |
+| 50 | document_query_by_id | texto | nó, ou 0 se não existe (fase 2) |
 
 O host valida cada texto (faixa dentro do segmento e UTF-8) antes de usá-lo.
 Um nó é `geração * 2048 + índice + 1`; depois de recarregar a página, nós
@@ -85,10 +97,10 @@ antigos não valem mais. Um evento é o número da requisição que está rodand
 
 Uso errado da API para a página (estado -14 na VM) e o host guarda o motivo:
 1 NotFound, 2 NodeGone, 3 WrongKind, 4 InvalidValue, 5 QuotaExceeded,
-6 NotAllowed. Na fase 1 a API não devolve códigos de erro: uma página que
-recebe um nó inválido não tem o que fazer com ele, e parar é mais seguro do
-que seguir com um valor errado. `Option`/`Result` com `?` entram na fase 2
-para as operações em que a página pode reagir (por exemplo, `find_by_id`).
+6 NotAllowed (o enum `WebError` tem a mesma ordem, a partir de 0). Uma página
+que recebe um nó inválido não tem o que fazer com ele, e parar é mais seguro
+do que seguir com um valor errado. Onde a página pode reagir, a API devolve
+`Option` ou `Result` (fase 2): `document::find_by_id` devolve `Option<Node>`.
 
 ## Limites
 

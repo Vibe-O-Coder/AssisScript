@@ -6,6 +6,7 @@
 import "std/web/document.assis";
 import "std/web/state.assis";
 import "std/web/console.assis";
+import "std/web/types.assis";
 
 extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_set_number") fn assisweb_node_set_number(node:int,value:int):int;
@@ -47,12 +48,3 @@ value struct Event{
     /// Cancels the default action, like following a link or submitting a form.
     fn prevent_default(self):void{unsafe{assisweb_event_prevent_default(self.handle);}}
 }
-
-/// Host codes are the declaration order (Load is 0).
-enum EventKind{ Load; Click; Input; Change; Submit; Key; Focus; Blur; Toggle; Visibility; }
-/// The tag is the HTDL semantic type number (Other is 0 for unknown types).
-enum NodeKind{ Other; Document; Head; Title; Body; Container; Paragraph; Text; Heading; Button;
-    Meta; Script; Main; Section; Header; Footer; Nav; Link; List; Item; Label; Input; Form; Image;
-    Presentation; Emphasis; Strong; Code; Span; Break; Separator; Quote; Preformatted; Table; Row; Cell;
-    HeaderCell; Figure; Caption; Article; Aside; Details; Summary; Select; SelectOption; Textarea; }
-

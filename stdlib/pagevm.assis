@@ -12,7 +12,7 @@ safe fn signed_word(borrow data:slice<byte>,at:int):int{
 }
 /// AssisWeb imports (format 3) are numbered from 32 in the order of the
 /// assisweb_v1 table in docs/ecossistema/PERFIL-PAGINA-ASV3.md.
-public pure fn web_import_count():int{return 18;}
+public pure fn web_import_count():int{return 19;}
 safe fn valid_instruction(borrow data:slice<byte>,at:int,count:int,format:int):bool{
     val op:int=int(data[at]);val a:int=int(data[at+1]);
     val b:int=int(data[at+2]);val c:int=int(data[at+3]);val immediate:int=signed_word(data,at+4);
@@ -24,12 +24,13 @@ safe fn valid_instruction(borrow data:slice<byte>,at:int,count:int,format:int):b
         if(op==16 || op==24 || op==25){return b<regs && c==0 && immediate==0;}
         return b<regs && c<regs && immediate==0;
     }
+    if(op==11 && format==3){return b==0 && (c==0 || (c==1 && a+1<regs)) && immediate==0;}
     if(op==0 || op==11){return b==0 && c==0 && immediate==0;}
     if(op==1){return b==0 && c==0;}
     if(op>=2 && op<=7){return b<regs && c<regs && immediate==0;}
     if(op==8){return a==0 && b==0 && c==0 && immediate>=0 && immediate<count;}
     if(op==9){return b==0 && c==0 && immediate>=0 && immediate<count;}
-    if(op==10){return b<regs && ((format==1 && c==0) || (format>=2 && c<=3 && b+c<regs)) && immediate>=0 && immediate<count;}
+    if(op==10){return b<regs && ((format==1 && c==0) || (format==2 && c<=3 && b+c<regs) || (format==3 && c<=7 && b+c<regs)) && immediate>=0 && immediate<count;}
     if(op==12){
         if(format==1){return b<regs && c==0 && immediate==1;}
         if(format==3 && immediate>=32 && immediate<32+web_import_count()){return b<regs && c<regs;}
@@ -208,9 +209,12 @@ public final class Instance{
             }
             else if(op==11){
                 val result:int=self.registers[base+a];
+                // c==1 (ASV3) returns a two-register value such as Option<Node>: tag, payload.
+                if(c==1 && (self.frame==0 || self.destinations[self.frame]+1>=self.frame_size)){self.state= -13;return self.state;}
                 if(self.frame==0){self.output=result;self.state=2;return 2;}
                 self.pc=self.returns[self.frame];val dest:int=self.destinations[self.frame];
                 self.frame--;self.registers[self.frame*self.frame_size+dest]=result;
+                if(c==1){self.registers[self.frame*self.frame_size+dest+1]=self.registers[base+a+1];}
             }
             else if(op==12){
                 if(immediate!=1){
