@@ -39,6 +39,16 @@ layout.width/height/padding/children/align/overflow, paint.background/text/
 radius/opacity, text.size/weight/align, target.offsetX/offsetY. `children`
 codifica `gap_q*4 + mode`, block=0, row=1, column=2. É representação local.
 
+FS 0.2 (cabeçalho `fluxstyle 0.2;`, [especificação](https://github.com/Vibe-O-Coder/FluxStyle-FS-/blob/main/docs/FS-0.2.md)): propriedades
+16..26 layout.minWidth/maxWidth/minHeight/maxHeight/margin/grow,
+paint.borderWidth/borderColor, text.lineHeight, layout.justify/wrap; `grid`
+codifica `colunas*2^36 + gap_q*4 + 3`; align ganha spaceBetween=4,
+spaceAround=5 e spaceEvenly=6 (só em justify). `Style` guarda 26 valores e
+`commit` aceita 15 (hosts 0.1) ou 26. `input_index` também procura na cadeia
+`extends`. Entradas `parent.<grupo>.<propriedade>` são fornecidas pelo host como
+`parent.availableWidth`; sem valor, F303. Novos códigos: F208 (seletor) e F307
+(override sem base). flowpage e pageframe ainda usam só as propriedades 1..15.
+
 `Number(code,value)` e add/subtract/multiply/divide/decimal implementam o
 perfil numérico. Escala 65536; faixa pública codificada -2147483648..2147483647;
 time usa segundos e frequency Hz, portanto `4Hz * 500ms == 2`. Produto e
