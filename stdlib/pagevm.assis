@@ -3,34 +3,39 @@ namespace pagevm;
 /// ASV1 is an experimental integer/boolean register machine, not an AssisScript
 /// page backend or an OS sandbox. No FFI, file, network, process or clock opcode.
 public pure fn version():int{return 1;}
-public pure fn format_version():int{return 2;}
+public pure fn format_version():int{return 3;}
 safe fn word(borrow data:slice<byte>,at:int):int{
     return int(data[at])+int(data[at+1])*256+int(data[at+2])*65536+int(data[at+3])*16777216;
 }
 safe fn signed_word(borrow data:slice<byte>,at:int):int{
     val n:int=word(data,at);if(n>=2147483648){return n-4294967296;}return n;
 }
+/// AssisWeb imports (format 3) are numbered from 32 in the order of the
+/// assisweb_v1 table in docs/ecossistema/PERFIL-PAGINA-ASV3.md.
+public pure fn web_import_count():int{return 18;}
 safe fn valid_instruction(borrow data:slice<byte>,at:int,count:int,format:int):bool{
     val op:int=int(data[at]);val a:int=int(data[at+1]);
     val b:int=int(data[at+2]);val c:int=int(data[at+3]);val immediate:int=signed_word(data,at+4);
-    if(op>26 || (format==1 && op>15) || a>=16){return false;}
+    let regs:int=16;if(format==3){regs=32;}
+    if(op>26 || (format==1 && op>15) || a>=regs){return false;}
     if(op>=16){
         if(op==23){return b==0 && c==0;}
         if(op==26){return a==0 && b==0 && c==0 && immediate==0;}
-        if(op==16 || op==24 || op==25){return b<16 && c==0 && immediate==0;}
-        return b<16 && c<16 && immediate==0;
+        if(op==16 || op==24 || op==25){return b<regs && c==0 && immediate==0;}
+        return b<regs && c<regs && immediate==0;
     }
     if(op==0 || op==11){return b==0 && c==0 && immediate==0;}
     if(op==1){return b==0 && c==0;}
-    if(op>=2 && op<=7){return b<16 && c<16 && immediate==0;}
+    if(op>=2 && op<=7){return b<regs && c<regs && immediate==0;}
     if(op==8){return a==0 && b==0 && c==0 && immediate>=0 && immediate<count;}
     if(op==9){return b==0 && c==0 && immediate>=0 && immediate<count;}
-    if(op==10){return b<16 && ((format==1 && c==0) || (format==2 && c<=3 && b+c<16)) && immediate>=0 && immediate<count;}
+    if(op==10){return b<regs && ((format==1 && c==0) || (format>=2 && c<=3 && b+c<regs)) && immediate>=0 && immediate<count;}
     if(op==12){
-        if(format==1){return b<16 && c==0 && immediate==1;}
-        return b<16 && immediate>=1 && immediate<=8 && ((immediate==4 && c<16) || (immediate!=4 && c==0));
+        if(format==1){return b<regs && c==0 && immediate==1;}
+        if(format==3 && immediate>=32 && immediate<32+web_import_count()){return b<regs && c<regs;}
+        return b<regs && immediate>=1 && immediate<=8 && ((immediate==4 && c<regs) || (immediate!=4 && c==0));
     }
-    return b<16 && c==0 && immediate==0;
+    return b<regs && c==0 && immediate==0;
 }
 
 /// A host constructs each instance with non-reused identity/origin/generation.
@@ -46,28 +51,78 @@ public final class Instance{
     private let granted:bool;private let state:int;private let output:int;
     private let entry:int;private let event_request:int;private let pending_import:int;
     private let pending_arg:int;private let pending_second:int;private let pending_register:int;
+    private own exports:*int;private own names:*byte;private let export_total:int;
+    private let data_size:int;private let format_id:int;private let frame_size:int;
     fn init(borrow mut self,instance:int,origin:int,generation:int,borrow data:slice<byte>,
             max_memory:int,max_frames:int,max_steps:int,max_host_calls:int):void{
         self.state=-1;
-        if(instance<=0 || origin<=0 || generation<=0 || len(data)<16 || len(data)>131088 ||
+        if(instance<=0 || origin<=0 || generation<=0 || len(data)<16 || len(data)>262144 ||
            max_memory<0 || max_memory>65536 || max_frames<1 || max_frames>128 ||
            max_steps<1 || max_steps>1000000 || max_host_calls<0 || max_host_calls>10000){return;}
-        if(data[0]!=65 || data[1]!=83 || data[2]!=86 || (data[3]!=49 && data[3]!=50)){return;}
+        if(data[0]!=65 || data[1]!=83 || data[2]!=86 || data[3]<49 || data[3]>51){return;}
         val format:int=int(data[3])-48;
         val count:int=word(data,4);val entry:int=word(data,8);val memory:int=word(data,12);
-        if(count<1 || count>16384 || len(data)!=16+count*8 || entry>=count || memory>max_memory){return;}
-        for(let i:int=0;i<count;i++){if(!valid_instruction(data,16+i*8,count,format)){return;}}
+        let header:int=16;let text_bytes:int=0;let exported:int=0;let table:int=0;
+        if(format==3){
+            if(len(data)<24){return;}header=24;text_bytes=word(data,16);exported=word(data,20);
+            if(text_bytes>memory || exported>256){return;}
+        }
+        if(count<1 || count>16384 || entry>=count || memory>max_memory){return;}
+        val code_end:int=header+count*8;
+        if(format<3 && len(data)!=code_end){return;}
+        if(format==3){self.frame_size=32;}else{self.frame_size=16;}
+        if(format==3){
+            if(len(data)<code_end+text_bytes){return;}
+            let at:int=code_end+text_bytes;
+            for(let i:int=0;i<exported;i++){
+                if(at+5>len(data)){return;}val pc:int=word(data,at);val size:int=int(data[at+4]);
+                if(pc>=count || size<1 || size>64 || at+5+size>len(data)){return;}at+=5+size;table+=size;
+            }
+            if(at!=len(data)){return;}
+        }
+        for(let i:int=0;i<count;i++){if(!valid_instruction(data,header+i*8,count,format)){return;}}
         self.state=-4;
         self.code=try_alloc<byte>(count*8);self.memory=try_alloc<byte>(memory);
-        self.registers=try_alloc<int>(max_frames*16);self.returns=try_alloc<int>(max_frames);
+        self.registers=try_alloc<int>(max_frames*self.frame_size);self.returns=try_alloc<int>(max_frames);
         self.destinations=try_alloc<int>(max_frames);
-        if(self.code==null || self.memory==null || self.registers==null || self.returns==null || self.destinations==null){return;}
-        for(let i:int=0;i<count*8;i++){self.code[i]=data[i+16];}
+        self.exports=try_alloc<int>(exported*3+1);self.names=try_alloc<byte>(table+1);
+        if(self.code==null || self.memory==null || self.registers==null || self.returns==null || self.destinations==null ||
+           self.exports==null || self.names==null){return;}
+        for(let i:int=0;i<count*8;i++){self.code[i]=data[i+header];}
+        for(let i:int=0;i<text_bytes;i++){self.memory[i]=data[code_end+i];}
+        let at:int=code_end+text_bytes;let name_at:int=0;
+        for(let i:int=0;i<exported;i++){
+            val size:int=int(data[at+4]);self.exports[i*3]=word(data,at);self.exports[i*3+1]=name_at;self.exports[i*3+2]=size;
+            for(let j:int=0;j<size;j++){self.names[name_at+j]=data[at+5+j];}name_at+=size;at+=5+size;
+        }
+        self.export_total=exported;self.data_size=text_bytes;self.format_id=format;
         self.instance_id=instance;self.origin_id=origin;self.generation_id=generation;
         self.instruction_count=count;self.memory_size=memory;self.pc=entry;self.entry=entry;self.frames=max_frames;
         self.fuel_limit=max_steps;self.host_limit=max_host_calls;self.state=0;
     }
     fn status(borrow self):int{return self.state;}
+    fn format(borrow self):int{return self.format_id;}
+    /// Named event handlers (format 3): functions taking one Event.
+    fn export_count(borrow self):int{return self.export_total;}
+    fn find_export(borrow self,borrow name:slice<byte>):int{
+        for(let i:int=0;i<self.export_total;i++){
+            if(self.exports[i*3+2]!=len(name)){continue;}
+            let same:bool=true;val at:int=self.exports[i*3+1];
+            for(let j:int=0;j<len(name);j++){if(self.names[at+j]!=name[j]){same=false;break;}}
+            if(same){return i;}
+        }
+        return -1;
+    }
+    /// A text argument is (offset<<32)|length inside page memory. -1 if the
+    /// range is outside memory; the host also validates UTF-8 before use.
+    fn text_length(borrow self,packed:int):int{
+        if(packed<0){return -1;}val at:int=packed>>32;val size:int=packed&4294967295;
+        if(size>self.memory_size || at>self.memory_size-size){return -1;}return size;
+    }
+    fn text_byte(borrow self,packed:int,index:int):int{
+        val size:int=self.text_length(packed);if(size<0 || index<0 || index>=size){return -1;}
+        return int(self.memory[(packed>>32)+index]);
+    }
     fn result(borrow self):int{return self.output;}
     fn steps(borrow self):int{return self.fuel_used;}
     fn host_calls(borrow self):int{return self.host_used;}
@@ -83,6 +138,20 @@ public final class Instance{
             instance!=self.instance_id || origin!=self.origin_id || generation!=self.generation_id){return false;}
         self.event_request=request;self.pc=self.entry;self.frame=0;self.output=0;self.state=0;
         for(let i:int=0;i<len(self.registers);i++){self.registers[i]=0;}return true;
+    }
+    /// Format 3: runs the named handler with its Event handle in r0. Same
+    /// identity checks as begin_event; fuel stays cumulative.
+    fn begin_handler(borrow mut self,instance:int,origin:int,generation:int,request:int,export:int,argument:int):bool{
+        if(export<0 || export>=self.export_total){return false;}
+        if(!self.begin_event(instance,origin,generation,request)){return false;}
+        self.pc=self.exports[export*3];self.registers[0]=argument;return true;
+    }
+    /// A host contract failure (stale node, wrong kind, invalid text) stops
+    /// the page permanently; the host reports the reason in its console.
+    fn fail(borrow mut self,instance:int,origin:int,generation:int,request:int,call:int):bool{
+        if(self.state!=3 || instance!=self.instance_id || origin!=self.origin_id || generation!=self.generation_id ||
+            request!=self.event_request || call!=self.host_used){return false;}
+        self.pending_import=0;self.state=-14;return true;
     }
     /// Reply must match this exact event and monotonic call. No pointer or host
     /// reference enters the machine. Replays and responses after close fail.
@@ -114,7 +183,7 @@ public final class Instance{
             val at:int=self.pc*8;val op:int=int(self.code[at]);
             val a:int=int(self.code[at+1]);val b:int=int(self.code[at+2]);val c:int=int(self.code[at+3]);
             val immediate:int=signed_word(slice_of(self.code,0,len(self.code)),at+4);
-            val base:int=self.frame*16;self.pc++;
+            val base:int=self.frame*self.frame_size;self.pc++;
             if(op==0){self.output=self.registers[base+a];self.state=2;return 2;}
             else if(op==1){self.registers[base+a]=immediate;}
             else if(op==2){self.registers[base+a]=self.registers[base+b]+self.registers[base+c];}
@@ -134,14 +203,14 @@ public final class Instance{
                 if(self.frame+1==self.frames){self.state=-6;return self.state;}
                 self.frame++;
                 self.returns[self.frame]=self.pc;self.destinations[self.frame]=a;
-                for(let i:int=0;i<16;i++){self.registers[self.frame*16+i]=0;}
-                for(let i:int=0;i<=c;i++){self.registers[self.frame*16+i]=self.registers[base+b+i];}self.pc=immediate;
+                for(let i:int=0;i<self.frame_size;i++){self.registers[self.frame*self.frame_size+i]=0;}
+                for(let i:int=0;i<=c;i++){self.registers[self.frame*self.frame_size+i]=self.registers[base+b+i];}self.pc=immediate;
             }
             else if(op==11){
                 val result:int=self.registers[base+a];
                 if(self.frame==0){self.output=result;self.state=2;return 2;}
                 self.pc=self.returns[self.frame];val dest:int=self.destinations[self.frame];
-                self.frame--;self.registers[self.frame*16+dest]=result;
+                self.frame--;self.registers[self.frame*self.frame_size+dest]=result;
             }
             else if(op==12){
                 if(immediate!=1){

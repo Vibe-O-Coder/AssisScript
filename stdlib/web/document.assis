@@ -1,0 +1,5 @@
+namespace document;
+extern("assis_web_v1","assis_web_v1","document_find_by_id") fn native_find_by_id(borrow id:slice<byte>):int;
+
+/// The node with this id. Stops the page with "NotFound" if there is none.
+public fn require_by_id(borrow id:slice<byte>):Node{unsafe{return new Node(native_find_by_id(id));}}

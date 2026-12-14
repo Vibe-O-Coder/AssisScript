@@ -1,0 +1,328 @@
+namespace webpage;
+import "std/pagevm.assis";
+import "std/htdl.assis";
+
+/// Trusted host of the AssisWeb API v1 (assisweb_v1) for one page. It runs
+/// ASV3 bytecode compiled from std/web.assis pages, answers document, node,
+/// state, event and console imports, and keeps every mutation in its own
+/// bounded tables: the caller's HTDL tree is only read during load. Not an OS
+/// sandbox; native page code is never executed.
+///
+/// Event kinds follow web.assis EventKind: 0 Load, 1 Click. Failures (see
+/// failure()) stop the page: 1 NotFound, 2 NodeGone, 3 WrongKind,
+/// 4 InvalidValue, 5 QuotaExceeded, 6 NotAllowed.
+public pure fn first_import():int{return 32;}
+public pure fn max_nodes():int{return 1024;}
+public pure fn max_state():int{return 64;}
+public pure fn max_console():int{return 64;}
+
+pure fn focusable(kind:int):bool{return kind==9 || kind==17 || kind==21 || kind==43 || kind==45;}
+pure fn disableable(kind:int):bool{return kind==9 || kind==21 || kind==43 || kind==45;}
+pure fn key_char(c:int,first:bool):bool{
+    if(c>=97 && c<=122){return true;}if(first){return false;}
+    return (c>=48 && c<=57) || c==95 || c==46 || c==45;
+}
+
+public final class Page{
+    private own machine:pagevm::Instance;
+    private own kinds:*int;private own flags:*int;private own handlers:*int;
+    private own id_at:*int;private own id_size:*int;private own ids:*byte;
+    private own text_starts:*int;private own text_sizes:*int;private own texts:*byte;private own spare:*byte;
+    private own state_keys:*byte;private own state_key_size:*int;private own state_values:*int;
+    private own log_level:*int;private own log_at:*int;private own log_size:*int;private own log_text:*byte;
+    private own queue_request:*int;private own queue_kind:*int;private own queue_node:*int;
+    private let node_total:int;private let text_used:int;private let state_total:int;
+    private let log_total:int;private let log_used:int;
+    private let first:int;private let queued:int;private let last_request:int;
+    private let event_request:int;private let event_kind:int;private let event_node:int;
+    private let instance_id:int;private let origin_id:int;private let generation_id:int;
+    private let running:bool;private let opened:bool;private let prevented:bool;
+    private let focus_index:int;private let failure_code:int;
+
+    fn init(borrow mut self,instance:int,origin:int):void{
+        if(instance<=0 || origin<=0){return;}
+        self.kinds=try_alloc<int>(1024);self.flags=try_alloc<int>(1024);self.handlers=try_alloc<int>(1024);
+        self.id_at=try_alloc<int>(1024);self.id_size=try_alloc<int>(1024);self.ids=try_alloc<byte>(65536);
+        self.text_starts=try_alloc<int>(1024);self.text_sizes=try_alloc<int>(1024);
+        self.texts=try_alloc<byte>(65536);self.spare=try_alloc<byte>(65536);
+        self.state_keys=try_alloc<byte>(64*64);self.state_key_size=try_alloc<int>(64);self.state_values=try_alloc<int>(64);
+        self.log_level=try_alloc<int>(64);self.log_at=try_alloc<int>(64);self.log_size=try_alloc<int>(64);self.log_text=try_alloc<byte>(16384);
+        self.queue_request=try_alloc<int>(32);self.queue_kind=try_alloc<int>(32);self.queue_node=try_alloc<int>(32);
+        if(self.kinds==null || self.flags==null || self.handlers==null || self.id_at==null || self.id_size==null || self.ids==null ||
+           self.text_starts==null || self.text_sizes==null || self.texts==null || self.spare==null || self.state_keys==null ||
+           self.state_key_size==null || self.state_values==null || self.log_level==null || self.log_at==null ||
+           self.log_size==null || self.log_text==null || self.queue_request==null || self.queue_kind==null || self.queue_node==null){return;}
+        self.instance_id=instance;self.origin_id=origin;self.opened=true;self.focus_index= -1;
+    }
+    fn is_open(borrow self):bool{return self.opened;}
+    fn status(borrow self):int{if(self.machine==null){return -9;}return self.machine.status();}
+    fn generation(borrow self):int{return self.generation_id;}
+    fn failure(borrow self):int{return self.failure_code;}
+    fn node_count(borrow self):int{return self.node_total;}
+    fn focused(borrow self):int{return self.focus_index;}
+    fn default_prevented(borrow self):bool{return self.prevented;}
+
+    /// Loads an ASV3 program for a validated HTDL document. Copies a bounded
+    /// projection (kind, hidden/disabled/checked, id, on:click handler) and
+    /// queues the Load event that runs main. 0 ok, -1 invalid, -4 memory,
+    /// -9 closed, -15 not an AssisWeb program, -16 on:click names no handler.
+    fn load(borrow mut self,borrow document:documents::Document,borrow code:slice<byte>,frames:int,fuel:int,calls:int):int{
+        if(!self.opened){return -9;}
+        if(!document.is_open() || !document.has_root() || htdl::kind(document.nodes(),document.nodes().root())!=1){return -1;}
+        val generation:int=self.generation_id+1;
+        own machine:pagevm::Instance=try_new pagevm::Instance(self.instance_id,self.origin_id,generation,code,65536,frames,fuel,calls);
+        if(machine==null){return -4;}val status:int=machine.status();if(status!=0){return status;}
+        if(machine.format()!=3){return -15;}
+        own name:*byte=try_alloc<byte>(64);if(name==null){return -4;}
+        let count:int=0;let used:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        while(true){
+            at=htdl::query(document.nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
+            if(count==1024){return -1;}
+            val kind:int=htdl::kind(document.nodes(),at);let bits:int=0;
+            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,7),utf8("true"))){bits+=1;}
+            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,8),utf8("true"))){bits+=2;}
+            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,22),utf8("true"))){bits+=4;}
+            self.kinds[count]=kind;self.flags[count]=bits;self.handlers[count]= -1;self.text_sizes[count]= -1;
+            val id:doctree::NodeId=htdl::attribute(document.nodes(),at,5);self.id_at[count]=used;self.id_size[count]=0;
+            if(!doctree::absent(id)){
+                val size:int=htdl::value_size(document.nodes(),id);if(size<0 || size>65536-used){return -1;}
+                for(let i:int=0;i<size;i++){self.ids[used+i]=htdl::value_byte(document.nodes(),id,i);}
+                self.id_size[count]=size;used+=size;
+            }
+            val click:doctree::NodeId=htdl::attribute(document.nodes(),at,25);
+            if(!doctree::absent(click)){
+                val size:int=htdl::value_size(document.nodes(),click);if(size<1 || size>64){return -16;}
+                for(let i:int=0;i<size;i++){name[i]=htdl::value_byte(document.nodes(),click,i);}
+                val export:int=machine.find_export(slice_of(name,0,size));if(export<0){return -16;}
+                self.handlers[count]=export;
+            }
+            count++;
+        }
+        if(self.machine!=null){self.machine.close();}
+        self.machine=move(machine);self.node_total=count;self.generation_id=generation;
+        self.text_used=0;self.state_total=0;self.log_total=0;self.log_used=0;self.failure_code=0;self.focus_index= -1;
+        self.first=0;self.queued=1;self.last_request=1;self.running=false;self.prevented=false;
+        self.queue_request[0]=1;self.queue_kind[0]=0;self.queue_node[0]=0;
+        return 0;
+    }
+
+    /// Index of the node with this id, or -1. For the browser and tests.
+    fn find(borrow self,borrow id:slice<byte>):int{
+        for(let n:int=0;n<self.node_total;n++){
+            if(self.id_size[n]!=len(id)){continue;}let same:bool=true;
+            for(let i:int=0;i<len(id);i++){if(self.ids[self.id_at[n]+i]!=id[i]){same=false;break;}}
+            if(same){return n;}
+        }
+        return -1;
+    }
+    fn kind(borrow self,index:int):int{if(index<0 || index>=self.node_total){return 0;}return self.kinds[index];}
+    fn is_hidden(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&1)!=0;}
+    fn is_disabled(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&2)!=0;}
+    fn is_checked(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&4)!=0;}
+    /// Text set by the page: -1 if the page never replaced this node's text.
+    fn text_size(borrow self,index:int):int{if(index<0 || index>=self.node_total){return -1;}return self.text_sizes[index];}
+    fn text_byte(borrow self,index:int,at:int):byte{
+        assert(index>=0 && index<self.node_total && at>=0 && at<self.text_sizes[index]);return self.texts[self.text_starts[index]+at];
+    }
+    fn state(borrow self,borrow key:slice<byte>):int{val slot:int=self.state_slot(key);if(slot<0){return 0;}return self.state_values[slot];}
+    fn console_count(borrow self):int{return self.log_total;}
+    fn console_level(borrow self,entry:int):int{assert(entry>=0 && entry<self.log_total);return self.log_level[entry];}
+    fn console_size(borrow self,entry:int):int{assert(entry>=0 && entry<self.log_total);return self.log_size[entry];}
+    fn console_byte(borrow self,entry:int,at:int):byte{
+        assert(entry>=0 && entry<self.log_total && at>=0 && at<self.log_size[entry]);return self.log_text[self.log_at[entry]+at];
+    }
+
+    /// Activates a node (mouse, touch, Enter or Space). 0 queued, 1 queue
+    /// full (retry later), 2 the node has no on:click, negative error.
+    fn click(borrow mut self,index:int):int{
+        if(!self.opened || self.machine==null || self.machine.status()<0){return -9;}
+        if(index<0 || index>=self.node_total){return -1;}
+        if(self.handlers[index]<0 || (self.flags[index]&2)!=0){return 2;}
+        if(self.queued==32){return 1;}
+        self.last_request++;val slot:int=(self.first+self.queued)%32;
+        self.queue_request[slot]=self.last_request;self.queue_kind[slot]=1;self.queue_node[slot]=index;self.queued++;return 0;
+    }
+
+    private fn handle(borrow self,index:int):int{return self.generation_id*2048+index+1;}
+    private fn node_of(borrow mut self,handle:int):int{
+        if(handle/2048!=self.generation_id || handle%2048<1 || handle%2048>self.node_total){self.failure_code=2;return -1;}
+        return handle%2048-1;
+    }
+    private fn text_valid(borrow self,packed:int,limit:int):bool{
+        val size:int=self.machine.text_length(packed);if(size<0 || size>limit){return false;}
+        let i:int=0;
+        while(i<size){
+            val c:int=self.machine.text_byte(packed,i);let extra:int=0;
+            if(c<128){extra=0;}else if(c>=194 && c<=223){extra=1;}else if(c>=224 && c<=239){extra=2;}else if(c>=240 && c<=244){extra=3;}else{return false;}
+            if(i+extra>=size && extra>0){return false;}
+            for(let j:int=1;j<=extra;j++){val d:int=self.machine.text_byte(packed,i+j);if(d<128 || d>191){return false;}}
+            if(c==224 && self.machine.text_byte(packed,i+1)<160){return false;}
+            if(c==237 && self.machine.text_byte(packed,i+1)>159){return false;}
+            if(c==240 && self.machine.text_byte(packed,i+1)<144){return false;}
+            if(c==244 && self.machine.text_byte(packed,i+1)>143){return false;}
+            i+=extra+1;
+        }
+        return true;
+    }
+    private fn key_valid(borrow self,packed:int):bool{
+        val size:int=self.machine.text_length(packed);if(size<1 || size>64){return false;}
+        for(let i:int=0;i<size;i++){if(!key_char(self.machine.text_byte(packed,i),i==0)){return false;}}return true;
+    }
+    private fn state_slot(borrow self,borrow key:slice<byte>):int{
+        for(let s:int=0;s<self.state_total;s++){
+            if(self.state_key_size[s]!=len(key)){continue;}let same:bool=true;
+            for(let i:int=0;i<len(key);i++){if(self.state_keys[s*64+i]!=key[i]){same=false;break;}}
+            if(same){return s;}
+        }
+        return -1;
+    }
+    private fn packed_slot(borrow self,packed:int):int{
+        val size:int=self.machine.text_length(packed);
+        for(let s:int=0;s<self.state_total;s++){
+            if(self.state_key_size[s]!=size){continue;}let same:bool=true;
+            for(let i:int=0;i<size;i++){if(int(self.state_keys[s*64+i])!=self.machine.text_byte(packed,i)){same=false;break;}}
+            if(same){return s;}
+        }
+        return -1;
+    }
+    /// Moves live texts to the start of the arena when it is full.
+    private fn compact(borrow mut self):void{
+        let used:int=0;
+        for(let n:int=0;n<self.node_total;n++){
+            val size:int=self.text_sizes[n];if(size<0){continue;}
+            for(let i:int=0;i<size;i++){self.spare[used+i]=self.texts[self.text_starts[n]+i];}
+            self.text_starts[n]=used;used+=size;
+        }
+        for(let i:int=0;i<used;i++){self.texts[i]=self.spare[i];}self.text_used=used;
+    }
+    private fn reserve(borrow mut self,index:int,size:int):int{
+        if(size>4096){self.failure_code=5;return -1;}
+        self.text_sizes[index]= -1;if(self.text_used+size>65536){self.compact();}
+        if(self.text_used+size>65536){self.failure_code=5;return -1;}
+        val at:int=self.text_used;self.text_starts[index]=at;self.text_sizes[index]=size;self.text_used+=size;return at;
+    }
+    private fn write_text(borrow mut self,index:int,packed:int):void{
+        if(!self.text_valid(packed,4096)){self.failure_code=4;return;}
+        val size:int=self.machine.text_length(packed);val at:int=self.reserve(index,size);if(at<0){return;}
+        for(let i:int=0;i<size;i++){self.texts[at+i]=byte(self.machine.text_byte(packed,i));}
+    }
+    private fn write_number(borrow mut self,index:int,value:int):void{
+        let digits:int=1;let rest:int=value/10;while(rest!=0){digits++;rest/=10;}
+        val negative:bool=value<0;let size:int=digits;if(negative){size++;}
+        val at:int=self.reserve(index,size);if(at<0){return;}
+        if(negative){self.texts[at]=byte(45);}
+        let n:int=value;for(let i:int=size-1;i>=size-digits;i--){let d:int=n%10;if(d<0){d= -d;}self.texts[at+i]=byte(48+d);n/=10;}
+    }
+    private fn log(borrow mut self,level:int,packed:int,number:int,is_number:bool):void{
+        if(level<0 || level>2){self.failure_code=4;return;}
+        if(!is_number && !self.text_valid(packed,1024)){self.failure_code=4;return;}
+        if(self.log_total==64){return;} /* oldest entries win; the console says how many were dropped later */
+        let size:int=0;if(!is_number){size=self.machine.text_length(packed);}else{size=21;}
+        if(self.log_used+size>16384){return;}
+        val at:int=self.log_used;
+        if(!is_number){for(let i:int=0;i<size;i++){self.log_text[at+i]=byte(self.machine.text_byte(packed,i));}}
+        else{
+            let digits:int=1;let rest:int=number/10;while(rest!=0){digits++;rest/=10;}
+            size=digits;if(number<0){size++;self.log_text[at]=byte(45);}
+            let n:int=number;for(let i:int=size-1;i>=size-digits;i--){let d:int=n%10;if(d<0){d= -d;}self.log_text[at+i]=byte(48+d);n/=10;}
+        }
+        self.log_level[self.log_total]=level;self.log_at[self.log_total]=at;self.log_size[self.log_total]=size;
+        self.log_total++;self.log_used+=size;
+    }
+    private fn answer(borrow mut self,import_id:int,a:int,b:int):int{
+        val id:int=import_id-32;
+        if(id==0){
+            if(!self.text_valid(a,64)){self.failure_code=4;return 0;}
+            val size:int=self.machine.text_length(a);
+            for(let n:int=0;n<self.node_total;n++){
+                if(self.id_size[n]!=size){continue;}let same:bool=true;
+                for(let i:int=0;i<size;i++){if(int(self.ids[self.id_at[n]+i])!=self.machine.text_byte(a,i)){same=false;break;}}
+                if(same){return self.handle(n);}
+            }
+            self.failure_code=1;return 0;
+        }
+        if(id>=1 && id<=9){
+            val n:int=self.node_of(a);if(n<0){return 0;}
+            if(id==1){self.write_text(n,b);return 0;}
+            if(id==2){self.write_number(n,b);return 0;}
+            if(id==3){if(b!=0){self.flags[n]|=1;}else{self.flags[n]&=~1;}return 0;}
+            if(id==4){if(!disableable(self.kinds[n])){self.failure_code=3;return 0;}if(b!=0){self.flags[n]|=2;}else{self.flags[n]&=~2;}return 0;}
+            if(id==5){return self.flags[n]&1;}
+            if(id==6){return (self.flags[n]>>1)&1;}
+            if(id==7){if(self.kinds[n]!=21){self.failure_code=3;return 0;}return (self.flags[n]>>2)&1;}
+            if(id==8){
+                if(!focusable(self.kinds[n]) || (self.flags[n]&3)!=0){self.failure_code=3;return 0;}
+                if(self.event_kind==0){self.failure_code=6;return 0;}self.focus_index=n;return 0;
+            }
+            val kind:int=self.kinds[n];if(kind<0 || kind>45){return 0;}return kind;
+        }
+        if(id>=10 && id<=12){
+            if(a!=self.event_request){self.failure_code=2;return 0;}
+            if(id==10){return self.event_kind;}
+            if(id==11){return self.handle(self.event_node);}
+            self.prevented=true;return 0;
+        }
+        if(id>=13 && id<=15){
+            if(!self.key_valid(a)){self.failure_code=4;return 0;}
+            val slot:int=self.packed_slot(a);
+            if(id==13){if(slot<0){return 0;}return self.state_values[slot];}
+            if(id==15){
+                if(slot>=0){
+                    val last:int=self.state_total-1;
+                    for(let i:int=0;i<64;i++){self.state_keys[slot*64+i]=self.state_keys[last*64+i];}
+                    self.state_key_size[slot]=self.state_key_size[last];self.state_values[slot]=self.state_values[last];self.state_total--;
+                }
+                return 0;
+            }
+            if(slot>=0){self.state_values[slot]=b;return 0;}
+            if(self.state_total==64){self.failure_code=5;return 0;}
+            val size:int=self.machine.text_length(a);val s:int=self.state_total;
+            for(let i:int=0;i<size;i++){self.state_keys[s*64+i]=byte(self.machine.text_byte(a,i));}
+            self.state_key_size[s]=size;self.state_values[s]=b;self.state_total++;return 0;
+        }
+        if(id==16){self.log(a,b,0,false);return 0;}
+        if(id==17){self.log(a,0,b,true);return 0;}
+        self.failure_code=4;return 0;
+    }
+
+    /// 0 idle, 1 yielded (at most one SDK call answered), 2 event completed,
+    /// negative terminal error (-14 contract failure, see failure()).
+    fn tick(borrow mut self,max_work:int):int{
+        if(max_work<1 || max_work>10000){return -1;}
+        if(!self.opened || self.machine==null){return -9;}
+        val status:int=self.machine.status();if(status<0){self.queued=0;return status;}
+        if(!self.running){
+            if(self.queued==0){return 0;}
+            val slot:int=self.first;self.first=(self.first+1)%32;self.queued--;
+            val request:int=self.queue_request[slot];val kind:int=self.queue_kind[slot];val node:int=self.queue_node[slot];
+            let started:bool=false;
+            if(kind==0){started=self.machine.begin_event(self.instance_id,self.origin_id,self.generation_id,request);}
+            else{started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.handlers[node],request);}
+            if(!started){return -2;}
+            self.event_request=request;self.event_kind=kind;self.event_node=node;self.running=true;self.prevented=false;
+        }
+        val result:int=self.machine.run(max_work);
+        if(result==3){
+            val call:int=self.machine.waiting_call();val import_id:int=self.machine.waiting_import();
+            val a:int=self.machine.waiting_argument();val b:int=self.machine.waiting_second();
+            if(import_id<32){self.failure_code=4;}
+            let value:int=0;if(self.failure_code==0){value=self.answer(import_id,a,b);}
+            if(self.failure_code!=0){
+                if(!self.machine.fail(self.instance_id,self.origin_id,self.generation_id,self.event_request,call)){return -2;}
+                self.running=false;self.queued=0;return -14;
+            }
+            if(!self.machine.reply(self.instance_id,self.origin_id,self.generation_id,self.event_request,call,value)){return -2;}
+            return 1;
+        }
+        if(result==2){self.running=false;}if(result<0){self.running=false;self.queued=0;}return result;
+    }
+    /// Runs queued events until idle; false if the page stopped or exceeded the work budget.
+    fn settle(borrow mut self,max_ticks:int):bool{
+        for(let i:int=0;i<max_ticks;i++){val r:int=self.tick(64);if(r==0){return true;}if(r<0){return false;}}
+        return false;
+    }
+    fn close(borrow mut self):void{
+        self.opened=false;self.queued=0;self.running=false;
+        if(self.machine!=null){self.machine.close();}
+    }
+}

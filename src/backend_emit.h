@@ -114,7 +114,8 @@ static void backend_emit_index_address(BackendValue *v){
  * no class at or below the receiver's static class fills the slot with a
  * different method, the dynamic target is the static one. */
 static bool backend_final_method(Function *callee,int slot){
-    Class *owner=callee->owner;if(!owner||slot<0)return false;
+    Class *owner=callee->owner;if(owner&&owner->value)return true; /* value struct methods never dispatch */
+    if(!owner||slot<0)return false;
     for(int i=0;i<classes.n;i++){
         Class *c=classes.v[i];bool below=false;for(Class *base=c;base;base=base->base)if(base==owner){below=true;break;}
         if(below&&(slot>=c->methods.n||c->methods.v[slot]!=callee))return false;

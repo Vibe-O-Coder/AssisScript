@@ -1,0 +1,105 @@
+# ASV3 — perfil de página do AssisWeb API v1
+
+Versão do formato: **3**, API **assisweb_v1**. Data: 14/12/2026. Estende o
+[perfil ASV2](PERFIL-PAGINA-ASV2.md); ASV1 e ASV2 continuam aceitos e
+inalterados. A API para quem escreve páginas está em
+[BIBLIOTECA-web.md](../BIBLIOTECA-web.md); o host, em
+[BIBLIOTECA-webpage.md](../BIBLIOTECA-webpage.md).
+
+## Quando o compilador emite ASV3
+
+`assis build pagina.assis --target page-asv2 -o pagina.asv3` emite ASV3 quando a
+página importa `std/web.assis`. Sem esse import, a saída é ASV2 como antes.
+O SDK (`std/page.assis`, `std/web.assis` e `std/web/*.assis`) é sempre a
+cópia embutida no compilador (`src/page_sdk.inc`, gerada por
+`tools/prepare-page-sdk.py`), tanto no `build` quanto no worker de
+compilação. Instalar ou editar esses arquivos em disco não muda a página.
+
+## O que muda em relação ao ASV2
+
+- **Textos literais.** `"..."` vira um recorte de um segmento de dados somente
+  leitura. Um texto ocupa um registrador: `(offset << 32) | tamanho`. Textos
+  iguais são guardados uma vez. Página não monta texto em tempo de execução
+  (isso é a fase 3, `String` dinâmica).
+- **Tipos de valor.** `value struct` com um único campo `int`/`bool` (como
+  `Node` e `Event`) e enums sem dados (como `EventKind`) ocupam um registrador.
+  Métodos de `value struct` são chamadas diretas.
+- **`match`** sobre enums sem dados, com `_`.
+- **32 registradores por frame** (ASV2: 16) e até 24 locais por função
+  (ASV2: 8). Temporários e variáveis que guardam texto literal não gastam
+  registrador.
+- **Handlers exportados.** Toda função de nível superior com um único
+  parâmetro `Event` e retorno `void` (exceto `main`) é exportada pelo nome.
+  O HTDL liga um nó a ela com `on:click="nome"`.
+
+## Layout
+
+Little-endian, sem padding nem ponteiros:
+
+| Bytes | Campo |
+|---|---|
+| 0..3 | `ASV3` |
+| 4..7 | u32 quantidade de instruções |
+| 8..11 | u32 instrução de entrada (`main`) |
+| 12..15 | u32 bytes de memória (igual ao tamanho do texto) |
+| 16..19 | u32 bytes do segmento de texto |
+| 20..23 | u32 quantidade de exports |
+| 24.. | instruções, 8 bytes cada, como no ASV2 |
+| depois | segmento de texto (inicializa a memória da VM) |
+| depois | exports: u32 pc, u8 tamanho do nome (1..64), nome ASCII |
+
+O arquivo inteiro tem no máximo 256 KiB. Nomes de export são únicos e o pc
+aponta para o início de uma função.
+
+## Imports
+
+Os imports ASV2 (1..8, `htdl_v1`) continuam iguais. A API web usa os números
+32..49, nesta ordem:
+
+| Nº | Import | Args | Resultado |
+|---|---|---|---|
+| 32 | document_find_by_id | texto | nó |
+| 33 | node_set_text | nó, texto | 0 |
+| 34 | node_set_number | nó, int | 0 |
+| 35 | node_set_hidden | nó, bool | 0 |
+| 36 | node_set_disabled | nó, bool | 0 |
+| 37 | node_is_hidden | nó | bool |
+| 38 | node_is_disabled | nó | bool |
+| 39 | node_is_checked | nó | bool |
+| 40 | node_focus | nó | 0 |
+| 41 | node_kind | nó | tipo HTDL (0 = desconhecido) |
+| 42 | event_kind | evento | EventKind |
+| 43 | event_target | evento | nó |
+| 44 | event_prevent_default | evento | 0 |
+| 45 | state_get | texto | int |
+| 46 | state_set | texto, int | 0 |
+| 47 | state_remove | texto | 0 |
+| 48 | console_write | nível 0..2, texto | 0 |
+| 49 | console_write_number | nível, int | 0 |
+
+O host valida cada texto (faixa dentro do segmento e UTF-8) antes de usá-lo.
+Um nó é `geração * 2048 + índice + 1`; depois de recarregar a página, nós
+antigos não valem mais. Um evento é o número da requisição que está rodando.
+
+## Falhas de contrato
+
+Uso errado da API para a página (estado -14 na VM) e o host guarda o motivo:
+1 NotFound, 2 NodeGone, 3 WrongKind, 4 InvalidValue, 5 QuotaExceeded,
+6 NotAllowed. Na fase 1 a API não devolve códigos de erro: uma página que
+recebe um nó inválido não tem o que fazer com ele, e parar é mais seguro do
+que seguir com um valor errado. `Option`/`Result` com `?` entram na fase 2
+para as operações em que a página pode reagir (por exemplo, `find_by_id`).
+
+## Limites
+
+Por página: 1024 nós, 64 chaves de estado (`[a-z][a-z0-9_.-]*`, até 64
+bytes), 64 KiB de texto definido pela página, 64 entradas e 16 KiB no console,
+fila de 32 eventos. Foco só em controle focável e habilitado, e só durante um
+evento do usuário.
+
+## O que a página não pode fazer
+
+Ler ou mudar geometria, layout, posição, ambiente ou apresentação; montar
+HTML/HTDL a partir de texto; acessar rede, armazenamento, relógio, arquivos ou
+processos. Rede e armazenamento entram na fase 5, no AssisBrowser, com
+permissão por origem.
