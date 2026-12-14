@@ -757,6 +757,18 @@ final class Parser{
             }
             if(!seen){self.invalid(t,described,207);return;}
         }
+        if(k==21 && input_kind(t,n)==11 && value_equals(t,attribute(t,n,22),utf8("true"))){
+            // One group = same name inside the same form (or outside any form).
+            val group:doctree::NodeId=self.ancestor(t,n,22);let q:doctree::NodeId=t.root();
+            while(!doctree::absent(q) && q.slot!=n.slot){
+                self.work+=127;if(!self.spend(t,n)){return;}
+                if(t.kind(q)==1 && kind(t,q)==21 && input_kind(t,q)==11 && value_equals(t,attribute(t,q,22),utf8("true")) &&
+                   self.same_value(t,attribute(t,n,11),attribute(t,q,11))){
+                    val other:doctree::NodeId=self.ancestor(t,q,22);
+                    if(other.instance==group.instance && other.slot==group.slot){self.invalid(t,attribute(t,n,22),206);return;}}
+                q=next_node(t,q);
+            }
+        }
         if(!(k==12 || k==20 || labelable(k))){return;}
         val name:doctree::NodeId=attribute(t,n,11);val id:doctree::NodeId=attribute(t,n,5);val target:doctree::NodeId=attribute(t,n,17);
         val form:doctree::NodeId=self.ancestor(t,n,22);
