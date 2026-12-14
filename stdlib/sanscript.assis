@@ -265,11 +265,169 @@ public final class Motion{
     }
 }
 
+/// SSC 0.3 bounded world: one region, up to 64 box bodies, integer state.
+/// Lengths are Q16 px, velocities Q16 px/s, gravity Q16 px/s^2, restitution and friction Q16.
+/// Body record (16 ints): node (3), layout box x/y/w/h relative to the region, offset x/y,
+/// velocity x/y, restitution, friction, flags (1 draggable, 2 held by the pointer, 4 protected).
+pure fn w_mul(a:int,b:int):int{return (a*b+32768)>>16;}
+pure fn w_speed(v:int):int{if(v>1310720000){return 1310720000;}if(v< -1310720000){return -1310720000;}return v;}
+pure fn w_abs(v:int):int{if(v<0){return -v;}return v;}
+public final class World{
+    private own data:*int;private let count:int;private let gx:int;private let gy:int;private let width:int;private let height:int;
+    private let remainder:int;private let calm:int;private let sleeping:bool;private let grabbed:int;private let px:int;private let py:int;
+    private let hx:int;private let hy:int;private let reduced:bool;private let tab_paused:bool;private let code:int;private let active:bool;private let touched:bool;
+    fn init(borrow mut self,gx:int,gy:int,width:int,height:int):void{
+        if(width<=0 || height<=0 || width>1073741824 || height>1073741824 || gx< -655360000 || gx>655360000 || gy< -655360000 || gy>655360000){self.code=403;return;}
+        self.data=try_alloc<int>(64*16);if(self.data==null){self.code=403;return;}
+        self.gx=gx;self.gy=gy;self.width=width;self.height=height;self.grabbed= -1;self.active=true;
+    }
+    fn is_open(borrow self):bool{return self.active;}
+    fn status(borrow self):int{return self.code;}
+    fn bodies(borrow self):int{return self.count;}
+    fn asleep(borrow self):bool{return self.active && self.sleeping;}
+    /// Whether another timer sample can change positions (for the host scheduler).
+    fn moving(borrow self):bool{return self.active && !self.tab_paused && !self.reduced && (!self.sleeping || self.grabbed>=0);}
+    fn close(borrow mut self):void{self.active=false;self.count=0;self.grabbed= -1;own data:*int=move(self.data);}
+    private fn find(borrow self,node:doctree::NodeId):int{
+        for(let i:int=0;i<self.count;i++){val p:int=i*16;
+            if(self.data[p]==node.instance && self.data[p+1]==node.slot && self.data[p+2]==node.generation){return i;}}
+        return -1;
+    }
+    private fn fixed(borrow self,i:int):bool{return (self.data[i*16+13]&6)!=0;}
+    private fn wake(borrow mut self):void{self.sleeping=false;self.calm=0;}
+    /// Adds a body at its layout box (relative to the region). 301 duplicate, 401 bigger than the region, 403 quota.
+    fn add(borrow mut self,node:doctree::NodeId,x:int,y:int,w:int,h:int,restitution:int,friction:int,draggable:bool):int{
+        if(!self.active){return 403;}if(self.find(node)>=0){return 301;}if(self.count==64){return 403;}
+        if(w<=0 || h<=0 || w>self.width || h>self.height || x< -1073741824 || x>1073741824 || y< -1073741824 || y>1073741824){return 401;}
+        if(restitution<0 || restitution>65536 || friction<0 || friction>131072){return 401;}
+        val p:int=self.count*16;self.data[p]=node.instance;self.data[p+1]=node.slot;self.data[p+2]=node.generation;
+        self.data[p+3]=x;self.data[p+4]=y;self.data[p+5]=w;self.data[p+6]=h;
+        for(let k:int=7;k<16;k++){self.data[p+k]=0;}self.data[p+11]=restitution;self.data[p+12]=friction;
+        if(draggable){self.data[p+13]=1;}self.count++;self.wake();
+        // The layout box may lie partly outside the region: walls bring it in at the first step.
+        return 0;
+    }
+    /// Presentation offset of a body (axis 1 = x, 2 = y) relative to its layout box; 302 when the node is no body.
+    fn offset(borrow self,node:doctree::NodeId,axis:int):fluxstyle::Number{
+        if(!self.active){return new fluxstyle::Number(403,0);}val i:int=self.find(node);
+        if(i<0 || axis<1 || axis>2){return new fluxstyle::Number(302,0);}return new fluxstyle::Number(0,self.data[i*16+6+axis]);
+    }
+    fn speed(borrow self,node:doctree::NodeId,axis:int):fluxstyle::Number{
+        if(!self.active){return new fluxstyle::Number(403,0);}val i:int=self.find(node);
+        if(i<0 || axis<1 || axis>2){return new fluxstyle::Number(302,0);}return new fluxstyle::Number(0,self.data[i*16+8+axis]);
+    }
+    /// Normal response against a wall on `axis` (0 x, 1 y): restitution, resting cut-off and Coulomb friction.
+    private fn wall(borrow mut self,i:int,axis:int):void{
+        val p:int=i*16;val vn:int=self.data[p+9+axis];val speed:int=w_abs(vn);
+        let out:int= -w_mul(self.data[p+11],vn);if(speed<1966080){out=0;}
+        val impulse:int=speed+w_mul(self.data[p+11],speed);self.data[p+9+axis]=out;
+        val drop:int=w_mul(self.data[p+12],impulse);let vt:int=self.data[p+10-axis];
+        if(vt>0){vt-=drop;if(vt<0){vt=0;}}else if(vt<0){vt+=drop;if(vt>0){vt=0;}}self.data[p+10-axis]=vt;
+    }
+    private fn walls(borrow mut self,i:int):void{
+        val p:int=i*16;val held:bool=self.fixed(i);
+        val left:int=self.data[p+3]+self.data[p+7];if(left<0){self.data[p+7]-=left;if(!held && self.data[p+9]<0){self.wall(i,0);}}
+        val right:int=self.data[p+3]+self.data[p+7]+self.data[p+5];if(right>self.width){self.data[p+7]-=right-self.width;if(!held && self.data[p+9]>0){self.wall(i,0);}}
+        val top:int=self.data[p+4]+self.data[p+8];if(top<0){self.data[p+8]-=top;if(!held && self.data[p+10]<0){self.wall(i,1);}}
+        val bottom:int=self.data[p+4]+self.data[p+8]+self.data[p+6];if(bottom>self.height){self.data[p+8]-=bottom-self.height;if(!held && self.data[p+10]>0){self.wall(i,1);}}
+    }
+    /// Box-box contact on the axis of least penetration; held/protected bodies behave as infinite mass.
+    private fn pair(borrow mut self,i:int,j:int):void{
+        val a:int=i*16;val b:int=j*16;val fa:bool=self.fixed(i);val fb:bool=self.fixed(j);if(fa && fb){return;}
+        val ax:int=self.data[a+3]+self.data[a+7];val ay:int=self.data[a+4]+self.data[a+8];
+        val bx:int=self.data[b+3]+self.data[b+7];val by:int=self.data[b+4]+self.data[b+8];
+        let ox:int=ax+self.data[a+5];if(bx+self.data[b+5]<ox){ox=bx+self.data[b+5];}if(ax>bx){ox-=ax;}else{ox-=bx;}
+        let oy:int=ay+self.data[a+6];if(by+self.data[b+6]<oy){oy=by+self.data[b+6];}if(ay>by){oy-=ay;}else{oy-=by;}
+        if(ox<=0 || oy<=0){return;}
+        let axis:int=1;let overlap:int=oy;if(ox<oy){axis=0;overlap=ox;}
+        let sign:int=1;if(axis==0 && 2*bx+self.data[b+5]<2*ax+self.data[a+5]){sign= -1;}
+        if(axis==1 && 2*by+self.data[b+6]<2*ay+self.data[a+6]){sign= -1;}
+        if(fa){self.data[b+7+axis]+=sign*overlap;}else if(fb){self.data[a+7+axis]-=sign*overlap;}
+        else{val half:int=overlap/2;self.data[a+7+axis]-=sign*half;self.data[b+7+axis]+=sign*(overlap-half);}
+        val relative:int=(self.data[b+9+axis]-self.data[a+9+axis])*sign;if(relative>=0){return;}
+        let e:int=self.data[a+11];if(self.data[b+11]<e){e=self.data[b+11];}if(-relative<1966080){e=0;}
+        let mu:int=self.data[a+12];if(self.data[b+12]<mu){mu=self.data[b+12];}
+        val impulse:int= -relative+w_mul(e,-relative);self.touched=true;
+        if(fa){self.data[b+9+axis]+=sign*impulse;}else if(fb){self.data[a+9+axis]-=sign*impulse;}
+        else{val half:int=impulse/2;self.data[a+9+axis]-=sign*half;self.data[b+9+axis]+=sign*(impulse-half);}
+        // Friction on the tangential relative velocity, bounded by mu times the normal impulse.
+        val t:int=1-axis;val slip:int=self.data[b+9+t]-self.data[a+9+t];let change:int=w_mul(mu,impulse);
+        if(change>w_abs(slip)){change=w_abs(slip);}if(slip<0){change= -change;}
+        if(fa){self.data[b+9+t]-=change;}else if(fb){self.data[a+9+t]+=change;}
+        else{val half:int=change/2;self.data[a+9+t]+=half;self.data[b+9+t]-=change-half;}
+    }
+    private fn step(borrow mut self):void{
+        for(let i:int=0;i<self.count;i++){val p:int=i*16;
+            if((self.data[p+13]&2)!=0){
+                val tx:int=self.px-self.hx-self.data[p+3];val ty:int=self.py-self.hy-self.data[p+4];
+                self.data[p+9]=w_speed((tx-self.data[p+7])*120);self.data[p+10]=w_speed((ty-self.data[p+8])*120);
+                self.data[p+7]=tx;self.data[p+8]=ty;
+            }else if((self.data[p+13]&4)!=0){self.data[p+9]=0;self.data[p+10]=0;}
+            else{self.data[p+9]=w_speed(self.data[p+9]+q28_div(self.gx,120));self.data[p+10]=w_speed(self.data[p+10]+q28_div(self.gy,120));
+                self.data[p+7]+=q28_div(self.data[p+9],120);self.data[p+8]+=q28_div(self.data[p+10],120);}
+        }
+        // Up to eight contact passes, so that resting stacks settle; stops early when no contact pushed back.
+        for(let pass:int=0;pass<8;pass++){self.touched=false;
+            for(let i:int=0;i<self.count;i++){for(let j:int=i+1;j<self.count;j++){self.pair(i,j);}}
+            for(let i:int=0;i<self.count;i++){self.walls(i);}
+            if(!self.touched){break;}
+        }
+        let still:bool=self.grabbed<0;
+        for(let i:int=0;i<self.count && still;i++){val p:int=i*16;
+            if(!self.fixed(i) && (w_abs(self.data[p+9])>=262144 || w_abs(self.data[p+10])>=262144)){still=false;}}
+        if(still){self.calm++;}else{self.calm=0;}
+        if(self.calm>=30){self.sleeping=true;for(let i:int=0;i<self.count;i++){self.data[i*16+9]=0;self.data[i*16+10]=0;}}
+    }
+    /// Runs the world to rest at once (at most 1200 steps): a page opens with its world already settled.
+    fn settle(borrow mut self):int{
+        if(!self.active){return 403;}let steps:int=0;
+        while(!self.sleeping && steps<1200){self.step();steps++;}self.remainder=0;return steps;
+    }
+    fn advance(borrow mut self,elapsed_ms:int,tab_visible:bool,reduced:bool):int{
+        if(!self.active){return 403;}if(elapsed_ms<0 || elapsed_ms>60000){self.remainder=0;return 401;}
+        self.reduced=reduced;
+        if(!tab_visible){self.tab_paused=true;self.remainder=0;return 0;}
+        if(self.tab_paused){self.tab_paused=false;self.remainder=0;return 0;}
+        // Reduced motion: nothing animates; dragging moves bodies directly (see drag).
+        if(reduced){self.remainder=0;for(let i:int=0;i<self.count;i++){self.data[i*16+9]=0;self.data[i*16+10]=0;}return 0;}
+        if(self.sleeping && self.grabbed<0){self.remainder=0;return 0;}
+        val total:int=self.remainder+elapsed_ms*120;let due:int=total/1000;self.remainder=total%1000;if(due>8){due=8;}
+        for(let i:int=0;i<due;i++){self.step();}return 0;
+    }
+    /// Pointer in region coordinates (Q16 px). 302 not a body, 204 not draggable or already holding.
+    fn grab(borrow mut self,node:doctree::NodeId,x:int,y:int):int{
+        if(!self.active){return 403;}val i:int=self.find(node);if(i<0){return 302;}
+        val p:int=i*16;if((self.data[p+13]&1)==0 || (self.data[p+13]&4)!=0 || self.grabbed>=0){return 204;}
+        self.grabbed=i;self.data[p+13]|=2;self.hx=x-self.data[p+3]-self.data[p+7];self.hy=y-self.data[p+4]-self.data[p+8];
+        self.px=x;self.py=y;self.wake();return 0;
+    }
+    fn drag(borrow mut self,x:int,y:int):int{
+        if(!self.active){return 403;}if(self.grabbed<0){return 204;}
+        if(x< -1073741824 || x>1073741824 || y< -1073741824 || y>1073741824){return 401;}
+        self.px=x;self.py=y;self.wake();
+        if(self.reduced){val p:int=self.grabbed*16;self.data[p+7]=x-self.hx-self.data[p+3];self.data[p+8]=y-self.hy-self.data[p+4];
+            self.data[p+9]=0;self.data[p+10]=0;self.walls(self.grabbed);}
+        return 0;
+    }
+    /// Lets go: the body keeps the pointer velocity (a throw), or stops under reduced motion.
+    fn release(borrow mut self):int{
+        if(!self.active){return 403;}if(self.grabbed<0){return 204;}val p:int=self.grabbed*16;
+        self.data[p+13]&=~2;if(self.reduced){self.data[p+9]=0;self.data[p+10]=0;}self.grabbed= -1;self.wake();return 0;
+    }
+    /// Focus/editing protection: a protected body stops and becomes an immovable obstacle.
+    fn protect(borrow mut self,node:doctree::NodeId,on:bool):int{
+        if(!self.active){return 403;}val i:int=self.find(node);if(i<0){return 302;}val p:int=i*16;
+        if(on){if(self.grabbed==i){self.data[p+13]&=~2;self.grabbed= -1;}self.data[p+13]|=4;self.data[p+9]=0;self.data[p+10]=0;}
+        else{self.data[p+13]&=~4;}self.wake();return 0;
+    }
+}
+
 /// SSC grammar and static/binding checks. SSC 0.1 uses the finite 42-matrix profile;
 /// `ssc 0.2;` adds presets, scale/rotate/opacity channels and the integer generator.
 public final class Program{
     private own source:*byte;private own motions:*int;private own channels:*int;private own bindings:*int;private own presets:*int;
-    private let preset_count:int;private let v2:bool;
+    private own worlds:*int;private own templates:*int;private let world_count:int;private let template_count:int;
+    private let preset_count:int;private let v2:bool;private let v3:bool;
     private let length:int;private let cursor:int;private let begin:int;private let end:int;private let token:int;
     private let value:int;private let unit:int;private let motion_count:int;private let channel_count:int;private let binding_count:int;
     private let code:int;private let first:int;private let last:int;private let work:int;private let active:bool;
@@ -308,7 +466,7 @@ public final class Program{
             if(self.cursor<self.length && self.source[self.cursor]==37){divisor=100;self.cursor++;}
             else{while(self.cursor<self.length && self.letter(int(self.source[self.cursor]))){self.cursor++;}
                 if(self.cursor<self.length && self.digit(int(self.source[self.cursor]))){self.fail(101,self.begin,self.cursor+1);return;}
-                if(self.cursor!=unit_start){if(self.eq(unit_start,self.cursor,utf8("Hz"))){self.unit=5;}else{self.fail(204,unit_start,self.cursor);return;}}}
+                if(self.cursor!=unit_start){if(self.eq(unit_start,self.cursor,utf8("Hz"))){self.unit=5;}else if(self.v3 && self.eq(unit_start,self.cursor,utf8("px"))){self.unit=3;}else{self.fail(204,unit_start,self.cursor);return;}}}
             val value:fluxstyle::Number=fluxstyle::decimal(slice_of(self.source,self.begin,number_end-self.begin),false,1,divisor);
             if(value.code!=0){self.fail(202,self.begin,self.cursor);return;}self.value=value.value;
         }else{self.token=c;
@@ -330,7 +488,8 @@ public final class Program{
     }
     private fn reserved(borrow self,start:int,end:int):bool{
         return self.eq(start,end,utf8("motion")) || self.eq(start,end,utf8("bind")) || self.eq(start,end,utf8("to")) ||
-            (self.v2 && (self.eq(start,end,utf8("preset")) || self.eq(start,end,utf8("ssc")) || self.builtin(start,end)!=0));
+            (self.v2 && (self.eq(start,end,utf8("preset")) || self.eq(start,end,utf8("ssc")) || self.builtin(start,end)!=0)) ||
+            (self.v3 && (self.eq(start,end,utf8("world")) || self.eq(start,end,utf8("body"))));
     }
     /// Literal frequency (kind 2, Hz) or dampingRatio (kind 3, number) at the current token.
     private fn setting(borrow mut self,kind:int):int{
@@ -398,8 +557,64 @@ public final class Program{
         if(self.motion_count==32 || end-start>128){self.fail(403,start,end);return;}
         if(self.reserved(start,end)){self.fail(205,start,end);return;}
         for(let i:int=0;i<self.motion_count;i++){if(self.same(start,end,self.motions[i*2],self.motions[i*2+1])){self.fail(205,start,end);return;}}
+        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*4],self.worlds[i*4+1])){self.fail(205,start,end);return;}}
         val index:int=self.motion_count;self.motion_count++;self.motions[index*2]=start;self.motions[index*2+1]=end;self.expect(123);
         while(self.code==0 && self.token!=125 && self.token!=0){if(!self.word(utf8("spring"))){self.fail(101,self.begin,self.end);return;}self.channel(index);}self.expect(125);
+    }
+    /// Length literal in px (SSC 0.3), within +-10000px.
+    private fn pixels(borrow mut self):int{
+        let negative:bool=false;if(self.token==45){negative=true;self.next();}
+        if(self.token!=2 || self.unit!=3){self.fail(204,self.begin,self.end);return 0;}
+        let value:int=self.value;if(negative){value= -value;}
+        if(value< -655360000 || value>655360000){self.fail(202,self.begin,self.end);return 0;}self.next();return value;
+    }
+    /// Plain number literal in lo..hi (Q16).
+    private fn number(borrow mut self,lo:int,hi:int):int{
+        if(self.token!=2 || self.unit!=2){self.fail(204,self.begin,self.end);return 0;}
+        if(self.value<lo || self.value>hi){self.fail(202,self.begin,self.end);return 0;}val value:int=self.value;self.next();return value;
+    }
+    /// Body template records (8 ints): world, selector kind (35 # / 46 .), selector span, restitution, friction, draggable.
+    /// `body .a, #b { restitution: 0.2; friction: 0.4; draggable: true; }`
+    private fn body_declaration(borrow mut self,world:int):void{
+        val first:int=self.template_count;
+        while(self.code==0){
+            self.next();val kind:int=self.token;if(kind!=35 && kind!=46){self.fail(101,self.begin,self.end);return;}
+            val start:int=self.cursor;if(self.cursor==self.length || !self.letter(int(self.source[self.cursor]))){self.fail(101,start,start);return;}
+            self.cursor++;while(self.cursor<self.length && (self.letter(int(self.source[self.cursor])) || self.digit(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
+            val end:int=self.cursor;if(end-start>128 || self.template_count==64){self.fail(403,start,end);return;}
+            val p:int=self.template_count*8;self.templates[p]=world;self.templates[p+1]=kind;self.templates[p+2]=start;self.templates[p+3]=end;
+            self.templates[p+4]=0;self.templates[p+5]=26214;self.templates[p+6]=0;self.template_count++;
+            self.next();if(self.token!=44){break;}
+        }
+        self.expect(123);let seen:int=0;let restitution:int=0;let friction:int=26214;let draggable:int=0;
+        while(self.code==0 && self.token!=125 && self.token!=0){
+            let kind:int=0;if(self.word(utf8("restitution"))){kind=1;}if(self.word(utf8("friction"))){kind=2;}if(self.word(utf8("draggable"))){kind=3;}
+            if(kind==0 || (seen&(1<<kind))!=0){self.fail(201,self.begin,self.end);return;}seen|=1<<kind;self.next();self.expect(58);
+            if(kind==1){restitution=self.number(0,65536);}else if(kind==2){friction=self.number(0,131072);}
+            else{if(self.word(utf8("true"))){draggable=1;}else if(!self.word(utf8("false"))){self.fail(204,self.begin,self.end);return;}self.next();}
+            self.expect(59);
+        }
+        self.expect(125);
+        for(let i:int=first;i<self.template_count;i++){self.templates[i*8+4]=restitution;self.templates[i*8+5]=friction;self.templates[i*8+6]=draggable;}
+    }
+    /// World records (4 ints): name span, gravity x, gravity y. `world W { gravity: 0px, 600px; bounds: contain; body ... }`
+    private fn world_declaration(borrow mut self):void{
+        self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);if(self.code!=0){return;}
+        if(self.world_count==8 || end-start>128){self.fail(403,start,end);return;}
+        if(self.reserved(start,end)){self.fail(205,start,end);return;}
+        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*4],self.worlds[i*4+1])){self.fail(205,start,end);return;}}
+        for(let i:int=0;i<self.motion_count;i++){if(self.same(start,end,self.motions[i*2],self.motions[i*2+1])){self.fail(205,start,end);return;}}
+        val w:int=self.world_count;self.world_count++;val p:int=w*4;self.worlds[p]=start;self.worlds[p+1]=end;self.worlds[p+2]=0;self.worlds[p+3]=0;
+        self.expect(123);let seen:int=0;
+        while(self.code==0 && self.token!=125 && self.token!=0){
+            if(self.word(utf8("gravity"))){if((seen&1)!=0){self.fail(201,self.begin,self.end);return;}seen|=1;self.next();self.expect(58);
+                val x:int=self.pixels();self.expect(44);val y:int=self.pixels();self.expect(59);self.worlds[p+2]=x;self.worlds[p+3]=y;}
+            else if(self.word(utf8("bounds"))){if((seen&2)!=0){self.fail(201,self.begin,self.end);return;}seen|=2;self.next();self.expect(58);
+                self.expect_word(utf8("contain"));self.expect(59);}
+            else if(self.word(utf8("body"))){self.body_declaration(w);}
+            else{self.fail(201,self.begin,self.end);return;}
+        }
+        self.expect(125);
     }
     /// `bind .a to M;` and, in SSC 0.2, lists such as `bind .a, #b to M;`. One record per selector.
     private fn binding(borrow mut self):void{
@@ -423,18 +638,20 @@ public final class Program{
         val bad:int=unicode::error(input);if(bad>=0){self.fail(101,bad,bad+1);return;}
         for(let i:int=0;i<len(input);i++){if(input[i]<32 && !htdl::space(int(input[i]))){self.fail(101,i,i+1);return;}}
         self.motions=try_alloc<int>(64);self.channels=try_alloc<int>(64*8);self.bindings=try_alloc<int>(128*6);self.presets=try_alloc<int>(32*4);
-        if(self.motions==null || self.channels==null || self.bindings==null || self.presets==null){self.fail(403,0,0);return;}
+        self.worlds=try_alloc<int>(8*4);self.templates=try_alloc<int>(64*8);
+        if(self.motions==null || self.channels==null || self.bindings==null || self.presets==null || self.worlds==null || self.templates==null){self.fail(403,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
         self.next();
         // Optional header `ssc 0.2;` enables presets and the scale/rotate/opacity channels; `ssc 0.1;` is the default.
         if(self.word(utf8("ssc"))){self.next();
-            if(self.token!=2 || self.unit!=2 || (self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
-            else{self.v2=self.value==13107;self.next();self.expect(59);}}
+            if(self.token!=2 || self.unit!=2 || (self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
+            else{self.v2=self.value!=6554;self.v3=self.value==19661;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}
-            else if(self.v2 && self.word(utf8("preset"))){self.preset();}else{self.fail(101,self.begin,self.end);}}
+            else if(self.v2 && self.word(utf8("preset"))){self.preset();}else if(self.v3 && self.word(utf8("world"))){self.world_declaration();}else{self.fail(101,self.begin,self.end);}}
         if(self.code==0){self.resolve_channels();}
         for(let i:int=0;i<self.binding_count && self.code==0;i++){val p:int=i*6;
             for(let j:int=0;j<self.motion_count;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.motions[j*2],self.motions[j*2+1])){self.bindings[p+5]=j;break;}}
+            for(let j:int=0;j<self.world_count && self.bindings[p+5]<0;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.worlds[j*4],self.worlds[j*4+1])){self.bindings[p+5]=1000+j;}}
             if(self.bindings[p+5]<0){self.fail(205,self.bindings[p+3],self.bindings[p+4]);}}
         self.active=self.code==0;
     }
@@ -445,8 +662,10 @@ public final class Program{
         return new htdl::Diagnostic(self.code,self.first,self.last,a.line,a.column,b.line,b.column);
     }
     private fn matches(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,index:int):bool{
-        val p:int=index*6;val start:int=self.bindings[p+1];val end:int=self.bindings[p+2];
-        if(self.bindings[p]==35){return htdl::value_equals(tree,htdl::attribute(tree,node,5),slice_of(self.source,start,end-start));}
+        val p:int=index*6;return self.selects(tree,node,self.bindings[p],self.bindings[p+1],self.bindings[p+2]);
+    }
+    private fn selects(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,kind:int,start:int,end:int):bool{
+        if(kind==35){return htdl::value_equals(tree,htdl::attribute(tree,node,5),slice_of(self.source,start,end-start));}
         val attribute:doctree::NodeId=htdl::attribute(tree,node,6);if(doctree::absent(attribute)){return false;}
         let at:int=0;while(at<htdl::value_size(tree,attribute)){let stop:int=at;
             while(stop<htdl::value_size(tree,attribute) && htdl::value_byte(tree,attribute,stop)!=32){
@@ -463,7 +682,7 @@ public final class Program{
         if(!self.active || !document.is_open() || !document.nodes().contains(node) || style.version()<=0 ||
            target.instance!=node.instance || target.slot!=node.slot || target.generation!=node.generation){status=403;}
         if(status==0){
-            for(let i:int=0;i<self.binding_count && self.code==0;i++){if(self.matches(document.nodes(),node,i)){selected|=1<<self.bindings[i*6+5];}}
+            for(let i:int=0;i<self.binding_count && self.code==0;i++){if(self.bindings[i*6+5]<1000 && self.matches(document.nodes(),node,i)){selected|=1<<self.bindings[i*6+5];}}
             if(self.code!=0){status=self.code;}
             for(let i:int=0;i<self.channel_count && status==0;i++){val p:int=i*8;if((selected&(1<<self.channels[p]))==0){continue;}
                 val axis:int=self.channels[p+1];if((mask&(1<<(axis-1)))!=0){status=301;self.fail(status,self.channels[p+4],self.channels[p+5]);break;}mask|=1<<(axis-1);
@@ -475,5 +694,27 @@ public final class Program{
                 motion.add(self.channels[p+1],self.channels[p+2],self.channels[p+3],style.value(style_property(self.channels[p+1])));}
         }
         return motion;
+    }
+    fn world_total(borrow self):int{if(!self.active){return 0;}return self.world_count;}
+    /// World bound to a region node: its index, -1 when none, -2 (S301) when two different worlds claim it.
+    fn region(borrow mut self,borrow document:documents::Document,node:doctree::NodeId):int{
+        if(!self.active || !document.is_open() || !document.nodes().contains(node)){return -1;}self.work=0;let found:int= -1;
+        for(let i:int=0;i<self.binding_count;i++){val w:int=self.bindings[i*6+5];if(w<1000 || !self.matches(document.nodes(),node,i)){continue;}
+            if(found>=0 && found!=w-1000){self.fail(301,self.bindings[i*6+1],self.bindings[i*6+2]);return -2;}found=w-1000;}
+        return found;
+    }
+    /// A new World for world `index` with the region size (Q16 px) from layout.
+    fn world(borrow self,index:int,width:int,height:int):own World{
+        if(!self.active || index<0 || index>=self.world_count){return try_new World(0,0,0,0);}
+        return try_new World(self.worlds[index*4+2],self.worlds[index*4+3],width,height);
+    }
+    /// Adds `node` to `world` when a `body` selector of world `index` matches it. Box is relative to the region.
+    /// 0 added, 1 not a body of this world, otherwise the World.add code.
+    fn add_body(borrow mut self,borrow mut world:World,index:int,borrow document:documents::Document,node:doctree::NodeId,x:int,y:int,w:int,h:int):int{
+        if(!self.active || index<0 || index>=self.world_count || !document.is_open() || !document.nodes().contains(node)){return 403;}self.work=0;
+        for(let i:int=0;i<self.template_count;i++){val p:int=i*8;if(self.templates[p]!=index){continue;}
+            if(self.selects(document.nodes(),node,self.templates[p+1],self.templates[p+2],self.templates[p+3])){
+                return world.add(node,x,y,w,h,self.templates[p+4],self.templates[p+5],self.templates[p+6]==1);}}
+        return 1;
     }
 }
