@@ -70,7 +70,7 @@ public final class Inputs{
     fn set(borrow mut self,index:int,type:int,value:int):bool{
         if(index<0 || index>=self.count || type<1 || type>11){return false;}
         if((type==1 && value!=0 && value!=1) || (type>=2 && type<=5 && !in_range(value)) ||
-           ((type==10 || type==11) && value!=0 && value!=1)){return false;}
+           ((type==10 || type==11) && value!=0 && value!=1) || (type==6 && (value<0 || value>4294967295))){return false;}
         self.data[index*3]=1;self.data[index*3+1]=type;self.data[index*3+2]=value;return true;
     }
     fn clear(borrow mut self):void{for(let i:int=0;i<self.count*3;i++){self.data[i]=0;}}
@@ -78,17 +78,18 @@ public final class Inputs{
 /// Caller-owned last valid author outputs for one live semantic node.
 public final class Style{
     private own data:*int;private let mask:int;private let revision:int;private let bound:doctree::NodeId;
-    fn init(borrow mut self):void{self.data=try_alloc<int>(15);}
+    fn init(borrow mut self):void{self.data=try_alloc<int>(26);}
     fn is_ready(borrow self):bool{return self.data!=null;}
     fn version(borrow self):int{return self.revision;}
     fn node(borrow self):doctree::NodeId{return self.bound;}
-    fn has(borrow self,property:int):bool{return property>=1 && property<=15 && (self.mask&(1<<(property-1)))!=0;}
+    fn has(borrow self,property:int):bool{return property>=1 && property<=26 && (self.mask&(1<<(property-1)))!=0;}
     fn value(borrow self,property:int):int{assert(self.has(property));return self.data[property-1];}
     /// Trusted host operation; copies all values before exposing the new version.
     fn commit(borrow mut self,node:doctree::NodeId,version:int,mask:int,borrow values:slice<int>):bool{
-        if(!self.is_ready() || version<=self.revision || len(values)!=15){return false;}
+        if(!self.is_ready() || version<=self.revision || (len(values)!=15 && len(values)!=26)){return false;}
         if(self.revision>0 && (self.bound.instance!=node.instance || self.bound.slot!=node.slot || self.bound.generation!=node.generation)){return false;}
-        for(let i:int=0;i<15;i++){self.data[i]=values[i];}
+        for(let i:int=0;i<26;i++){self.data[i]=0;if(i<len(values)){self.data[i]=values[i];}}
+        if(len(values)==15){mask&=32767;}
         self.bound=node;self.mask=mask;self.revision=version;return true;
     }
 }
@@ -97,6 +98,7 @@ public final class Style{
 public final class Program{
     private own source:*byte;private own nodes:*int;private own marks:*int;private own values:*int;
     private own definitions:*int;private own flows:*int;private own bindings:*int;private own outputs:*int;private own pending:*int;
+    private own simples:*int;private let simple_count:int;private let v2:bool;
     private let length:int;private let cursor:int;private let token:int;private let begin:int;private let end:int;
     private let literal:int;private let literal_type:int;private let count:int;private let definition_count:int;
     private let flow_count:int;private let binding_count:int;private let output_count:int;private let current_flow:int;
@@ -215,6 +217,8 @@ public final class Program{
         if(self.word(utf8("true")) || self.word(utf8("false"))){enum_type=1;if(self.word(utf8("true"))){enum_value=1;}}
         else if(self.word(utf8("start")) || self.word(utf8("center")) || self.word(utf8("end")) || self.word(utf8("stretch"))){
             enum_type=7;if(self.word(utf8("center"))){enum_value=1;}if(self.word(utf8("end"))){enum_value=2;}if(self.word(utf8("stretch"))){enum_value=3;}}
+        else if(self.v2 && (self.word(utf8("spaceBetween")) || self.word(utf8("spaceAround")) || self.word(utf8("spaceEvenly")))){
+            enum_type=7;enum_value=4;if(self.word(utf8("spaceAround"))){enum_value=5;}if(self.word(utf8("spaceEvenly"))){enum_value=6;}}
         else if(self.word(utf8("visible")) || self.word(utf8("clip")) || self.word(utf8("scroll"))){
             enum_type=8;if(self.word(utf8("clip"))){enum_value=1;}if(self.word(utf8("scroll"))){enum_value=2;}}
         else if(self.word(utf8("light")) || self.word(utf8("dark"))){enum_type=10;if(self.word(utf8("dark"))){enum_value=1;}}
@@ -223,6 +227,7 @@ public final class Program{
         if(self.word(utf8("max"))){primitive=42;}if(self.word(utf8("clamp"))){primitive=43;}
         if(self.word(utf8("abs"))){primitive=44;}if(self.word(utf8("block"))){primitive=45;}
         if(self.word(utf8("row"))){primitive=46;}if(self.word(utf8("column"))){primitive=47;}
+        if(self.v2 && self.word(utf8("mix"))){primitive=48;}if(self.v2 && self.word(utf8("grid"))){primitive=49;}
         self.next();
         if(self.token!=40){
             // Resolution prefers local declarations to closed enum constants.
@@ -231,7 +236,12 @@ public final class Program{
         }
         if(primitive==0){self.fail(205,start,stop);return 0;}self.next();
         let a:int=0;let b:int=0;let c:int=0;let arity:int=0;
-        if(primitive>=45){
+        if(primitive==49){
+            // grid(columns: n) or grid(columns: n, gap: length); columns is checked when evaluated.
+            self.expect_word(utf8("columns"));self.expect(58);a=self.expression(1,depth+1);
+            if(self.token==44){self.next();self.expect_word(utf8("gap"));self.expect(58);b=self.expression(1,depth+1);}
+            else{b=self.make(1,0,0,0,0,3,start,self.begin);}
+        }else if(primitive>=45 && primitive<=47){
             if(self.token!=41){if(primitive==45){self.fail(207,start,self.end);return 0;}
                 self.expect_word(utf8("gap"));self.expect(58);a=self.expression(1,depth+1);arity=1;}
             if(arity==0){a=self.make(1,0,0,0,0,3,start,self.begin);}
@@ -239,7 +249,7 @@ public final class Program{
             if(self.token!=41){a=self.expression(1,depth+1);arity=1;
                 if(self.token==44){self.next();b=self.expression(1,depth+1);arity=2;
                     if(self.token==44){self.next();c=self.expression(1,depth+1);arity=3;}}}
-            let expected:int=2;if(primitive==40 || primitive==43){expected=3;}if(primitive==44){expected=1;}
+            let expected:int=2;if(primitive==40 || primitive==43 || primitive==48){expected=3;}if(primitive==44){expected=1;}
             if(arity!=expected || self.token!=41){self.fail(207,start,self.end);return 0;}
         }
         self.expect(41);return self.make(primitive,a,b,c,0,0,start,self.begin);
@@ -273,7 +283,9 @@ public final class Program{
         return self.eq(start,end,utf8("flow")) || self.eq(start,end,utf8("input")) || self.eq(start,end,utf8("let")) ||
             self.eq(start,end,utf8("bind")) || self.eq(start,end,utf8("to")) || self.eq(start,end,utf8("true")) || self.eq(start,end,utf8("false")) ||
             self.eq(start,end,utf8("choose")) || self.eq(start,end,utf8("min")) || self.eq(start,end,utf8("max")) || self.eq(start,end,utf8("clamp")) ||
-            self.eq(start,end,utf8("abs")) || self.eq(start,end,utf8("block")) || self.eq(start,end,utf8("row")) || self.eq(start,end,utf8("column")) || self.eq(start,end,utf8("state"));
+            self.eq(start,end,utf8("abs")) || self.eq(start,end,utf8("block")) || self.eq(start,end,utf8("row")) || self.eq(start,end,utf8("column")) || self.eq(start,end,utf8("state")) ||
+            (self.v2 && (self.eq(start,end,utf8("token")) || self.eq(start,end,utf8("extends")) || self.eq(start,end,utf8("override")) ||
+            self.eq(start,end,utf8("mix")) || self.eq(start,end,utf8("grid")) || self.eq(start,end,utf8("fluxstyle"))));
     }
     private fn input_declaration(borrow mut self):void{
         self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);self.expect(58);
@@ -281,6 +293,7 @@ public final class Program{
         if(self.word(utf8("bool"))){type=1;}if(self.word(utf8("number"))){type=2;}if(self.word(utf8("length"))){type=3;}
         if(self.word(utf8("time"))){type=4;}if(self.word(utf8("frequency"))){type=5;}
         if(self.word(utf8("colorScheme"))){type=10;}if(self.word(utf8("contrast"))){type=11;}
+        if(self.v2 && self.word(utf8("color"))){type=6;}
         if(type==0){self.fail(201,self.begin,self.end);return;}self.next();self.expect(61);
         let source:int=0;let value:int=0;let key_start:int=0;let key_end:int=0;let scope:int=0;
         if(self.word(utf8("state"))){
@@ -300,63 +313,269 @@ public final class Program{
         }else{
             val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(46);val c:int=self.begin;val d:int=self.end;self.expect(1);
             if(self.eq(a,b,utf8("parent")) && self.eq(c,d,utf8("availableWidth"))){source=1;}
+            let expected:int=1;
+            if(self.v2 && self.eq(a,b,utf8("parent")) && source==0 && self.token==46){
+                self.next();val e:int=self.begin;val f:int=self.end;self.expect(1);
+                val inherited:int=self.property(c,d,e,f);if(inherited==0){self.fail(202,a,f);return;}
+                expected=self.property_type(inherited);
+                if(expected!=2 && expected!=3 && expected!=6){self.fail(201,a,f);return;}source=100+inherited;
+                if(type!=expected){self.fail(201,a,f);return;}
+            }
             if(self.eq(a,b,utf8("self"))){
                 if(self.eq(c,d,utf8("focused"))){source=2;}if(self.eq(c,d,utf8("hovered"))){source=3;}if(self.eq(c,d,utf8("pressed"))){source=4;}
                 if(self.eq(c,d,utf8("disabled"))){source=5;}if(self.eq(c,d,utf8("checked"))){source=6;}if(self.eq(c,d,utf8("invalid"))){source=7;}}
             if(self.eq(a,b,utf8("env"))){
                 if(self.eq(c,d,utf8("reducedMotion"))){source=8;}if(self.eq(c,d,utf8("colorScheme"))){source=9;}
                 if(self.eq(c,d,utf8("contrast"))){source=10;}if(self.eq(c,d,utf8("textScale"))){source=11;}}
-            let expected:int=1;if(source==1){expected=3;}if(source==9){expected=10;}if(source==10){expected=11;}if(source==11){expected=2;}
-            if(source==0){self.fail(204,a,d);return;}if(type!=expected){self.fail(201,a,d);return;}
+            if(source<100){if(source==1){expected=3;}if(source==9){expected=10;}if(source==10){expected=11;}if(source==11){expected=2;}
+                if(source==0){self.fail(204,a,d);return;}if(type!=expected){self.fail(201,a,d);return;}}
         }
         self.expect(59);val index:int=self.make(3,source,0,0,value,type,start,self.begin);
         self.nodes[index*16+13]=key_start;self.nodes[index*16+14]=key_end;self.nodes[index*16+15]=scope;self.define(index,start,end);
     }
+    /// Output properties 1..15 are FS 0.1; 16..26 exist only in FS 0.2 resources.
     private fn property(borrow self,a:int,b:int,c:int,d:int):int{
+        let result:int=0;
         if(self.eq(a,b,utf8("layout"))){
-            if(self.eq(c,d,utf8("width"))){return 1;}if(self.eq(c,d,utf8("height"))){return 2;}if(self.eq(c,d,utf8("padding"))){return 3;}
-            if(self.eq(c,d,utf8("children"))){return 4;}if(self.eq(c,d,utf8("align"))){return 5;}if(self.eq(c,d,utf8("overflow"))){return 6;}}
+            if(self.eq(c,d,utf8("width"))){result=1;}if(self.eq(c,d,utf8("height"))){result=2;}if(self.eq(c,d,utf8("padding"))){result=3;}
+            if(self.eq(c,d,utf8("children"))){result=4;}if(self.eq(c,d,utf8("align"))){result=5;}if(self.eq(c,d,utf8("overflow"))){result=6;}
+            if(self.eq(c,d,utf8("minWidth"))){result=16;}if(self.eq(c,d,utf8("maxWidth"))){result=17;}
+            if(self.eq(c,d,utf8("minHeight"))){result=18;}if(self.eq(c,d,utf8("maxHeight"))){result=19;}
+            if(self.eq(c,d,utf8("margin"))){result=20;}if(self.eq(c,d,utf8("grow"))){result=21;}
+            if(self.eq(c,d,utf8("justify"))){result=25;}if(self.eq(c,d,utf8("wrap"))){result=26;}}
         if(self.eq(a,b,utf8("paint"))){
-            if(self.eq(c,d,utf8("background"))){return 7;}if(self.eq(c,d,utf8("text"))){return 8;}
-            if(self.eq(c,d,utf8("radius"))){return 9;}if(self.eq(c,d,utf8("opacity"))){return 10;}}
-        if(self.eq(a,b,utf8("text"))){if(self.eq(c,d,utf8("size"))){return 11;}if(self.eq(c,d,utf8("weight"))){return 12;}if(self.eq(c,d,utf8("align"))){return 13;}}
-        if(self.eq(a,b,utf8("target"))){if(self.eq(c,d,utf8("offsetX"))){return 14;}if(self.eq(c,d,utf8("offsetY"))){return 15;}}return 0;
+            if(self.eq(c,d,utf8("background"))){result=7;}if(self.eq(c,d,utf8("text"))){result=8;}
+            if(self.eq(c,d,utf8("radius"))){result=9;}if(self.eq(c,d,utf8("opacity"))){result=10;}
+            if(self.eq(c,d,utf8("borderWidth"))){result=22;}if(self.eq(c,d,utf8("borderColor"))){result=23;}}
+        if(self.eq(a,b,utf8("text"))){if(self.eq(c,d,utf8("size"))){result=11;}if(self.eq(c,d,utf8("weight"))){result=12;}
+            if(self.eq(c,d,utf8("align"))){result=13;}if(self.eq(c,d,utf8("lineHeight"))){result=24;}}
+        if(self.eq(a,b,utf8("target"))){if(self.eq(c,d,utf8("offsetX"))){result=14;}if(self.eq(c,d,utf8("offsetY"))){result=15;}}
+        if(result>15 && !self.v2){return 0;}return result;
+    }
+    /// FS 0.2 short names used by style blocks, close to the CSS vocabulary.
+    private fn short_property(borrow self,a:int,b:int):int{
+        if(self.eq(a,b,utf8("width"))){return 1;}if(self.eq(a,b,utf8("height"))){return 2;}if(self.eq(a,b,utf8("padding"))){return 3;}
+        if(self.eq(a,b,utf8("children"))){return 4;}if(self.eq(a,b,utf8("align"))){return 5;}if(self.eq(a,b,utf8("overflow"))){return 6;}
+        if(self.eq(a,b,utf8("background"))){return 7;}if(self.eq(a,b,utf8("color"))){return 8;}
+        if(self.eq(a,b,utf8("radius"))){return 9;}if(self.eq(a,b,utf8("opacity"))){return 10;}
+        if(self.eq(a,b,utf8("fontSize"))){return 11;}if(self.eq(a,b,utf8("fontWeight"))){return 12;}if(self.eq(a,b,utf8("textAlign"))){return 13;}
+        if(self.eq(a,b,utf8("offsetX"))){return 14;}if(self.eq(a,b,utf8("offsetY"))){return 15;}
+        if(self.eq(a,b,utf8("minWidth"))){return 16;}if(self.eq(a,b,utf8("maxWidth"))){return 17;}
+        if(self.eq(a,b,utf8("minHeight"))){return 18;}if(self.eq(a,b,utf8("maxHeight"))){return 19;}
+        if(self.eq(a,b,utf8("margin"))){return 20;}if(self.eq(a,b,utf8("grow"))){return 21;}
+        if(self.eq(a,b,utf8("borderWidth"))){return 22;}if(self.eq(a,b,utf8("borderColor"))){return 23;}
+        if(self.eq(a,b,utf8("lineHeight"))){return 24;}if(self.eq(a,b,utf8("justify"))){return 25;}if(self.eq(a,b,utf8("wrap"))){return 26;}
+        return 0;
     }
     private fn property_type(borrow self,property:int):int{
-        if(property==4){return 9;}if(property==5 || property==13){return 7;}if(property==6){return 8;}
-        if(property==7 || property==8){return 6;}if(property==10 || property==12){return 2;}return 3;
+        if(property==4){return 9;}if(property==5 || property==13 || property==25){return 7;}if(property==6){return 8;}
+        if(property==7 || property==8 || property==23){return 6;}if(property==10 || property==12 || property==21 || property==24){return 2;}
+        if(property==26){return 1;}return 3;
     }
+    /// Flow record (6 ints): name span, base name span (-1 without extends), resolved base index, reserved.
+    private fn base(borrow self,flow:int):int{if(flow<0 || flow>=self.flow_count){return -1;}return self.flows[flow*6+4];}
     private fn flow_declaration(borrow mut self):void{
         self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);
         if(end-start>128 || self.reserved(start,end)){self.fail(206,start,end);return;}
-        if(self.flow_count==32){self.fail(401,start,end);return;}
-        for(let i:int=0;i<self.flow_count;i++){if(self.same(start,end,self.flows[i*2],self.flows[i*2+1])){self.fail(206,start,end);return;}}
-        self.current_flow=self.flow_count;self.flows[self.flow_count*2]=start;self.flows[self.flow_count*2+1]=end;self.flow_count++;
+        let limit:int=32;if(self.v2){limit=60;}
+        if(self.flow_count==limit){self.fail(401,start,end);return;}
+        for(let i:int=0;i<self.flow_count;i++){if(self.same(start,end,self.flows[i*6],self.flows[i*6+1])){self.fail(206,start,end);return;}}
+        val f:int=self.flow_count;self.current_flow=f;self.flow_count++;
+        self.flows[f*6]=start;self.flows[f*6+1]=end;self.flows[f*6+2]= -1;self.flows[f*6+3]= -1;self.flows[f*6+4]= -1;self.flows[f*6+5]=0;
+        if(self.v2 && self.word(utf8("extends"))){self.next();self.flows[f*6+2]=self.begin;self.flows[f*6+3]=self.end;self.expect(1);}
         self.expect(123);
         while(self.code==0 && self.token!=125 && self.token!=0){
             if(self.word(utf8("input"))){self.input_declaration();}
             else if(self.word(utf8("let"))){self.next();val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(61);
                 val expression:int=self.expression(1,0);self.expect(59);val index:int=self.make(4,expression,0,0,0,0,a,self.begin);self.define(index,a,b);}
-            else{val expression:int=self.expression(1,0);self.expect(200);
+            else{let overriding:int=0;if(self.v2 && self.word(utf8("override"))){overriding=1;self.next();}
+                val expression:int=self.expression(1,0);self.expect(200);
                 val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(46);val c:int=self.begin;val d:int=self.end;self.expect(1);
                 val property:int=self.property(a,b,c,d);if(property==0){self.fail(202,a,d);return;}self.expect(59);
                 if(self.output_count==480){self.fail(401,a,d);return;}
-                for(let i:int=0;i<self.output_count;i++){if(self.outputs[i*3]==self.current_flow && self.outputs[i*3+1]==property){self.fail(302,a,d);return;}}
-                val p:int=self.output_count*3;self.outputs[p]=self.current_flow;self.outputs[p+1]=property;self.outputs[p+2]=expression;self.output_count++;}
+                for(let i:int=0;i<self.output_count;i++){if(self.outputs[i*4]==self.current_flow && self.outputs[i*4+1]==property){self.fail(302,a,d);return;}}
+                val p:int=self.output_count*4;self.outputs[p]=self.current_flow;self.outputs[p+1]=property;self.outputs[p+2]=expression;self.outputs[p+3]=overriding;self.output_count++;}
         }self.expect(125);
     }
-    private fn binding(borrow mut self):void{
-        self.next();val kind:int=self.token;if(kind!=35 && kind!=46){self.fail(102,self.begin,self.end);return;}
-        val start:int=self.cursor;
-        if(self.cursor==self.length || !letter(int(self.source[self.cursor]))){self.fail(102,start,start);return;}
-        self.cursor++;while(self.cursor<self.length && (name_char(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
-        val end:int=self.cursor;self.next();self.expect_word(utf8("to"));val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(59);
-        if(self.binding_count==128){self.fail(401,start,end);return;}val p:int=self.binding_count*6;
-        self.bindings[p]=kind;self.bindings[p+1]=start;self.bindings[p+2]=end;self.bindings[p+3]=a;self.bindings[p+4]=b;self.bindings[p+5]= -1;self.binding_count++;
+    /// FS 0.2: `token name = expression;` is a page-wide constant visible to every flow.
+    private fn token_declaration(borrow mut self):void{
+        self.next();val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(61);self.current_flow=63;
+        val expression:int=self.expression(1,0);self.expect(59);val index:int=self.make(4,expression,0,0,0,0,a,self.begin);self.define(index,a,b);
     }
+    /// Selector records (6 ints): kind, a, b, c, d, 0. Kinds: 1 type span, 2 class span, 3 id span,
+    /// 4 attribute key present, 5 attribute key equals span c..d, 6 first-child, 7 last-child,
+    /// 8 not (a = inner record count), 9 universal, 12 attribute key is "true", 20 combinator
+    /// (a = 1 descendant, 2 child), 21 selector-list separator. Selectors only choose nodes:
+    /// they carry no priority, and two producers on one node are still F302.
+    private fn push_simple(borrow mut self,kind:int,a:int,b:int,c:int,d:int):void{
+        if(self.code!=0){return;}if(self.simple_count==1024){self.fail(401,a,b);return;}
+        val p:int=self.simple_count*6;self.simples[p]=kind;self.simples[p+1]=a;self.simples[p+2]=b;
+        self.simples[p+3]=c;self.simples[p+4]=d;self.simples[p+5]=0;self.simple_count++;
+    }
+    private fn scan_name(borrow mut self):int{
+        if(self.cursor>=self.length || !letter(int(self.source[self.cursor]))){return -1;}
+        self.cursor++;while(self.cursor<self.length && (name_char(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
+        return self.cursor;
+    }
+    private fn skip_spaces(borrow mut self):bool{
+        val start:int=self.cursor;while(self.cursor<self.length && htdl::space(int(self.source[self.cursor]))){self.cursor++;}return self.cursor!=start;
+    }
+    /// 1-based position of source a..b in a space-separated word list, 0 when absent.
+    private fn word_index(borrow self,borrow names:slice<byte>,a:int,b:int):int{
+        let at:int=0;let index:int=1;while(at<len(names)){let stop:int=at;while(stop<len(names) && names[stop]!=32){stop++;}
+            if(stop-at==b-a){let same:bool=true;for(let i:int=0;i<b-a;i++){if(names[at+i]!=self.source[a+i]){same=false;break;}}if(same){return index;}}
+            at=stop+1;index++;}return 0;
+    }
+    private fn known_type(borrow self,a:int,b:int):bool{
+        return self.word_index(utf8("document head title body container paragraph text heading button meta script main section header footer nav link list item label input form image presentation emphasis strong code span break separator quote preformatted table row cell header-cell figure caption article aside details summary select option textarea"),a,b)!=0;
+    }
+    /// HTDL attribute keys usable in [name] and [name=value]; 0 when unknown.
+    private fn attribute_key(borrow self,a:int,b:int):int{
+        val key:int=self.word_index(utf8("type version lang level id class hidden disabled action a11y-label name content src format href ordered for kind value placeholder required checked alt a11y-live"),a,b);
+        if(key!=0){return key;}
+        val extra:int=self.word_index(utf8("language cite columns rows open selected"),a,b);if(extra!=0){return 30+extra;}return 0;
+    }
+    private fn compound(borrow mut self,negated:bool):bool{
+        let any:bool=false;let parts:int=0;
+        if(self.cursor<self.length && self.source[self.cursor]==42){self.cursor++;self.push_simple(9,0,0,0,0);any=true;}
+        else{val start:int=self.cursor;val stop:int=self.scan_name();
+            if(stop>0){if(self.eq(start,stop,utf8("to"))){self.fail(102,start,stop);return false;}
+                if(!self.known_type(start,stop)){self.fail(208,start,stop);return false;}self.push_simple(1,start,stop,0,0);any=true;}}
+        while(self.code==0 && self.cursor<self.length){
+            val c:int=int(self.source[self.cursor]);
+            if(c==46 || c==35){self.cursor++;val start:int=self.cursor;val stop:int=self.scan_name();
+                if(stop<0){self.fail(102,start,start);return false;}let kind:int=2;if(c==35){kind=3;}self.push_simple(kind,start,stop,0,0);}
+            else if(c==91){self.cursor++;val start:int=self.cursor;val stop:int=self.scan_name();
+                if(stop<0){self.fail(102,start,start);return false;}val key:int=self.attribute_key(start,stop);
+                if(key==0){self.fail(208,start,stop);return false;}
+                if(self.cursor<self.length && self.source[self.cursor]==93){self.cursor++;self.push_simple(4,key,0,0,0);}
+                else if(self.cursor<self.length && self.source[self.cursor]==61){self.cursor++;let first:int=self.cursor;let last:int=self.cursor;
+                    if(self.cursor<self.length && self.source[self.cursor]==34){self.cursor++;first=self.cursor;
+                        while(self.cursor<self.length && self.source[self.cursor]!=34){if(self.source[self.cursor]<32 || self.source[self.cursor]==92){self.fail(101,self.cursor,self.cursor+1);return false;}self.cursor++;}
+                        if(self.cursor==self.length){self.fail(101,first-1,self.cursor);return false;}last=self.cursor;self.cursor++;}
+                    else{while(self.cursor<self.length && (name_char(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}last=self.cursor;
+                        if(first==last){self.fail(102,first,first);return false;}}
+                    if(self.cursor>=self.length || self.source[self.cursor]!=93){self.fail(102,self.cursor,self.cursor);return false;}
+                    self.cursor++;self.push_simple(5,key,0,first,last);}
+                else{self.fail(102,self.cursor,self.cursor);return false;}}
+            else if(c==58){self.cursor++;val start:int=self.cursor;val stop:int=self.scan_name();
+                if(stop<0){self.fail(102,start,start);return false;}
+                if(self.eq(start,stop,utf8("first-child"))){self.push_simple(6,0,0,0,0);}
+                else if(self.eq(start,stop,utf8("last-child"))){self.push_simple(7,0,0,0,0);}
+                else if(self.eq(start,stop,utf8("disabled"))){self.push_simple(12,8,0,0,0);}
+                else if(self.eq(start,stop,utf8("checked"))){self.push_simple(12,22,0,0,0);}
+                else if(self.eq(start,stop,utf8("not")) && !negated){
+                    if(self.cursor>=self.length || self.source[self.cursor]!=40){self.fail(102,self.cursor,self.cursor);return false;}
+                    self.cursor++;val record:int=self.simple_count;self.push_simple(8,0,0,0,0);self.skip_spaces();
+                    if(!self.compound(true)){if(self.code==0){self.fail(102,self.cursor,self.cursor);}return false;}self.skip_spaces();
+                    if(self.cursor>=self.length || self.source[self.cursor]!=41){self.fail(102,self.cursor,self.cursor);return false;}
+                    self.cursor++;if(self.code==0){self.simples[record*6+1]=self.simple_count-record-1;}}
+                else{self.fail(208,start,stop);return false;}}
+            else{break;}
+            any=true;parts++;if(parts>16){self.fail(401,self.cursor,self.cursor);return false;}
+        }return any;
+    }
+    /// FS 0.2 selector list, from the current token up to the word `to`.
+    private fn selectors(borrow mut self):void{
+        self.cursor=self.begin;let compounds:int=0;
+        while(self.code==0){
+            val start:int=self.cursor;
+            if(!self.compound(false)){if(self.code==0){self.fail(102,start,self.cursor+1);}return;}
+            compounds++;if(compounds>8){self.fail(401,start,self.cursor);return;}
+            val spaced:bool=self.skip_spaces();
+            if(self.cursor<self.length && self.source[self.cursor]==62){self.cursor++;self.skip_spaces();self.push_simple(20,2,0,0,0);continue;}
+            if(self.cursor<self.length && self.source[self.cursor]==44){self.cursor++;self.skip_spaces();self.push_simple(21,0,0,0,0);compounds=0;continue;}
+            if(self.cursor+1<self.length && self.source[self.cursor]==116 && self.source[self.cursor+1]==111 &&
+               (self.cursor+2==self.length || !name_char(int(self.source[self.cursor+2])))){break;}
+            if(spaced && self.cursor<self.length){self.push_simple(20,1,0,0,0);continue;}
+            self.fail(102,self.cursor,self.cursor+1);return;
+        }
+        self.next();
+    }
+    /// Binding record (6 ints): selector records start..end, source start, flow name span, flow index.
+    private fn binding(borrow mut self):void{
+        if(self.binding_count==128){self.fail(401,self.begin,self.end);return;}
+        val first:int=self.simple_count;self.next();val source_start:int=self.begin;
+        if(self.v2){self.selectors();}
+        else{
+            val kind:int=self.token;if(kind!=35 && kind!=46){self.fail(102,self.begin,self.end);return;}
+            val start:int=self.cursor;
+            if(self.cursor==self.length || !letter(int(self.source[self.cursor]))){self.fail(102,start,start);return;}
+            self.cursor++;while(self.cursor<self.length && (name_char(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
+            val end:int=self.cursor;let record:int=2;if(kind==35){record=3;}self.push_simple(record,start,end,0,0);self.next();
+        }
+        self.expect_word(utf8("to"));val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(59);
+        if(self.code!=0){return;}val p:int=self.binding_count*6;
+        self.bindings[p]=first;self.bindings[p+1]=self.simple_count;self.bindings[p+2]=source_start;self.bindings[p+3]=a;self.bindings[p+4]=b;self.bindings[p+5]= -1;self.binding_count++;
+    }
+    /// FS 0.2 shortcut: `style selectors { name: expression; }` is an anonymous flow bound to
+    /// the selectors. It follows every flow rule, including one producer per property.
+    private fn style_declaration(borrow mut self):void{
+        if(self.binding_count==128){self.fail(401,self.begin,self.end);return;}
+        if(self.flow_count==60){self.fail(401,self.begin,self.end);return;}
+        val first:int=self.simple_count;self.next();val source_start:int=self.begin;
+        // Reuse the selector scanner, which stops at `to`; style stops at `{` instead.
+        self.cursor=self.begin;let compounds:int=0;
+        while(self.code==0){
+            val start:int=self.cursor;
+            if(!self.compound(false)){if(self.code==0){self.fail(102,start,self.cursor+1);}return;}
+            compounds++;if(compounds>8){self.fail(401,start,self.cursor);return;}
+            val spaced:bool=self.skip_spaces();
+            if(self.cursor<self.length && self.source[self.cursor]==62){self.cursor++;self.skip_spaces();self.push_simple(20,2,0,0,0);continue;}
+            if(self.cursor<self.length && self.source[self.cursor]==44){self.cursor++;self.skip_spaces();self.push_simple(21,0,0,0,0);compounds=0;continue;}
+            if(self.cursor<self.length && self.source[self.cursor]==123){break;}
+            if(spaced && self.cursor<self.length){self.push_simple(20,1,0,0,0);continue;}
+            self.fail(102,self.cursor,self.cursor+1);return;
+        }
+        self.next();if(self.code!=0){return;}
+        val f:int=self.flow_count;self.current_flow=f;self.flow_count++;
+        self.flows[f*6]=0;self.flows[f*6+1]=0;self.flows[f*6+2]= -1;self.flows[f*6+3]= -1;self.flows[f*6+4]= -1;self.flows[f*6+5]=1;
+        self.expect(123);
+        while(self.code==0 && self.token!=125 && self.token!=0){
+            if(self.word(utf8("input"))){self.input_declaration();}
+            else if(self.word(utf8("let"))){self.next();val a:int=self.begin;val b:int=self.end;self.expect(1);self.expect(61);
+                val expression:int=self.expression(1,0);self.expect(59);val index:int=self.make(4,expression,0,0,0,0,a,self.begin);self.define(index,a,b);}
+            else{val a:int=self.begin;val b:int=self.end;self.expect(1);let property:int=0;let d:int=b;
+                if(self.token==46){self.next();val c:int=self.begin;d=self.end;self.expect(1);property=self.property(a,b,c,d);}
+                else{property=self.short_property(a,b);}
+                if(self.code!=0){return;}if(property==0){self.fail(202,a,d);return;}
+                self.expect(58);val expression:int=self.expression(1,0);self.expect(59);
+                if(self.output_count==480){self.fail(401,a,d);return;}
+                for(let i:int=0;i<self.output_count;i++){if(self.outputs[i*4]==f && self.outputs[i*4+1]==property){self.fail(302,a,d);return;}}
+                val p:int=self.output_count*4;self.outputs[p]=f;self.outputs[p+1]=property;self.outputs[p+2]=expression;self.outputs[p+3]=0;self.output_count++;}
+        }self.expect(125);if(self.code!=0){return;}
+        val p:int=self.binding_count*6;
+        self.bindings[p]=first;self.bindings[p+1]=self.simple_count;self.bindings[p+2]=source_start;self.bindings[p+3]=0;self.bindings[p+4]=0;self.bindings[p+5]=f;self.binding_count++;
+    }
+    private fn ancestor(borrow self,flow:int,candidate:int):bool{
+        let f:int=self.base(flow);while(f>=0){if(f==candidate){return true;}f=self.base(f);}return false;
+    }
+    /// Resolves `extends`, rejects cycles (F301), names that shadow a base (F206), outputs that
+    /// silently replace a base output (F302) and `override` without a base producer (F307).
+    private fn resolve_bases(borrow mut self):void{
+        for(let f:int=0;f<self.flow_count && self.code==0;f++){val a:int=self.flows[f*6+2];val b:int=self.flows[f*6+3];if(a<0){continue;}
+            for(let g:int=0;g<self.flow_count;g++){if(self.flows[g*6+5]==0 && self.same(a,b,self.flows[g*6],self.flows[g*6+1])){self.flows[f*6+4]=g;break;}}
+            if(self.flows[f*6+4]<0){self.fail(205,a,b);}}
+        for(let f:int=0;f<self.flow_count && self.code==0;f++){let g:int=self.base(f);let steps:int=0;
+            while(g>=0){if(g==f || steps==8){self.fail(301,self.flows[f*6],self.flows[f*6+1]);break;}g=self.base(g);steps++;}}
+        for(let i:int=0;i<self.definition_count && self.code==0;i++){val p:int=self.definitions[i]*16;val f:int=self.nodes[p+8];if(f==63){continue;}
+            for(let j:int=0;j<self.definition_count;j++){val q:int=self.definitions[j]*16;
+                if(self.nodes[q+8]!=63 && self.ancestor(f,self.nodes[q+8]) && self.same(self.nodes[p+9],self.nodes[p+10],self.nodes[q+9],self.nodes[q+10])){
+                    self.fail(206,self.nodes[p+9],self.nodes[p+10]);break;}}}
+        for(let i:int=0;i<self.output_count && self.code==0;i++){val f:int=self.outputs[i*4];let inherited:bool=false;
+            for(let j:int=0;j<self.output_count;j++){if(self.outputs[j*4+1]==self.outputs[i*4+1] && self.ancestor(f,self.outputs[j*4])){inherited=true;break;}}
+            val e:int=self.outputs[i*4+2]*16;
+            if(self.outputs[i*4+3]!=0 && !inherited){self.fail(307,self.nodes[e+6],self.nodes[e+7]);}
+            if(self.outputs[i*4+3]==0 && inherited){self.fail(302,self.nodes[e+6],self.nodes[e+7]);}}
+    }
+    /// Names resolve in the flow, then along its `extends` chain, then among tokens.
     private fn local(borrow self,flow:int,start:int,end:int):int{
-        for(let i:int=0;i<self.definition_count;i++){val index:int=self.definitions[i];val p:int=index*16;
-            if(self.nodes[p+8]==flow && self.same(start,end,self.nodes[p+9],self.nodes[p+10])){return index;}}return -1;
+        let f:int=flow;let steps:int=0;
+        while(steps<16){
+            for(let i:int=0;i<self.definition_count;i++){val index:int=self.definitions[i];val p:int=index*16;
+                if(self.nodes[p+8]==f && self.same(start,end,self.nodes[p+9],self.nodes[p+10])){return index;}}
+            if(f==63){return -1;}f=self.base(f);if(f<0){f=63;}steps++;
+        }return -1;
     }
     private fn infer(borrow mut self,index:int,depth:int):int{
         if(self.code!=0){return 0;}val p:int=index*16;
@@ -370,7 +589,7 @@ public final class Program{
             else{self.nodes[p+1]=a;type=self.infer(a,depth+1);}
         }else if(op==4){type=self.infer(a,depth+1);}
         else if(op!=1 && op!=3){
-            left=self.infer(a,depth+1);if(op>=21 && op<=43){right=self.infer(self.nodes[p+2],depth+1);}
+            left=self.infer(a,depth+1);if((op>=21 && op<=43) || op==48 || op==49){right=self.infer(self.nodes[p+2],depth+1);}
             if(op==11 || op==44){if(left<2 || left>5){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}type=left;}
             else if(op==12){if(left!=1){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}type=1;}
             else if(op==21 || op==22 || op==41 || op==42 || op==43){
@@ -391,6 +610,9 @@ public final class Program{
                 if(left!=1){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}
                 if(right!=other){self.fail(203,self.nodes[p+6],self.nodes[p+7]);}type=right;
             }else if(op>=45 && op<=47){if(left!=3){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}type=9;}
+            else if(op==48){val weight:int=self.infer(self.nodes[p+3],depth+1);
+                if(left!=right || left<2 || left>6 || weight!=2){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}type=left;}
+            else if(op==49){if(left!=2 || right!=3){self.fail(201,self.nodes[p+6],self.nodes[p+7]);}type=9;}
         }
         self.nodes[p+5]=type;self.marks[index]=2;return type;
     }
@@ -402,21 +624,29 @@ public final class Program{
         val bad:int=unicode::error(input);if(bad>=0){self.fail(101,bad,bad+1);return;}
         for(let i:int=0;i<len(input);i++){if(input[i]<32 && !htdl::space(int(input[i]))){self.fail(101,i,i+1);return;}}
         self.nodes=try_alloc<int>(2048*16);self.marks=try_alloc<int>(2048);
-        self.values=try_alloc<int>(2048);self.definitions=try_alloc<int>(256);self.flows=try_alloc<int>(64);
-        self.bindings=try_alloc<int>(128*6);self.outputs=try_alloc<int>(480*3);self.pending=try_alloc<int>(30);
+        self.values=try_alloc<int>(2048);self.definitions=try_alloc<int>(256);self.flows=try_alloc<int>(64*4);
+        self.bindings=try_alloc<int>(128*6);self.outputs=try_alloc<int>(480*4);self.pending=try_alloc<int>(64);self.simples=try_alloc<int>(1024*6);
         if(self.source==null || self.nodes==null || self.marks==null || self.values==null || self.definitions==null ||
-           self.flows==null || self.bindings==null || self.outputs==null || self.pending==null){self.fail(401,0,0);return;}
+           self.flows==null || self.bindings==null || self.outputs==null || self.pending==null || self.simples==null){self.fail(401,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
-        self.next();while(self.code==0 && self.token!=0){
+        self.next();
+        // Optional header `fluxstyle 0.2;` enables the 0.2 extensions; `fluxstyle 0.1;` is the default.
+        if(self.word(utf8("fluxstyle"))){self.next();
+            if(self.token!=2 || self.literal_type!=2 || (self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
+            else{self.v2=self.literal==13107;self.next();self.expect(59);}}
+        while(self.code==0 && self.token!=0){
             if(self.word(utf8("flow"))){self.flow_declaration();}
             else if(self.word(utf8("bind"))){self.binding();}
+            else if(self.v2 && self.word(utf8("token"))){self.token_declaration();}
+            else if(self.v2 && self.word(utf8("style"))){self.style_declaration();}
             else{self.fail(102,self.begin,self.end);}}
+        self.resolve_bases();
         for(let i:int=0;i<self.count && self.code==0;i++){self.infer(i,0);}
-        for(let i:int=0;i<self.output_count && self.code==0;i++){val index:int=self.outputs[i*3+2];
-            if(self.nodes[index*16+5]!=self.property_type(self.outputs[i*3+1])){self.fail(201,self.nodes[index*16+6],self.nodes[index*16+7]);}}
+        for(let i:int=0;i<self.output_count && self.code==0;i++){val index:int=self.outputs[i*4+2];
+            if(self.nodes[index*16+5]!=self.property_type(self.outputs[i*4+1])){self.fail(201,self.nodes[index*16+6],self.nodes[index*16+7]);}}
         for(let i:int=0;i<self.binding_count && self.code==0;i++){
-            val p:int=i*6;for(let f:int=0;f<self.flow_count;f++){
-                if(self.same(self.bindings[p+3],self.bindings[p+4],self.flows[f*2],self.flows[f*2+1])){self.bindings[p+5]=f;break;}}
+            val p:int=i*6;if(self.bindings[p+5]>=0){continue;}for(let f:int=0;f<self.flow_count;f++){
+                if(self.same(self.bindings[p+3],self.bindings[p+4],self.flows[f*6],self.flows[f*6+1])){self.bindings[p+5]=f;break;}}
             if(self.bindings[p+5]<0){self.fail(205,self.bindings[p+3],self.bindings[p+4]);}}
         // This local profile requires a consistent state schema throughout a resource.
         for(let i:int=0;i<self.definition_count && self.code==0;i++){val p:int=self.definitions[i]*16;
@@ -435,12 +665,12 @@ public final class Program{
         return new htdl::Diagnostic(self.code,self.first,self.last,a.line,a.column,b.line,b.column);
     }
     fn input_index(borrow self,flow:int,borrow name:slice<byte>):int{
-        if(!self.active || flow<0 || flow>=self.flow_count){return -1;}
-        for(let i:int=0;i<self.definition_count;i++){val index:int=self.definitions[i];val p:int=index*16;
-            if(self.nodes[p]==3 && self.nodes[p+8]==flow && self.eq(self.nodes[p+9],self.nodes[p+10],name)){return index;}}return -1;
+        if(!self.active || flow<0 || flow>=self.flow_count){return -1;}let f:int=flow;
+        while(f>=0){for(let i:int=0;i<self.definition_count;i++){val index:int=self.definitions[i];val p:int=index*16;
+            if(self.nodes[p]==3 && self.nodes[p+8]==f && self.eq(self.nodes[p+9],self.nodes[p+10],name)){return index;}}f=self.base(f);}return -1;
     }
     fn flow_index(borrow self,borrow name:slice<byte>):int{
-        if(!self.active){return -1;}for(let i:int=0;i<self.flow_count;i++){if(self.eq(self.flows[i*2],self.flows[i*2+1],name)){return i;}}return -1;
+        if(!self.active){return -1;}for(let i:int=0;i<self.flow_count;i++){if(self.eq(self.flows[i*6],self.flows[i*6+1],name)){return i;}}return -1;
     }
     /// Trusted host inspection of effective page-scoped state. Code 1 means
     /// this index is not a shared cell; aliases resolve by the compiled schema.
@@ -457,18 +687,52 @@ public final class Program{
                 value=input.value(other);provided=true;}}
         if(self.nodes[p+5]==2 && value%65536!=0){return new Number(201,0);}return new Number(0,value);
     }
-    private fn matches(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,index:int):bool{
-        val p:int=index*6;val start:int=self.bindings[p+1];val end:int=self.bindings[p+2];
-        if(self.bindings[p]==35){return htdl::value_equals(tree,htdl::attribute(tree,node,5),slice_of(self.source,start,end-start));}
+    private fn tick(borrow mut self):bool{self.work++;if(self.work>1000000){self.fail(401,0,0);return false;}return true;}
+    private fn has_class(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,start:int,end:int):bool{
         val attribute:doctree::NodeId=htdl::attribute(tree,node,6);if(doctree::absent(attribute)){return false;}
         let at:int=0;while(at<htdl::value_size(tree,attribute)){
             let stop:int=at;while(stop<htdl::value_size(tree,attribute) && htdl::value_byte(tree,attribute,stop)!=32){
-                stop++;self.work++;if(self.work>1000000){self.fail(401,start,end);return false;}}
+                stop++;if(!self.tick()){return false;}}
             if(stop-at==end-start){let same:bool=true;for(let i:int=0;i<end-start;i++){
-                self.work++;if(self.work>1000000){self.fail(401,start,end);return false;}
+                if(!self.tick()){return false;}
                 if(htdl::value_byte(tree,attribute,at+i)!=self.source[start+i]){same=false;break;}}if(same){return true;}}
             at=stop+1;
         }return false;
+    }
+    private fn element_parent(borrow self,borrow tree:doctree::Tree,node:doctree::NodeId):doctree::NodeId{
+        val parent:doctree::NodeId=tree.parent(node);if(doctree::absent(parent) || tree.kind(parent)!=1){return new doctree::NodeId();}return parent;
+    }
+    private fn compound_matches(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,first:int,last:int):bool{
+        let i:int=first;
+        while(i<last){if(!self.tick()){return false;}val p:int=i*6;val kind:int=self.simples[p];
+            val a:int=self.simples[p+1];val b:int=self.simples[p+2];let ok:bool=true;
+            if(kind==1){ok=htdl::value_equals(tree,htdl::attribute(tree,node,1),slice_of(self.source,a,b-a));}
+            else if(kind==2){ok=self.has_class(tree,node,a,b);}
+            else if(kind==3){ok=htdl::value_equals(tree,htdl::attribute(tree,node,5),slice_of(self.source,a,b-a));}
+            else if(kind==4){ok=!doctree::absent(htdl::attribute(tree,node,a));}
+            else if(kind==5){val c:int=self.simples[p+3];ok=htdl::value_equals(tree,htdl::attribute(tree,node,a),slice_of(self.source,c,self.simples[p+4]-c));}
+            else if(kind==12){ok=htdl::value_equals(tree,htdl::attribute(tree,node,a),utf8("true"));}
+            else if(kind==6){val parent:doctree::NodeId=self.element_parent(tree,node);ok=false;
+                if(!doctree::absent(parent)){val head:doctree::NodeId=htdl::first_element(tree,parent);
+                    ok=head.instance==node.instance && head.slot==node.slot && head.generation==node.generation;}}
+            else if(kind==7){ok=doctree::absent(htdl::next_element(tree,node));}
+            else if(kind==8){if(self.compound_matches(tree,node,i+1,i+1+a)){return false;}i+=1+a;continue;}
+            if(!ok){return false;}i++;
+        }return true;
+    }
+    private fn complex_matches(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,first:int,last:int):bool{
+        let start:int=last;while(start>first && self.simples[(start-1)*6]!=20){start--;}
+        if(!self.compound_matches(tree,node,start,last)){return false;}if(start==first){return true;}
+        val combinator:int=self.simples[(start-1)*6+1];let parent:doctree::NodeId=self.element_parent(tree,node);
+        if(combinator==2){if(doctree::absent(parent)){return false;}return self.complex_matches(tree,parent,first,start-1);}
+        while(!doctree::absent(parent) && self.code==0){if(self.complex_matches(tree,parent,first,start-1)){return true;}parent=self.element_parent(tree,parent);}
+        return false;
+    }
+    private fn matches(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,index:int):bool{
+        val p:int=index*6;let start:int=self.bindings[p];val end:int=self.bindings[p+1];
+        let i:int=start;while(i<=end && self.code==0){
+            if(i==end || self.simples[i*6]==21){if(self.complex_matches(tree,node,start,i)){return true;}start=i+1;}i++;}
+        return false;
     }
     private fn evaluate_node(borrow mut self,index:int,borrow input:Inputs,depth:int):int{
         if(self.code!=0){return 0;}val p:int=index*16;
@@ -486,6 +750,22 @@ public final class Program{
             }else if(op==11 || op==44){result=a;if(op==11 || a<0){result= -a;}}
             else if(op==12){result=0;if(a==0){result=1;}}
             else if(op>=45 && op<=47){if(a<0){self.fail(404,self.nodes[p+6],self.nodes[p+7]);}result=a*4+op-45;}
+            else if(op==49){
+                // grid: columns 1..64 in bits 36.., gap*4 below, layout kind 3.
+                b=self.evaluate_node(self.nodes[p+2],input,depth+1);
+                if(a<65536 || a>64*65536 || a%65536!=0 || b<0){self.fail(404,self.nodes[p+6],self.nodes[p+7]);}
+                result=(a/65536)*68719476736+b*4+3;
+            }else if(op==48){
+                b=self.evaluate_node(self.nodes[p+2],input,depth+1);c=self.evaluate_node(self.nodes[p+3],input,depth+1);
+                if(c<0 || c>65536){self.fail(404,self.nodes[p+6],self.nodes[p+7]);}
+                if(self.nodes[p+5]==6){result=0;
+                    for(let shift:int=24;shift>=0;shift-=8){val x:int=(a>>shift)&255;val y:int=(b>>shift)&255;
+                        result=result*256+((x*65536+(y-x)*c+32768)>>16);}
+                }else{val difference:Number=subtract(b,a);
+                    if(difference.code!=0){self.fail(401,self.nodes[p+6],self.nodes[p+7]);}
+                    else{val scaled:Number=multiply(difference.value,c);val sum:Number=add(a,scaled.value);
+                        if(scaled.code!=0 || sum.code!=0){self.fail(401,self.nodes[p+6],self.nodes[p+7]);}result=sum.value;}}
+            }
             else{
                 b=self.evaluate_node(self.nodes[p+2],input,depth+1);let number:Number=new Number();
                 if(op==21){number=add(a,b);}if(op==22){number=subtract(a,b);}if(op==23){number=multiply(a,b);}if(op==24){number=divide(a,b);}
@@ -507,12 +787,15 @@ public final class Program{
            htdl::kind(document.nodes(),node)==10 || htdl::kind(document.nodes(),node)==11 ||
            !input.is_ready() || !output.is_ready() || version<=output.version()){
             self.fail(204,0,0);return self.diagnostic();}
-        let flows:int=0;for(let i:int=0;i<self.binding_count && self.code==0;i++){if(self.matches(document.nodes(),node,i)){flows|=1<<self.bindings[i*6+5];}}
+        let matched:int=0;for(let i:int=0;i<self.binding_count && self.code==0;i++){if(self.matches(document.nodes(),node,i)){matched|=1<<self.bindings[i*6+5];}}
+        // A flow bound to a node supersedes its own `extends` ancestors there (explicit composition).
+        let leaves:int=matched;for(let f:int=0;f<self.flow_count;f++){if((matched&(1<<f))!=0){let g:int=self.base(f);while(g>=0){leaves&=~(1<<g);g=self.base(g);}}}
+        let flows:int=0;for(let f:int=0;f<self.flow_count;f++){if((leaves&(1<<f))!=0){let g:int=f;while(g>=0){flows|=1<<g;g=self.base(g);}}}
         for(let i:int=0;i<self.count;i++){self.marks[i]=0;}
-        for(let i:int=0;i<30;i++){self.pending[i]=0;}
+        for(let i:int=0;i<64;i++){self.pending[i]=0;}
         for(let i:int=0;i<self.definition_count && self.code==0;i++){val index:int=self.definitions[i];val p:int=index*16;
             if(self.nodes[p]==3 && (flows&(1<<self.nodes[p+8]))!=0){val source:int=self.nodes[p+1];
-                if(source!=12 && source!=5 && source!=6 && !input.has(index)){let code:int=204;if(source==1){code=303;}self.fail(code,self.nodes[p+6],self.nodes[p+7]);}
+                if(source!=12 && source!=5 && source!=6 && !input.has(index)){let code:int=204;if(source==1 || source>=100){code=303;}self.fail(code,self.nodes[p+6],self.nodes[p+7]);}
                 if(source==6 && (htdl::kind(document.nodes(),node)!=21 || !htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),node,18),utf8("checkbox")))){
                     self.fail(204,self.nodes[p+6],self.nodes[p+7]);}
                 if(source==5 && htdl::kind(document.nodes(),node)!=9 && htdl::kind(document.nodes(),node)!=21){self.fail(204,self.nodes[p+6],self.nodes[p+7]);}
@@ -539,19 +822,29 @@ public final class Program{
                 self.values[index]=value;self.marks[index]=1;
             }}
         let mask:int=0;
-        for(let i:int=0;i<self.output_count && self.code==0;i++){
-            val p:int=i*3;val flow:int=self.outputs[p];if((flows&(1<<flow))==0){continue;}
-            val property:int=self.outputs[p+1];val expression:int=self.outputs[p+2];val start:int=self.nodes[expression*16+6];val end:int=self.nodes[expression*16+7];
-            if(self.pending[15+property-1]!=0){self.fail(302,start,end);break;}self.pending[15+property-1]=flow+1;
-            val value:int=self.evaluate_node(expression,input,0);
-            if(((property>=1 && property<=3) || property==9) && value<0){self.fail(404,start,end);}
-            if(property==10 && (value<0 || value>65536)){self.fail(404,start,end);}
-            if(property==11 && value<=0){self.fail(404,start,end);}
-            if(property==12 && (value<100*65536 || value>900*65536 || value%65536!=0)){self.fail(404,start,end);}
-            if(property==13 && value==3){self.fail(404,start,end);}
-            self.pending[property-1]=value;mask|=1<<(property-1);
+        for(let leaf:int=0;leaf<self.flow_count && self.code==0;leaf++){if((leaves&(1<<leaf))==0){continue;}
+            let chain:int=0;let flow:int=leaf;
+            while(flow>=0 && self.code==0){let produced:int=0;
+                for(let i:int=0;i<self.output_count && self.code==0;i++){
+                    val p:int=i*4;if(self.outputs[p]!=flow){continue;}
+                    val property:int=self.outputs[p+1];if((chain&(1<<(property-1)))!=0){continue;}produced|=1<<(property-1);
+                    val expression:int=self.outputs[p+2];val start:int=self.nodes[expression*16+6];val end:int=self.nodes[expression*16+7];
+                    // The same output reached through two variants of one base is one producer.
+                    if(self.pending[32+property-1]==i+1){continue;}
+                    if(self.pending[32+property-1]!=0){self.fail(302,start,end);break;}self.pending[32+property-1]=i+1;
+                    val value:int=self.evaluate_node(expression,input,0);
+                    if(((property>=1 && property<=3) || property==9 || (property>=16 && property<=20) || property==22) && value<0){self.fail(404,start,end);}
+                    if(property==10 && (value<0 || value>65536)){self.fail(404,start,end);}
+                    if((property==11 || property==24) && value<=0){self.fail(404,start,end);}
+                    if(property==21 && value<0){self.fail(404,start,end);}
+                    if(property==12 && (value<100*65536 || value>900*65536 || value%65536!=0)){self.fail(404,start,end);}
+                    if((property==5 && value>3) || (property==13 && value>=3) || (property==25 && value==3)){self.fail(404,start,end);}
+                    self.pending[property-1]=value;mask|=1<<(property-1);
+                }
+                chain|=produced;flow=self.base(flow);
+            }
         }
-        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,15))){self.fail(204,0,0);}
+        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,26))){self.fail(204,0,0);}
         return self.diagnostic();
     }
 }
