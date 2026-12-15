@@ -32,6 +32,10 @@ olhando o corpo:
 | `safe` | Tem efeitos verificados: imprime, usa arquivos, aloca memória com dono. | `saudar` acima |
 | `unsafe` | Usa operações que o compilador não consegue verificar (memória manual, ponteiros crus, C). | Integração com bibliotecas C |
 
+Uma função `pure` também pode **ler** texto e bytes recebidos como
+`slice<byte>` (o parâmetro é sempre um empréstimo de leitura): `len(s)` e
+`s[i]` são permitidos; alterar a fatia (`borrow mut`) não é.
+
 Por que isso importa? Uma função `pure` sempre devolve o mesmo resultado para
 os mesmos argumentos, então é fácil de testar e o compilador pode otimizá-la.
 Uma função `safe` não corrompe memória. Passe o mouse sobre o nome de uma

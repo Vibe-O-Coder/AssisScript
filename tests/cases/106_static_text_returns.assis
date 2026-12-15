@@ -1,0 +1,18 @@
+// borrow(static): função devolve texto literal que vive o programa inteiro.
+fn nome_do_erro(codigo: int): borrow(static) slice<byte> {
+    if (codigo == 404) { return "não encontrado"; }
+    val padrao = "erro desconhecido";
+    if (codigo < 0) { return utf8("negativo"); }
+    return padrao;
+}
+fn repassa(): borrow(static) slice<byte> { return nome_do_erro(404); }
+fn tamanho(borrow s: slice<byte>): int { return len(s); }
+fn main() {
+    print(nome_do_erro(404));
+    print(nome_do_erro(500));
+    print(nome_do_erro(-1));
+    val r = repassa();
+    print(tamanho(r), tamanho(nome_do_erro(1)));
+    borrow b: slice<byte> = repassa();
+    print(len(b));
+}

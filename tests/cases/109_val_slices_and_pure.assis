@@ -1,0 +1,16 @@
+// val guarda slice emprestada; pure fn lê slices sem efeitos.
+pure fn conta(s: slice<byte>, c: byte): int {
+    let total = 0;
+    for (let i = 0; i < len(s); i++) { if (s[i] == c) { total++; } }
+    return total;
+}
+pure fn primeiro(borrow s: slice<byte>): byte { return s[0]; }
+pure fn recursiva(s: slice<byte>, i: int, soma: int): int {
+    if (i >= len(s)) { return soma; }
+    return recursiva(s, i + 1, soma + int(s[i]));
+}
+fn main() {
+    val fruta: slice<byte> = utf8("banana");
+    val outra = "abacaxi";
+    print(conta(fruta, 'a'), conta(outra, 'a'), primeiro(fruta), recursiva("ab", 0, 0));
+}
