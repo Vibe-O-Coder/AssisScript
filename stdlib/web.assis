@@ -1,12 +1,12 @@
 // AssisWeb API v1 (assisweb_v1): page SDK. Compile with --target page-asv2.
-// Types live outside any namespace so pages write Node, Event and EventKind
-// directly; functions live in the document, state and console namespaces.
-// Misuse (a stale node, a wrong node kind, an invalid key) stops the page
-// with a message in the console instead of returning error codes.
+// Node, Event and EventKind need no namespace; functions live in document,
+// state and console. Misuse (a stale node, a wrong kind, an invalid key)
+// stops the page with a console message instead of returning error codes.
 import "std/web/document.assis";
 import "std/web/state.assis";
 import "std/web/console.assis";
 import "std/web/types.assis";
+import "std/web/text.assis";
 
 extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_set_number") fn assisweb_node_set_number(node:int,value:int):int;
@@ -17,12 +17,15 @@ extern("assis_web_v1","assis_web_v1","node_is_disabled") fn assisweb_node_is_dis
 extern("assis_web_v1","assis_web_v1","node_is_checked") fn assisweb_node_is_checked(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_focus") fn assisweb_node_focus(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_kind") fn assisweb_node_kind(node:int):NodeKind;
+extern("assis_web_v1","assis_web_v1","node_text") fn assisweb_node_text(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_value") fn assisweb_node_value(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_set_value") fn assisweb_node_set_value(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","event_kind") fn assisweb_event_kind(event:int):EventKind;
 extern("assis_web_v1","assis_web_v1","event_target") fn assisweb_event_target(event:int):int;
 extern("assis_web_v1","assis_web_v1","event_prevent_default") fn assisweb_event_prevent_default(event:int):int;
 
-/// A node of this page's HTDL document. Using a node after it was removed or
-/// after the page reloaded stops the page; it never reaches another node.
+/// A node of this page's document. A stale node (removed, or from before a
+/// reload) stops the page; it never reaches another node.
 value struct Node{
     let handle:int;
     /// Replaces the text. Never parses markup: "<div>" appears as text.
@@ -34,9 +37,14 @@ value struct Node{
     fn is_hidden(self):bool{unsafe{return assisweb_node_is_hidden(self.handle)!=0;}}
     fn is_disabled(self):bool{unsafe{return assisweb_node_is_disabled(self.handle)!=0;}}
     fn is_checked(self):bool{unsafe{return assisweb_node_is_checked(self.handle)!=0;}}
-    /// Asks for focus. Only focusable controls, only during a user event.
+    /// Asks for focus: focusable controls, during a user event.
     fn focus(self):void{unsafe{assisweb_node_focus(self.handle);}}
     fn kind(self):NodeKind{unsafe{return assisweb_node_kind(self.handle);}}
+    /// What set_text wrote last, else the document text. Lasts one event.
+    fn get_text(self):unicode::String{unsafe{return new unicode::String(assisweb_node_text(self.handle));}}
+    /// Input or textarea value now (other kinds stop the page).
+    fn value(self):unicode::String{unsafe{return new unicode::String(assisweb_node_value(self.handle));}}
+    fn set_value(self,borrow content:slice<byte>):void{unsafe{assisweb_node_set_value(self.handle,content);}}
 }
 
 /// The event being handled. Valid only during its handler.
@@ -45,6 +53,6 @@ value struct Event{
     fn kind(self):EventKind{unsafe{return assisweb_event_kind(self.handle);}}
     /// The node where the event happened.
     fn target(self):Node{unsafe{return new Node(assisweb_event_target(self.handle));}}
-    /// Cancels the default action, like following a link or submitting a form.
+    /// Cancels the default action (following a link, submitting a form).
     fn prevent_default(self):void{unsafe{assisweb_event_prevent_default(self.handle);}}
 }

@@ -12,7 +12,7 @@ safe fn signed_word(borrow data:slice<byte>,at:int):int{
 }
 /// AssisWeb imports (format 3) are numbered from 32 in the order of the
 /// assisweb_v1 table in docs/ecossistema/PERFIL-PAGINA-ASV3.md.
-public pure fn web_import_count():int{return 19;}
+public pure fn web_import_count():int{return 34;}
 safe fn valid_instruction(borrow data:slice<byte>,at:int,count:int,format:int):bool{
     val op:int=int(data[at]);val a:int=int(data[at+1]);
     val b:int=int(data[at+2]);val c:int=int(data[at+3]);val immediate:int=signed_word(data,at+4);

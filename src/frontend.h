@@ -14,7 +14,7 @@ struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,use
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
-struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard,legacy_own; };
+struct Node { int kind,op;Token *t,*variant_name;Node *a,*b,*c,*step;Vec items,type_args,capture_roots;Type ty,decl;Var *var,*place,*temp;Field *field;Variant *variant;Function *fn;Class *cls;IRExpr *ir;IROperation *operation;int slot,ownership;size_t code_start,code_end;bool lvalue,immutable,specialized,inferred_type,lambda_move,lambda_expression,replace_owned,unreachable,bounds_proven,try_match,try_propagate,result_temp,wildcard,legacy_own,page_string; };
 struct Function { Token *t;Vec params,vars,type_params,type_args;Type result;Node *body;Class *owner;Function *generic;Var *receiver;Token *site,*result_source;DefId id;int label,expansion,result_mode,result_from,receiver_mode,slots;size_t code_end;bool private,pure,safe,foreign,callback,inferred_pure,inferred_safe,explicit_unsafe,reached;Token *unsafe_at;char *unsafe_reason;struct Function *unsafe_via;bool implicit_receiver;char *foreign_library[2],*foreign_symbol;int import_label,callback_label;IRExpr *single_return_ir;void *ssa;int ssa_label,ssa_size;Vec trait_generics;bool trait_helper; };
 struct Class { Token *t,*site;Token *base_name;Type base_type;Class *base,*generic;Vec own_fields,own_methods,fields,methods,type_params,type_args,variants;DefId id;TypeRef *type_ref;char *display;int state,label,drop_label,owned_state,expansion,size,value_state;bool record,value,tagged,sealed,closure,trait;Vec implements,implements_at,trait_methods,trait_defaults; };
 static Vec classes,functions,all_functions,generic_classes,generic_functions;
@@ -845,6 +845,8 @@ static Type expected_expr(Type expected,Node *n){
     /* `val nome = "literal"` keeps its literal, so the name converts to
      * slice<byte> exactly like the literal itself (static lifetime, no copy). */
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_NAME&&n->var&&n->var->literal){n->kind=N_STR;n->t=n->var->literal;n->var=NULL;n->ty=type_str;}
+    /* A page String (std/web/text.assis) is already one packed text register. */
+    if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&string_type(actual)&&target_page){n->page_string=true;return expected;}
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&string_type(actual)){string_view(n);return n->ty;}
     if(slice_type(expected)&&equal_type(slice_element(expected),type_u8)&&n->kind==N_STR){Node *literal=node(N_STR,n->t);n->kind=N_BUILTIN;n->op=T_UTF8;push(&n->items,literal);}
     else return actual;
@@ -894,6 +896,7 @@ static Node *string_method(Node *target,const char *method,Node *argument,Token 
 }
 /* Rewrites a checked String expression in place into `expr.as_slice()`. */
 static void string_view(Node *n){
+    if(target_page)return; /* the call that receives it retypes it (expected_expr) */
     Node *original=mem(sizeof(*original));*original=*n;
     if(owned_temporary(original))original=string_bind(original,n->t);
     Node *call=string_method(original,"as_slice",NULL,n->t);*n=*call;(void)check_expr(n);
