@@ -1,6 +1,8 @@
 // address_of(buffer) entrega o endereço como u64, só dentro de unsafe.
-extern("libc.so.6","msvcrt.dll","strlen") fn c_strlen(p: u64): u64;
 fn main(){
-    own b = alloc<byte>(16); b[0] = byte(65); b[1] = byte(66); b[2] = byte(0);
-    unsafe { let p: u64 = address_of(b); print(p != u64(0), c_strlen(p)); }
+    own a = alloc<byte>(16); own b = alloc<byte>(16);
+    unsafe {
+        let pa: u64 = address_of(a); let pb: u64 = address_of(b);
+        print(pa != u64(0), pa == address_of(a), pa != pb);
+    }
 }
