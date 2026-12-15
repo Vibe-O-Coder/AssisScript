@@ -1,0 +1,49 @@
+import "std/htmlstatic.assis";
+import "std/fluxstyle.assis";
+safe fn walk(borrow mut program:fluxstyle::Program,borrow document:documents::Document,node:doctree::NodeId,borrow input:fluxstyle::Inputs,borrow mut style:fluxstyle::Style,version:int):int{
+    let v:int=version;let child:doctree::NodeId=htdl::first_element(document.nodes(),node);
+    while(!doctree::absent(child)){
+        val k:int=htdl::kind(document.nodes(),child);
+        if(k>=4 && k!=10 && k!=11 && k!=24){
+            v++;own fresh:fluxstyle::Style=try_new fluxstyle::Style();if(fresh==null){return -1;}val r:htdl::Diagnostic=program.evaluate(document,child,input,1,fresh);
+            if(r.code!=0){print("fs-eval",r.code,k);return -1;}
+        }
+        v=walk(program,document,child,input,style,v);if(v<0){return -1;}
+        child=htdl::next_element(document.nodes(),child);
+    }
+    return v;
+}
+safe fn main():int{
+    own source:*byte=alloc<byte>(4194305);own chunk:*byte=alloc<byte>(4096);
+    let total:int=0;
+    while(true){
+        val n:int=read_bytes(chunk,4096);
+        if(n<0 || n>4194305-total){return 2;}
+        if(n==0){break;}
+        for(let i:int=0;i<n;i++){source[total+i]=chunk[i];}total+=n;
+    }
+    let split:int=0;while(split<total && source[split]!=0){split++;}
+    let html_start:int=split+1;if(split==total){split=0;html_start=0;}
+    own page:htmlstatic::Page=try_new htmlstatic::Page(slice_of(source,html_start,total-html_start),slice_of(source,0,split),utf8("https://example.com"),utf8("page.fs"),CAPACITY);
+    if(page==null){return 2;}
+    if(page.status()!=0){print("conversion",page.status());return 0;}
+    own store:documents::Store=try_new documents::Store(64000000,200000,65536);
+    if(store==null){return 2;}
+    val loaded:htdl::Diagnostic=htdl::load_catalog(store,1,page.content());
+    if(loaded.code!=0){print("catalog",loaded.code,loaded.start,loaded.end);
+        assert(write_bytes(1,page.content(),len(page.content()))==len(page.content()));return 0;}
+    if(len(page.style())>0){
+        own program:fluxstyle::Program=try_new fluxstyle::Program(page.style(),1000000);
+        if(program==null){return 2;}
+        val d:htdl::Diagnostic=program.diagnostic();
+        if(d.code!=0){print("fs",d.code,d.start,d.end);assert(write_bytes(1,page.style(),len(page.style()))==len(page.style()));return 0;}
+        own input:fluxstyle::Inputs=try_new fluxstyle::Inputs(2048);own style:fluxstyle::Style=try_new fluxstyle::Style();
+        if(input==null || style==null){return 2;}
+        if(walk(program,store.active_document(),store.active_document().nodes().root(),input,style,0)<0){return 0;}
+    }
+    print("ok",page.source_text(),page.kept_text(),page.dropped_elements(),page.style_blocks(),page.dropped_rules(),page.dropped_declarations(),page.dropped_styles());
+    assert(write_bytes(1,page.content(),len(page.content()))==len(page.content()));
+    print("");print("--fluxstyle--");
+    assert(write_bytes(1,page.style(),len(page.style()))==len(page.style()));
+    return 0;
+}

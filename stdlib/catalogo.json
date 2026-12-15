@@ -529,13 +529,21 @@
       ]
     },
     {
+      "name": "cssflux",
+      "required": false,
+      "doc": "BIBLIOTECA-cssflux.md",
+      "description": "Leitura limitada de CSS e escrita de estilos FluxStyle 0.3.",
+      "dependencies": []
+    },
+    {
       "name": "htmlstatic",
       "required": false,
       "doc": "BIBLIOTECA-htmlstatic.md",
-      "description": "Importação local e limitada de HTML estático para validação HTDL.",
+      "description": "Importação local e limitada de HTML e CSS para HTDL 0.3 e FluxStyle 0.3.",
       "dependencies": [
         "htdl",
-        "parse"
+        "parse",
+        "cssflux"
       ]
     },
     {

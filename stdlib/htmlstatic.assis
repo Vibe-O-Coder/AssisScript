@@ -1,6 +1,7 @@
 namespace htmlstatic;
 import "std/htdl.assis";
 import "std/parse.assis";
+import "std/cssflux.assis";
 
 // The accepted source is a strict HTML subset with explicit opening/closing
 // tags. The ordinary HTDL catalog validates the converted candidate.
@@ -187,5 +188,1215 @@ public final class Candidate{
         if(self.cursor>=len(source) || source[self.cursor]!=62){self.code=1;return;}
         self.root=true;self.stack[self.depth]=kind;self.depth++;
         self.append(utf8(">"));self.cursor++;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tolerant importer: real-world HTML to HTDL 0.3 and CSS to FluxStyle 0.3.
+//
+// `Candidate` above stays the strict 0.1 profile. `Page` accepts any byte
+// sequence: it repairs UTF-8, decodes entities, closes elements the way
+// browsers do for common cases, drops what HTDL cannot express (scripts,
+// embedded frames, form controls) and always emits a document that the HTDL
+// 0.3 catalog accepts. CSS from <style> elements, from the `css` argument and
+// from `style` attributes is resolved here (specificity, order, !important,
+// inheritance), because FluxStyle has no cascade; the result is one class per
+// distinct group of values, written as `style .fstN { ... }` blocks.
+
+public pure fn page_input_limit():int{return 4194304;}
+public pure fn page_output_limit():int{return 8388608;}
+pure fn css_limit():int{return 1048576;}
+pure fn tree_depth():int{return 120;}
+pure fn record():int{return 12;}
+pure fn style_groups():int{return 60;}
+pure fn style_outputs():int{return 470;}
+
+pure fn ascii_lower(c:int):int{if(c>=65 && c<=90){return c+32;}return c;}
+pure fn white(c:int):bool{return c==32 || c==9 || c==10 || c==13 || c==12;}
+pure fn alnum(c:int):bool{return (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57);}
+pure fn ident_start(c:int):bool{return (c>=65 && c<=90) || (c>=97 && c<=122) || c==95;}
+pure fn ident_char(c:int):bool{return ident_start(c) || (c>=48 && c<=57) || c==45;}
+
+/// 1-based index of s[a..b) (compared lowercase) in a space-separated list.
+safe fn word_index(borrow s:slice<byte>,a:int,b:int,borrow names:slice<byte>):int{
+    let at:int=0;let index:int=1;
+    while(at<len(names)){
+        let stop:int=at;while(stop<len(names) && names[stop]!=32){stop++;}
+        if(stop-at==b-a){
+            let equal:bool=true;
+            for(let i:int=0;i<b-a;i++){if(ascii_lower(int(s[a+i]))!=int(names[at+i])){equal=false;break;}}
+            if(equal){return index;}
+        }
+        at=stop+1;index++;
+    }
+    return 0;
+}
+/// HTML tag codes (see the list); 200 is any other element.
+safe fn html_tag(borrow s:slice<byte>,a:int,b:int):int{
+    val n:int=word_index(s,a,b,utf8("html head title body div p span main section header footer nav a ul li ol h1 h2 h3 h4 h5 h6 article aside em i strong b code samp tt kbd mark small sub sup abbr acronym time br hr img pre blockquote q cite dfn var u s del ins font center address hgroup figure figcaption table caption thead tbody tfoot tr td th colgroup col dl dt dd details summary form label button input select option optgroup textarea fieldset legend script style noscript template iframe svg math object embed canvas video audio source track picture meta link base menu dir xmp noembed noframes frameset frame wbr data bdi bdo big strike nobr param area map dialog search output progress meter datalist slot listing plaintext"));
+    if(n==0){return 200;}return n;
+}
+pure fn void_tag(t:int):bool{
+    return t==40 || t==41 || t==42 || t==68 || t==77 || t==92 || t==96 || t==97 || t==99 || t==100 || t==101 ||
+        t==108 || t==109 || t==116 || t==117;
+}
+/// Elements whose content is text up to the matching end tag.
+pure fn raw_tag(t:int):bool{
+    return t==3 || t==81 || t==84 || t==85 || t==86 || t==88 || t==104 || t==105 || t==106 || t==127;
+}
+/// Dropped together with everything inside them.
+pure fn dropped_tag(t:int):bool{
+    return t==2 || t==3 || (t>=84 && t<=97) || t==99 || t==100 || t==101 || t==107 || t==108 || t==116 || t==117 ||
+        t==118 || t==124 || t==77 || t==78 || t==79 || t==80 || t==81 || t==67 || t==68 || t==121 || t==122 || t==123;
+}
+pure fn block_tag(t:int):bool{
+    return t==5 || t==6 || (t>=8 && t<=12) || t==14 || t==15 || t==16 || (t>=17 && t<=24) || t==41 || t==43 || t==44 ||
+        (t>=54 && t<=66) || (t>=69 && t<=74) || t==82 || t==83 || t==102 || t==103 || t==104 || t==119 || t==120 ||
+        t==126 || t==127;
+}
+pure fn closes_p(t:int):bool{return block_tag(t) && !(t>=60 && t<=66);}
+pure fn heading_tag(t:int):bool{return t>=17 && t<=22;}
+pure fn scope_boundary(t:int):bool{return t==1 || t==59 || t==65 || t==66 || t==60 || t==76 || t==87;}
+
+/// Named character references: name:codepoint pairs.
+safe fn entity_value(borrow s:slice<byte>,a:int,b:int):int{
+    borrow table:slice<byte>=utf8("amp:38 lt:60 gt:62 quot:34 apos:39 nbsp:160 AMP:38 LT:60 GT:62 QUOT:34 copy:169 reg:174 trade:8482 hellip:8230 mdash:8212 ndash:8211 lsquo:8216 rsquo:8217 sbquo:8218 ldquo:8220 rdquo:8221 bdquo:8222 laquo:171 raquo:187 lsaquo:8249 rsaquo:8250 bull:8226 middot:183 deg:176 euro:8364 pound:163 yen:165 cent:162 sect:167 para:182 times:215 divide:247 plusmn:177 frac12:189 frac14:188 frac34:190 iexcl:161 iquest:191 shy:173 ensp:8194 emsp:8195 thinsp:8201 zwnj:8204 zwj:8205 lrm:8206 rlm:8207 dagger:8224 Dagger:8225 permil:8240 prime:8242 Prime:8243 larr:8592 rarr:8594 uarr:8593 darr:8595 harr:8596 crarr:8629 lArr:8656 rArr:8658 hearts:9829 minus:8722 le:8804 ge:8805 ne:8800 infin:8734 asymp:8776 ordf:170 ordm:186 sup1:185 sup2:178 sup3:179 micro:181 not:172 macr:175 acute:180 cedil:184 uml:168 curren:164 brvbar:166 agrave:224 aacute:225 acirc:226 atilde:227 auml:228 aring:229 aelig:230 ccedil:231 egrave:232 eacute:233 ecirc:234 euml:235 igrave:236 iacute:237 icirc:238 iuml:239 eth:240 ntilde:241 ograve:242 oacute:243 ocirc:244 otilde:245 ouml:246 oslash:248 ugrave:249 uacute:250 ucirc:251 uuml:252 yacute:253 thorn:254 yuml:255 szlig:223 Agrave:192 Aacute:193 Acirc:194 Atilde:195 Auml:196 Aring:197 AElig:198 Ccedil:199 Egrave:200 Eacute:201 Ecirc:202 Euml:203 Igrave:204 Iacute:205 Icirc:206 Iuml:207 ETH:208 Ntilde:209 Ograve:210 Oacute:211 Ocirc:212 Otilde:213 Ouml:214 Oslash:216 Ugrave:217 Uacute:218 Ucirc:219 Uuml:220 Yacute:221 THORN:222 oelig:339 OElig:338 scaron:353 Scaron:352 alpha:945 beta:946 gamma:947 delta:948 pi:960 sigma:963 omega:969 mu:956 lambda:955 theta:952 Omega:937 Delta:916 Sigma:931 copysr:8471");
+    let at:int=0;
+    while(at<len(table)){
+        let colon:int=at;while(table[colon]!=58){colon++;}
+        let stop:int=colon;while(stop<len(table) && table[stop]!=32){stop++;}
+        if(colon-at==b-a){
+            let equal:bool=true;for(let i:int=0;i<b-a;i++){if(s[a+i]!=table[at+i]){equal=false;break;}}
+            if(equal){let v:int=0;for(let i:int=colon+1;i<stop;i++){v=v*10+int(table[i])-48;}return v;}
+        }
+        at=stop+1;
+    }
+    return -1;
+}
+safe fn legacy_entity(borrow s:slice<byte>,a:int,b:int):bool{
+    return word_index(s,a,b,utf8("amp lt gt quot nbsp copy reg"))!=0 && int(s[a])>=97;
+}
+/// Decimal integer for colspan/rowspan, 1..999, or 0.
+safe fn span_value(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a;while(i<b && white(int(s[i]))){i++;}
+    let v:int=0;let digits:int=0;
+    while(i<b && s[i]>=48 && s[i]<=57){v=v*10+int(s[i])-48;digits++;i++;if(v>999){return 999;}}
+    if(digits==0){return 0;}return v;
+}
+
+/// Real-world HTML (and CSS) to HTDL 0.3 plus FluxStyle 0.3.
+///
+/// `html` is the page; `css` holds external style sheets already fetched by
+/// the caller (may be empty); `base` is the page origin such as
+/// `https://example.com`, used for links that start with `/` (may be empty);
+/// `style_name` is the address the FS will be saved at, written into a
+/// `presentation` element (empty: no presentation); `capacity` bounds the
+/// HTDL output. status(): 0 converted, 2 a limit or an allocation failed.
+public final class Page{
+    // Tree: node records (12 ints): tag, parent, first child, last child,
+    // next sibling, previous sibling, attribute start, attribute count,
+    // data start, data length (name of an element, text of a text node),
+    // flags (1 block below, 2 valid unique id, 4 dropped, 8 in body), spare.
+    private own chars:*byte;private let chars_used:int;private let chars_size:int;
+    private own nodes:*int;private let node_count:int;private let node_limit:int;
+    private own attrs:*int;private let attr_count:int;private let attr_limit:int;
+    private own stack:*int;private let depth:int;private let in_body:bool;
+    private own result:*byte;private let used:int;private let code:int;
+    private own sheet:cssflux::Sheet;private own flux:cssflux::Output;
+    // Cascade: per tree depth, 48 slot values plus a presence flag.
+    private own computed:*int;private own present:*int;private own best:*int;private own best_index:*int;
+    private own groups:*int;private let group_count:int;private let output_count:int;
+    private let work:int;private let cascade_open:bool;private let styled:bool;
+    // Emission state.
+    private let total_text:int;private let visible_text:int;private let pending_space:bool;private let at_start:bool;
+    private let hidden_depth:int;private let link_depth:int;private let landmark_depth:int;private let form_depth:int;
+    private let main_used:bool;private let para_open:bool;private let para_start:int;private let para_text:int;
+    private let source_bytes:int;private let dropped_count:int;private let style_drops:int;private let base_size:int;
+    private own base_copy:*byte;
+
+    fn init(borrow mut self,borrow html:slice<byte>,borrow css:slice<byte>,borrow base:slice<byte>,borrow style_name:slice<byte>,capacity:int):void{
+        self.code=2;
+        if(len(html)>page_input_limit() || len(css)>css_limit() || capacity<256 || capacity>page_output_limit() || len(base)>1024){return;}
+        self.chars_size=len(html)*3+256;self.node_limit=len(html)/2+16;self.attr_limit=len(html)/3+16;
+        self.chars=try_alloc<byte>(self.chars_size);self.nodes=try_alloc<int>(self.node_limit*record());
+        self.attrs=try_alloc<int>(self.attr_limit*4);self.stack=try_alloc<int>(tree_depth()+8);
+        self.result=try_alloc<byte>(capacity);
+        self.computed=try_alloc<int>((tree_depth()+8)*48);self.present=try_alloc<int>((tree_depth()+8)*48);
+        self.best=try_alloc<int>(48);self.best_index=try_alloc<int>(48);self.groups=try_alloc<int>(style_groups()*32);
+        self.sheet=try_new cssflux::Sheet(8192,len(css)+len(html)+64);
+        self.flux=try_new cssflux::Output(65536);
+        self.base_copy=try_alloc<byte>(len(base)+1);
+        if(self.chars==null || self.nodes==null || self.attrs==null || self.stack==null || self.result==null ||
+           self.computed==null || self.present==null || self.best==null || self.best_index==null || self.groups==null ||
+           self.sheet==null || self.flux==null || self.base_copy==null || !self.sheet.is_ready() || !self.flux.is_ready()){return;}
+        self.code=0;
+        self.base_size=0;
+        if(len(base)>8 && starts(base,0,utf8("https://"))){
+            let n:int=len(base);while(n>8 && base[n-1]==47){n--;}
+            let ok:bool=true;for(let i:int=0;i<n;i++){if(int(base[i])<=32 || base[i]==92 || base[i]==127 || base[i]==34 || base[i]==60){ok=false;}}
+            if(ok){for(let i:int=0;i<n;i++){self.base_copy[i]=base[i];}self.base_size=n;}
+        }
+        if(len(css)>0){self.sheet.add(css);}
+        self.build(html);
+        if(self.code!=0){return;}
+        self.inline_styles();
+        self.styled=self.sheet.rule_count()>0;self.cascade_open=true;
+        self.emit_document(style_name);
+        if(self.code==0 && self.used>capacity){self.code=2;}
+    }
+
+    fn status(borrow self):int{return self.code;}
+    /// HTDL 0.3 document.
+    fn content(borrow self):borrow(self) slice<byte>{assert(self.code==0);return slice_of(self.result,0,self.used);}
+    /// FluxStyle 0.3 source (empty when the page has no usable CSS).
+    fn style(borrow self):borrow(self) slice<byte>{assert(self.code==0);return self.flux.content();}
+    /// Visible text bytes (not spaces) in the body of the source, and how many reached the HTDL.
+    fn source_text(borrow self):int{return self.source_bytes;}
+    fn kept_text(borrow self):int{return self.total_text;}
+    /// Elements left out with their content (scripts, frames, form controls...).
+    fn dropped_elements(borrow self):int{return self.dropped_count;}
+    fn style_blocks(borrow self):int{return self.group_count;}
+    /// CSS rules, declarations and style groups that did not reach the FS.
+    fn dropped_rules(borrow self):int{return self.sheet.dropped_rules();}
+    fn dropped_declarations(borrow self):int{return self.sheet.dropped_declarations();}
+    fn dropped_styles(borrow self):int{return self.style_drops;}
+
+    // ---- tree ------------------------------------------------------------
+    private fn put_char(borrow mut self,c:int):void{
+        if(self.chars_used==self.chars_size){self.code=2;return;}
+        self.chars[self.chars_used]=byte(c);self.chars_used++;
+    }
+    private fn put_scalar(borrow mut self,c:int):void{
+        let v:int=c;
+        if(v<=0 || v>1114111 || (v>=55296 && v<=57343)){v=65533;}
+        if(v<32 && v!=9 && v!=10){if(v==12 || v==13){v=32;}else{v=65533;}}
+        if(v<128){self.put_char(v);}
+        else if(v<2048){self.put_char(192+(v>>6));self.put_char(128+(v&63));}
+        else if(v<65536){self.put_char(224+(v>>12));self.put_char(128+((v>>6)&63));self.put_char(128+(v&63));}
+        else{self.put_char(240+(v>>18));self.put_char(128+((v>>12)&63));self.put_char(128+((v>>6)&63));self.put_char(128+(v&63));}
+    }
+    /// Decodes s[a..b) into chars: UTF-8 repair, CR/LF, entities (when asked).
+    private fn decode(borrow mut self,borrow s:slice<byte>,a:int,b:int,entities:bool,attribute:bool):void{
+        let i:int=a;
+        while(i<b && self.code==0){
+            val c:int=int(s[i]);
+            if(c==13){self.put_char(10);i++;if(i<b && s[i]==10){i++;}continue;}
+            if(c==38 && entities){
+                if(i+2<b && s[i+1]==35){
+                    let j:int=i+2;let v:int=0;let digits:int=0;
+                    if(s[j]==120 || s[j]==88){j++;
+                        while(j<b && digits<8){val h:int=int(s[j]);let d:int=-1;
+                            if(h>=48 && h<=57){d=h-48;}else if(h>=97 && h<=102){d=h-87;}else if(h>=65 && h<=70){d=h-55;}
+                            if(d<0){break;}v=v*16+d;digits++;j++;}
+                    }else{while(j<b && digits<8 && s[j]>=48 && s[j]<=57){v=v*10+int(s[j])-48;digits++;j++;}}
+                    if(digits>0){
+                        if(j<b && s[j]==59){j++;}
+                        while(j<b && digits>=8 && ((s[j]>=48 && s[j]<=57) || (s[j]>=97 && s[j]<=102))){j++;v=1114112;}
+                        if(v>=128 && v<=159){v=65533;}
+                        self.put_scalar(v);i=j;continue;
+                    }
+                }else{
+                    let j:int=i+1;while(j<b && j-i<=32 && alnum(int(s[j]))){j++;}
+                    if(j>i+1){
+                        if(j<b && s[j]==59){val v:int=entity_value(s,i+1,j);if(v>=0){self.put_scalar(v);i=j+1;continue;}}
+                        else if(legacy_entity(s,i+1,j) && !(attribute && j<b && (alnum(int(s[j])) || s[j]==61))){
+                            self.put_scalar(entity_value(s,i+1,j));i=j;continue;}
+                    }
+                }
+                self.put_char(38);i++;continue;
+            }
+            if(c<128){
+                if(c==0){self.put_scalar(65533);}else{self.put_scalar(c);}
+                i++;continue;
+            }
+            // UTF-8: copy a well-formed sequence, replace anything else.
+            let size:int=0;let v:int=0;let low:int=128;
+            if(c>=194 && c<=223){size=2;v=c&31;}else if(c>=224 && c<=239){size=3;v=c&15;low=2048;}
+            else if(c>=240 && c<=244){size=4;v=c&7;low=65536;}
+            let ok:bool=size>0 && i+size<=b;
+            if(ok){for(let k:int=1;k<size;k++){val d:int=int(s[i+k]);if(d<128 || d>191){ok=false;break;}v=v*64+(d&63);}}
+            if(ok && (v<low || v>1114111 || (v>=55296 && v<=57343))){ok=false;}
+            if(!ok){self.put_scalar(65533);i++;continue;}
+            for(let k:int=0;k<size;k++){self.put_char(int(s[i+k]));}
+            i+=size;
+        }
+    }
+    private fn node_field(borrow self,n:int,f:int):int{return self.nodes[n*record()+f];}
+    private fn set_field(borrow mut self,n:int,f:int,v:int):void{self.nodes[n*record()+f]=v;}
+    private fn tag_of(borrow self,n:int):int{return self.nodes[n*record()];}
+    /// Appends a node under parent. Returns its index or -1.
+    private fn new_node(borrow mut self,tag:int,parent:int,data:int,size:int,attr_first:int,attr_total:int):int{
+        if(self.node_count==self.node_limit){self.code=2;return -1;}
+        val n:int=self.node_count;val p:int=n*record();self.node_count++;
+        self.nodes[p]=tag;self.nodes[p+1]=parent;self.nodes[p+2]= -1;self.nodes[p+3]= -1;self.nodes[p+4]= -1;self.nodes[p+5]= -1;
+        self.nodes[p+6]=attr_first;self.nodes[p+7]=attr_total;self.nodes[p+8]=data;self.nodes[p+9]=size;self.nodes[p+10]=0;self.nodes[p+11]=0;
+        if(parent>=0){
+            val last:int=self.nodes[parent*record()+3];
+            if(last<0){self.nodes[parent*record()+2]=n;}else{self.nodes[last*record()+4]=n;self.nodes[p+5]=last;}
+            self.nodes[parent*record()+3]=n;
+            val inherited:int=self.nodes[parent*record()+10]&12;self.nodes[p+10]=inherited;
+        }
+        if(tag>0 && dropped_tag(tag)){self.nodes[p+10]|=4;}
+        if(tag==4){self.nodes[p+10]|=8;}
+        if(tag==64 || tag==65 || tag==66){
+            // Marks the wrappers between a table and its rows and cells (16).
+            let a:int=parent;while(a>=0 && self.nodes[a*record()]!=59 && (self.nodes[a*record()+10]&16)==0){self.nodes[a*record()+10]|=16;a=self.nodes[a*record()+1];}
+        }
+        if(tag>0 && block_tag(tag)){
+            let a:int=parent;while(a>=0 && (self.nodes[a*record()+10]&1)==0){self.nodes[a*record()+10]|=1;a=self.nodes[a*record()+1];}
+        }
+        return n;
+    }
+    private fn store_name(borrow mut self,borrow s:slice<byte>,a:int,b:int):int{
+        val start:int=self.chars_used;
+        for(let i:int=a;i<b;i++){self.put_char(ascii_lower(int(s[i])));}
+        return start;
+    }
+    private fn add_text(borrow mut self,borrow s:slice<byte>,a:int,b:int,parent:int,entities:bool):void{
+        if(a>=b || parent<0){return;}
+        val start:int=self.chars_used;self.decode(s,a,b,entities,false);
+        if(self.code!=0){return;}
+        val n:int=self.new_node(0,parent,start,self.chars_used-start,0,0);
+        if(n<0){return;}
+        val flags:int=self.nodes[n*record()+10];
+        if((flags&8)!=0 && (flags&4)==0){
+            for(let i:int=start;i<self.chars_used;i++){if(!white(int(self.chars[i]))){self.source_bytes++;}}
+        }
+    }
+    private fn top(borrow self):int{return self.stack[self.depth-1];}
+    /// Closes elements down to (and including) stack position index.
+    private fn pop_to(borrow mut self,index:int):void{if(index>=2 && index<self.depth){self.depth=index;}}
+    /// Stack position of the nearest open tag t inside the scope, or -1.
+    private fn in_scope(borrow self,t:int,table:bool):int{
+        let i:int=self.depth-1;
+        while(i>=2){
+            val k:int=self.tag_of(self.stack[i]);
+            if(k==t){return i;}
+            if(table){if(k==59 && t!=59){return -1;}}
+            else if(scope_boundary(k)){return -1;}
+            i--;
+        }
+        return -1;
+    }
+    private fn close_p(borrow mut self):void{val at:int=self.in_scope(6,false);if(at>=0){self.pop_to(at);}}
+    /// Implicit end tags before a start tag t.
+    private fn implicit_close(borrow mut self,t:int):void{
+        if(closes_p(t)){self.close_p();}
+        if(t==15 || t==70 || t==71){
+            let i:int=self.depth-1;
+            while(i>=2){val k:int=self.tag_of(self.stack[i]);
+                if((t==15 && k==15) || (t!=15 && (k==70 || k==71))){self.pop_to(i);return;}
+                if(k==14 || k==16 || k==102 || k==103 || k==69 || scope_boundary(k)){return;}
+                i--;}
+        }
+        if(heading_tag(t) && self.depth>2 && heading_tag(self.tag_of(self.top()))){self.depth--;}
+        if(t==13){val at:int=self.in_scope(13,false);if(at>=0){self.pop_to(at);}}
+        if(t==64 || t==65 || t==66 || (t>=60 && t<=63)){
+            let target:int=-1;let i:int=self.depth-1;
+            while(i>=2){val k:int=self.tag_of(self.stack[i]);
+                if(k==59){break;}
+                if(k==65 || k==66 || (t!=65 && t!=66 && k==64) || (t>=60 && t<=63 && k>=60 && k<=63)){target=i;}
+                if((t==65 || t==66) && k==64){break;}
+                i--;}
+            if(target>=0){self.pop_to(target);}
+        }
+    }
+    private fn handle_end(borrow mut self,t:int,borrow s:slice<byte>,a:int,b:int):void{
+        if(t==1 || t==2 || t==4){return;}
+        if(t==6 && self.in_scope(6,false)<0){return;}
+        let at:int=-1;
+        if(t==200){
+            // Unknown elements close by name.
+            let i:int=self.depth-1;
+            while(i>=2){val n:int=self.stack[i];val k:int=self.tag_of(n);
+                if(k==200 && self.node_field(n,9)==b-a){
+                    let same:bool=true;val start:int=self.node_field(n,8);
+                    for(let j:int=0;j<b-a;j++){if(int(self.chars[start+j])!=ascii_lower(int(s[a+j]))){same=false;break;}}
+                    if(same){at=i;break;}}
+                if(scope_boundary(k)){break;}
+                i--;}
+        }else if(heading_tag(t)){
+            let i:int=self.depth-1;
+            while(i>=2){val k:int=self.tag_of(self.stack[i]);if(heading_tag(k)){at=i;break;}if(scope_boundary(k)){break;}i--;}
+        }else{at=self.in_scope(t,t==59 || (t>=60 && t<=66));}
+        if(at>=0){self.pop_to(at);}
+    }
+    /// Reads attributes from s[i..]; returns the position after '>'.
+    private fn read_attributes(borrow mut self,borrow s:slice<byte>,start:int):int{
+        let i:int=start;
+        while(i<len(s) && self.code==0){
+            while(i<len(s) && (white(int(s[i])) || s[i]==47)){i++;}
+            if(i>=len(s)){return i;}
+            if(s[i]==62){return i+1;}
+            val name:int=i;i++;
+            while(i<len(s) && !white(int(s[i])) && s[i]!=47 && s[i]!=62 && s[i]!=61){i++;}
+            val name_end:int=i;
+            let j:int=i;while(j<len(s) && white(int(s[j]))){j++;}
+            let value:int=0;let value_end:int=0;let has_value:bool=false;
+            if(j<len(s) && s[j]==61){
+                j++;while(j<len(s) && white(int(s[j]))){j++;}
+                if(j<len(s) && (s[j]==34 || s[j]==39)){
+                    val q:byte=s[j];j++;value=j;while(j<len(s) && s[j]!=q){j++;}value_end=j;if(j<len(s)){j++;}
+                }else{value=j;while(j<len(s) && !white(int(s[j])) && s[j]!=62){j++;}value_end=j;}
+                has_value=true;i=j;
+            }
+            if(self.attr_count==self.attr_limit){continue;}
+            val p:int=self.attr_count*4;
+            val stored:int=self.store_name(s,name,name_end);self.attrs[p]=stored;self.attrs[p+1]=name_end-name;
+            val value_start:int=self.chars_used;
+            if(has_value){self.decode(s,value,value_end,true,true);}
+            self.attrs[p+2]=value_start;self.attrs[p+3]=self.chars_used-value_start;
+            self.attr_count++;
+        }
+        return i;
+    }
+    /// Position of `</name` (case-insensitive) from i, or len(s).
+    private fn raw_end(borrow self,borrow s:slice<byte>,i:int,t:int):int{
+        if(t==127){return len(s);}
+        let j:int=i;
+        while(j+1<len(s)){
+            if(s[j]==60 && s[j+1]==47){
+                let k:int=j+2;while(k<len(s) && alnum(int(s[k]))){k++;}
+                if(k>j+2 && html_tag(s,j+2,k)==t){return j;}
+            }
+            j++;
+        }
+        return len(s);
+    }
+    private fn build(borrow mut self,borrow s:slice<byte>):void{
+        val html_name:int=self.store_name(utf8("html"),0,4);val html:int=self.new_node(1,-1,html_name,4,0,0);
+        val head_name:int=self.store_name(utf8("head"),0,4);val head:int=self.new_node(2,html,head_name,4,0,0);
+        val body_name:int=self.store_name(utf8("body"),0,4);val body:int=self.new_node(4,html,body_name,4,0,0);
+        if(self.code!=0){return;}
+        self.stack[0]=html;self.stack[1]=body;self.depth=2;
+        let i:int=0;if(len(s)>=3 && s[0]==239 && s[1]==187 && s[2]==191){i=3;}
+        while(i<len(s) && self.code==0){
+            if(s[i]!=60){
+                let j:int=i+1;while(j<len(s) && s[j]!=60){j++;}
+                let blank:bool=true;for(let k:int=i;k<j;k++){if(!white(int(s[k]))){blank=false;break;}}
+                if(!blank){self.in_body=true;}
+                if(self.in_body){self.add_text(s,i,j,self.top(),true);}
+                i=j;continue;
+            }
+            if(starts(s,i,utf8("<!--"))){
+                let j:int=i+4;if(j<len(s) && s[j]==62){i=j+1;continue;}
+                while(j+2<len(s) && !(s[j]==45 && s[j+1]==45 && s[j+2]==62)){j++;}
+                i=j+3;continue;
+            }
+            if(i+1<len(s) && (s[i+1]==33 || s[i+1]==63 || (s[i+1]==47 && i+2<len(s) && !ident_start(int(s[i+2]))))){
+                let j:int=i+1;while(j<len(s) && s[j]!=62){j++;}i=j+1;continue;
+            }
+            if(i+1<len(s) && s[i+1]==47){
+                let j:int=i+2;while(j<len(s) && !white(int(s[j])) && s[j]!=47 && s[j]!=62){j++;}
+                val t:int=html_tag(s,i+2,j);val name_end:int=j;
+                while(j<len(s) && s[j]!=62){j++;}
+                if(t==40){self.start_tag(s,40,i+2,name_end,self.attr_count,0);}
+                else{self.handle_end(t,s,i+2,name_end);}
+                i=j+1;continue;
+            }
+            if(i+1>=len(s) || !ident_start(int(s[i+1]))){
+                self.in_body=true;let j:int=i+1;while(j<len(s) && s[j]!=60){j++;}
+                self.add_text(s,i,j,self.top(),true);i=j;continue;
+            }
+            let j:int=i+1;while(j<len(s) && !white(int(s[j])) && s[j]!=47 && s[j]!=62){j++;}
+            val t:int=html_tag(s,i+1,j);val first:int=self.attr_count;
+            val after:int=self.read_attributes(s,j);
+            i=self.start_tag(s,t,i+1,j,first,self.attr_count-first);
+            if(i<after){i=after;}
+        }
+    }
+    /// Handles a start tag; returns where parsing continues (after raw text).
+    private fn start_tag(borrow mut self,borrow s:slice<byte>,t:int,a:int,b:int,first:int,count:int):int{
+        let resume:int=0;
+        if(t==1){if(self.node_field(0,7)==0){self.set_field(0,6,first);self.set_field(0,7,count);}return 0;}
+        if(t==2){return 0;}
+        if(t==4){if(self.node_field(2,7)==0){self.set_field(2,6,first);self.set_field(2,7,count);}self.in_body=true;return 0;}
+        let parent:int=self.top();
+        val head_only:bool=t==3 || t==99 || t==100 || t==101 || t==85 || t==84 || t==86;
+        if(!self.in_body && head_only){parent=1;}
+        else{self.in_body=true;self.implicit_close(t);parent=self.top();}
+        if(t>=60 && t<=66 && self.in_scope(59,true)<0){return 0;}
+        val name:int=self.store_name(s,a,b);val n:int=self.new_node(t,parent,name,b-a,first,count);
+        if(n<0){return 0;}
+        if(raw_tag(t)){
+            // Find the '>' that ends this start tag, then the raw text.
+            let j:int=b;let quote:int=0;
+            while(j<len(s)){val c:int=int(s[j]);
+                if(quote!=0){if(c==quote){quote=0;}}else if(c==34 || c==39){quote=c;}else if(c==62){break;}
+                j++;}
+            j++;if(j>len(s)){j=len(s);}
+            val end:int=self.raw_end(s,j,t);
+            if(t==85){
+                if(self.style_media(n)){self.sheet.add(slice_of(s,j,end-j));}
+            }else if(t==3 || t==81){self.add_text(s,j,end,n,true);}
+            else if(t==104 || t==127){self.add_text(s,j,end,n,false);}
+            let k:int=end;while(k<len(s) && s[k]!=62){k++;}
+            resume=k+1;if(resume>len(s)){resume=len(s);}
+            return resume;
+        }
+        if(!void_tag(t) && self.depth<tree_depth()){self.stack[self.depth]=n;self.depth++;}
+        return 0;
+    }
+    /// <style media=...>: only sheets for every medium or screens.
+    private fn style_media(borrow self,n:int):bool{
+        val a:int=self.find_attr(n,utf8("media"));if(a<0){return true;}
+        val v:int=self.attrs[a*4+2];val size:int=self.attrs[a*4+3];
+        if(size==0){return true;}
+        for(let i:int=0;i+3<=size;i++){
+            if(ascii_lower(int(self.chars[v+i]))==97 && i+3<=size && ascii_lower(int(self.chars[v+i+1]))==108 && ascii_lower(int(self.chars[v+i+2]))==108){return true;}
+            if(i+6<=size && ascii_lower(int(self.chars[v+i]))==115 && ascii_lower(int(self.chars[v+i+1]))==99 && ascii_lower(int(self.chars[v+i+2]))==114 &&
+               ascii_lower(int(self.chars[v+i+3]))==101 && ascii_lower(int(self.chars[v+i+4]))==101 && ascii_lower(int(self.chars[v+i+5]))==110){return true;}
+        }
+        return false;
+    }
+    /// Attribute record index of `name` on node n, or -1.
+    private fn find_attr(borrow self,n:int,borrow name:slice<byte>):int{
+        val first:int=self.node_field(n,6);val count:int=self.node_field(n,7);
+        for(let k:int=first;k<first+count;k++){
+            if(self.attrs[k*4+1]==len(name)){
+                let same:bool=true;val start:int=self.attrs[k*4];
+                for(let i:int=0;i<len(name);i++){if(self.chars[start+i]!=name[i]){same=false;break;}}
+                if(same){return k;}
+            }
+        }
+        return -1;
+    }
+    private fn attr_value(borrow self,k:int):borrow(self) slice<byte>{return slice_of(self.chars,self.attrs[k*4+2],self.attrs[k*4+3]);}
+    /// Adds style attributes as inline rules and marks valid unique ids.
+    private fn inline_styles(borrow mut self):void{
+        own seen:*int=try_alloc<int>(65536);
+        if(seen==null){self.code=2;return;}
+        for(let n:int=0;n<self.node_count;n++){
+            if(self.tag_of(n)==0 || (self.node_field(n,10)&4)!=0){continue;}
+            val st:int=self.find_attr(n,utf8("style"));
+            if(st>=0 && self.attrs[st*4+3]>0){
+                val size:int=self.attrs[st*4+3];val from:int=self.attrs[st*4+2];
+                own copy:*byte=try_alloc<byte>(size);
+                if(copy!=null){for(let i:int=0;i<size;i++){copy[i]=self.chars[from+i];}self.sheet.add_inline(slice_of(copy,0,size),n);}
+            }
+            val id:int=self.find_attr(n,utf8("id"));
+            if(id<0){continue;}
+            val v:int=self.attrs[id*4+2];val size:int=self.attrs[id*4+3];
+            if(size==0 || size>256 || !ident_start(int(self.chars[v]))){continue;}
+            let ok:bool=true;let h:int=size;
+            for(let i:int=0;i<size;i++){val c:int=int(self.chars[v+i]);if(!ident_char(c)){ok=false;break;}h=(h*31+c)&65535;}
+            if(!ok){continue;}
+            let slot:int=h;let unique:bool=true;let probes:int=0;
+            while(seen[slot]!=0 && probes<65536){
+                val other:int=seen[slot]-1;val o:int=self.find_attr(other,utf8("id"));
+                val ov:int=self.attrs[o*4+2];
+                if(self.attrs[o*4+3]==size){let same:bool=true;
+                    for(let i:int=0;i<size;i++){if(self.chars[ov+i]!=self.chars[v+i]){same=false;break;}}
+                    if(same){unique=false;break;}}
+                slot=(slot+1)&65535;probes++;
+            }
+            if(unique && probes<65536){seen[slot]=n+1;self.nodes[n*record()+10]|=2;}
+        }
+    }
+
+    // ---- cascade ---------------------------------------------------------
+    private fn tick(borrow mut self):bool{
+        self.work++;if(self.work>40000000){self.cascade_open=false;return false;}return true;
+    }
+    private fn sheet_equals(borrow self,start:int,size:int,a:int,b:int):bool{
+        if(size!=b-a){return false;}
+        for(let i:int=0;i<size;i++){if(self.chars[start+i]!=self.sheet.text_byte(a+i)){return false;}}
+        return true;
+    }
+    private fn attr_by_sheet(borrow self,n:int,a:int,b:int):int{
+        val first:int=self.node_field(n,6);val count:int=self.node_field(n,7);
+        for(let k:int=first;k<first+count;k++){if(self.sheet_equals(self.attrs[k*4],self.attrs[k*4+1],a,b)){return k;}}
+        return -1;
+    }
+    /// True when the attribute value of record k holds the word sheet[a..b).
+    private fn has_word(borrow self,k:int,a:int,b:int):bool{
+        val start:int=self.attrs[k*4+2];val size:int=self.attrs[k*4+3];let at:int=0;
+        while(at<size){
+            while(at<size && white(int(self.chars[start+at]))){at++;}
+            let stop:int=at;while(stop<size && !white(int(self.chars[start+stop]))){stop++;}
+            if(stop>at && self.sheet_equals(start+at,stop-at,a,b)){return true;}
+            at=stop;
+        }
+        return false;
+    }
+    private fn element_sibling(borrow self,n:int,field:int):int{
+        let x:int=self.node_field(n,field);while(x>=0 && self.tag_of(x)==0){x=self.node_field(x,field);}return x;
+    }
+    private fn compound(borrow mut self,n:int,first:int,last:int):bool{
+        let i:int=first;
+        while(i<last){
+            if(!self.tick()){return false;}
+            val kind:int=self.sheet.simple_kind(i);val a:int=self.sheet.simple_a(i);val b:int=self.sheet.simple_b(i);
+            let ok:bool=true;
+            if(kind==1){ok=self.sheet_equals(self.node_field(n,8),self.node_field(n,9),a,b);}
+            else if(kind==2){val k:int=self.find_attr(n,utf8("class"));ok=k>=0 && self.has_word(k,a,b);}
+            else if(kind==3){val k:int=self.find_attr(n,utf8("id"));ok=k>=0 && self.sheet_equals(self.attrs[k*4+2],self.attrs[k*4+3],a,b);}
+            else if(kind==4){ok=self.attr_by_sheet(n,a,b)>=0;}
+            else if(kind==5){val k:int=self.attr_by_sheet(n,a,b);
+                ok=k>=0 && self.sheet_equals(self.attrs[k*4+2],self.attrs[k*4+3],self.sheet.simple_c(i),self.sheet.simple_d(i));}
+            else if(kind==10){val k:int=self.attr_by_sheet(n,a,b);ok=k>=0 && self.has_word(k,self.sheet.simple_c(i),self.sheet.simple_d(i));}
+            else if(kind==6){ok=self.node_field(n,1)>=0 && self.element_sibling(n,5)<0;}
+            else if(kind==7){ok=self.node_field(n,1)>=0 && self.element_sibling(n,4)<0;}
+            else if(kind==8){if(self.compound(n,i+1,i+1+a)){return false;}i+=1+a;continue;}
+            if(!ok){return false;}
+            i++;
+        }
+        return true;
+    }
+    private fn complex(borrow mut self,n:int,first:int,last:int):bool{
+        let start:int=last;
+        while(start>first && self.sheet.simple_kind(start-1)!=20 && self.sheet.simple_kind(start-1)!=21){start--;}
+        if(!self.compound(n,start,last)){return false;}
+        if(start==first){return true;}
+        val combinator:int=self.sheet.simple_kind(start-1);let parent:int=self.node_field(n,1);
+        if(combinator==21){if(parent<0){return false;}return self.complex(parent,first,start-1);}
+        while(parent>=0 && self.cascade_open){if(self.complex(parent,first,start-1)){return true;}parent=self.node_field(parent,1);}
+        return false;
+    }
+    /// Computes the cascaded values of element n at style depth d.
+    private fn cascade(borrow mut self,n:int,d:int):void{
+        val base:int=d*48;
+        for(let s:int=0;s<48;s++){
+            if(d>0 && cssflux::inherited(s)){self.computed[base+s]=self.computed[base-48+s];self.present[base+s]=self.present[base-48+s];}
+            else{self.present[base+s]=0;self.computed[base+s]=0;}
+        }
+        if(!self.styled || !self.cascade_open){return;}
+        for(let s:int=0;s<48;s++){self.best[s]= -1;self.best_index[s]= -1;}
+        for(let r:int=0;r<self.sheet.rule_count() && self.cascade_open;r++){
+            val inline:int=self.sheet.inline_node(r);
+            if(inline>=0){if(inline!=n){continue;}}
+            else if(!self.complex(n,self.sheet.simple_start(r),self.sheet.simple_end(r))){continue;}
+            val priority:int=self.sheet.priority(r);
+            for(let k:int=self.sheet.declaration_start(r);k<self.sheet.declaration_end(r);k++){
+                val slot:int=self.sheet.declaration_slot(k);let key:int=priority;
+                if(self.sheet.declaration_important(k)){key+=281474976710656;}
+                if(key>self.best[slot] || (key==self.best[slot] && k>self.best_index[slot])){self.best[slot]=key;self.best_index[slot]=k;}
+            }
+        }
+        for(let s:int=0;s<48;s++){
+            if(self.best_index[s]>=0){self.computed[base+s]=self.sheet.declaration_value(self.best_index[s]);self.present[base+s]=1;}
+        }
+    }
+    private fn hidden(borrow self,n:int,d:int):bool{
+        if(self.find_attr(n,utf8("hidden"))>=0){return true;}
+        return self.present[d*48+40]!=0 && self.computed[d*48+40]==4;
+    }
+    /// Group index for these values, adding it when there is room; -1 otherwise.
+    private fn intern(borrow mut self,kind:int,mask:int,d:int,children:int):int{
+        if(mask==0){return -1;}
+        for(let g:int=0;g<self.group_count;g++){
+            val p:int=g*32;if(self.groups[p]!=kind || self.groups[p+1]!=mask){continue;}
+            let same:bool=true;
+            for(let s:int=1;s<=29;s++){
+                if((mask&(1<<s))==0){continue;}
+                let v:int=self.computed[d*48+s];if(s==4){v=children;}
+                if(self.groups[p+2+s]!=v){same=false;break;}
+            }
+            if(same){return g;}
+        }
+        let outputs:int=0;for(let s:int=1;s<=29;s++){if((mask&(1<<s))!=0){outputs++;}}
+        if(self.group_count==style_groups() || self.output_count+outputs>style_outputs()){self.style_drops++;return -1;}
+        val g:int=self.group_count;val p:int=g*32;self.group_count++;self.output_count+=outputs;
+        self.groups[p]=kind;self.groups[p+1]=mask;
+        for(let s:int=1;s<=29;s++){
+            let v:int=0;if((mask&(1<<s))!=0){v=self.computed[d*48+s];if(s==4){v=children;}}
+            self.groups[p+2+s]=v;
+        }
+        return g;
+    }
+    private fn text_group(borrow mut self,d:int):int{
+        if(!self.styled){return -1;}
+        let mask:int=0;
+        if(self.present[d*48+8]!=0){mask|=1<<8;}if(self.present[d*48+11]!=0){mask|=1<<11;}
+        if(self.present[d*48+12]!=0){mask|=1<<12;}if(self.present[d*48+13]!=0){mask|=1<<13;}
+        if(self.present[d*48+24]!=0){mask|=1<<24;}
+        return self.intern(1,mask,d,0);
+    }
+    private fn box_group(borrow mut self,d:int):int{
+        if(!self.styled){return -1;}
+        let mask:int=0;val b:int=d*48;
+        for(let s:int=1;s<=28;s++){
+            if(s==4 || s==8 || s==11 || s==12 || s==13 || s==24){continue;}
+            if(self.present[b+s]!=0){mask|=1<<s;}
+        }
+        let children:int=0;
+        if(self.present[b+40]!=0 && (self.computed[b+40]==2 || self.computed[b+40]==3)){
+            let direction:int=1;if(self.present[b+41]!=0){direction=self.computed[b+41];}
+            let columns:int=0;if(self.present[b+43]!=0){columns=self.computed[b+43];}
+            let gap:int=0;if(self.present[b+42]!=0){gap=self.computed[b+42];}
+            if(self.computed[b+40]==2 || columns>0){children=self.computed[b+40]+direction*4+columns*16+gap*2048;mask|=1<<4;}
+        }
+        return self.intern(2,mask,d,children);
+    }
+
+    // ---- output ----------------------------------------------------------
+    private fn append(borrow mut self,borrow value:slice<byte>):void{
+        if(self.code!=0){return;}
+        if(len(value)>len(self.result)-self.used){self.code=2;return;}
+        for(let i:int=0;i<len(value);i++){self.result[self.used+i]=value[i];}
+        self.used+=len(value);
+    }
+    private fn put(borrow mut self,c:int):void{
+        if(self.code!=0){return;}
+        if(self.used==len(self.result)){self.code=2;return;}
+        self.result[self.used]=byte(c);self.used++;
+    }
+    private fn number(borrow mut self,v:int):void{if(v>=10){self.number(v/10);}self.put(48+v%10);}
+    /// Escaped byte for text (quote=false) or a quoted attribute value.
+    private fn escaped(borrow mut self,c:int,quote:bool):void{
+        if(c==38){self.append(utf8("&amp;"));}else if(c==60){self.append(utf8("&lt;"));}
+        else if(c==62){self.append(utf8("&gt;"));}else if(quote && c==34){self.append(utf8("&quot;"));}
+        else{self.put(c);}
+    }
+    private fn attribute_text(borrow mut self,borrow name:slice<byte>,start:int,size:int):void{
+        self.append(name);self.append(utf8("=\""));
+        // Attribute values are written with collapsed white space.
+        let space:bool=false;let wrote:bool=false;
+        for(let i:int=start;i<start+size;i++){val c:int=int(self.chars[i]);
+            if(white(c)){space=true;continue;}
+            if(space && wrote){self.put(32);}space=false;wrote=true;self.escaped(c,true);}
+        self.put(34);
+    }
+    private fn nonblank(borrow self,start:int,size:int):bool{
+        for(let i:int=start;i<start+size;i++){if(!white(int(self.chars[i]))){return true;}}return false;
+    }
+    private fn type_name(borrow mut self,kind:int):void{
+        self.append(utf8("<div type="));
+        if(kind==4){self.append(utf8("body"));}else if(kind==5){self.append(utf8("container"));}
+        else if(kind==6){self.append(utf8("paragraph"));}else if(kind==8){self.append(utf8("heading"));}
+        else if(kind==12){self.append(utf8("main"));}else if(kind==13){self.append(utf8("section"));}
+        else if(kind==14){self.append(utf8("header"));}else if(kind==15){self.append(utf8("footer"));}
+        else if(kind==16){self.append(utf8("nav"));}else if(kind==17){self.append(utf8("link"));}
+        else if(kind==18){self.append(utf8("list"));}else if(kind==19){self.append(utf8("item"));}
+        else if(kind==22){self.append(utf8("form"));}else if(kind==23){self.append(utf8("image"));}
+        else if(kind==25){self.append(utf8("emphasis"));}else if(kind==26){self.append(utf8("strong"));}
+        else if(kind==27){self.append(utf8("code"));}else if(kind==28){self.append(utf8("span"));}
+        else if(kind==29){self.append(utf8("break"));}else if(kind==30){self.append(utf8("separator"));}
+        else if(kind==31){self.append(utf8("quote"));}else if(kind==32){self.append(utf8("preformatted"));}
+        else if(kind==33){self.append(utf8("table"));}else if(kind==34){self.append(utf8("row"));}
+        else if(kind==35){self.append(utf8("cell"));}else if(kind==36){self.append(utf8("header-cell"));}
+        else if(kind==38){self.append(utf8("caption"));}else if(kind==39){self.append(utf8("article"));}
+        else if(kind==40){self.append(utf8("aside"));}else if(kind==57){self.append(utf8("mark"));}
+        else if(kind==58){self.append(utf8("small"));}else if(kind==59){self.append(utf8("abbreviation"));}
+        else if(kind==60){self.append(utf8("time"));}else if(kind==61){self.append(utf8("subscript"));}
+        else if(kind==62){self.append(utf8("superscript"));}else{self.append(utf8("keyboard"));}
+    }
+    private fn classes(borrow mut self,txt:int,box:int):void{
+        if(txt<0 && box<0){return;}
+        self.append(utf8(" class=\""));
+        if(txt>=0){self.append(utf8("fs"));self.number(txt);}
+        if(box>=0){if(txt>=0){self.put(32);}self.append(utf8("fs"));self.number(box);}
+        self.put(34);
+    }
+    /// Writes `<div type=KIND` with the id and the style classes of element n
+    /// (cascaded at depth d). n<0 is an implicit wrapper: inherited text style only.
+    private fn begin(borrow mut self,kind:int,n:int,d:int):void{
+        self.type_name(kind);
+        if(n>=0 && (self.node_field(n,10)&2)!=0){
+            val k:int=self.find_attr(n,utf8("id"));self.put(32);self.attribute_text(utf8("id"),self.attrs[k*4+2],self.attrs[k*4+3]);
+        }
+        let box:int=-1;if(n>=0){box=self.box_group(d);}
+        val txt:int=self.text_group(d);self.classes(txt,box);
+    }
+
+    // ---- text ------------------------------------------------------------
+    private fn text_bytes(borrow mut self,start:int,size:int):void{
+        for(let i:int=start;i<start+size && self.code==0;i++){
+            val c:int=int(self.chars[i]);
+            if(white(c)){if(!self.at_start){self.pending_space=true;}continue;}
+            if(self.pending_space && !self.at_start){self.put(32);}
+            self.pending_space=false;self.at_start=false;self.escaped(c,false);self.total_text++;
+        }
+    }
+    private fn raw_bytes(borrow mut self,start:int,size:int):void{
+        for(let i:int=start;i<start+size && self.code==0;i++){
+            val c:int=int(self.chars[i]);if(!white(c)){self.total_text++;}
+            if(c==9 || c==10){self.put(c);}else if(white(c)){self.put(32);}else{self.escaped(c,false);}
+        }
+    }
+    private fn alt_text(borrow mut self,n:int):void{
+        val k:int=self.find_attr(n,utf8("alt"));
+        if(k>=0 && self.nonblank(self.attrs[k*4+2],self.attrs[k*4+3])){
+            self.pending_space=true;self.text_bytes(self.attrs[k*4+2],self.attrs[k*4+3]);self.pending_space=true;
+        }
+    }
+    /// Flattens the content of n into plain text (pre: white space kept).
+    private fn flatten(borrow mut self,n:int,pre:bool):void{
+        let c:int=self.node_field(n,2);
+        while(c>=0 && self.code==0){
+            val t:int=self.tag_of(c);
+            if(t==0){if(pre){self.raw_bytes(self.node_field(c,8),self.node_field(c,9));}else{self.text_bytes(self.node_field(c,8),self.node_field(c,9));}}
+            else if((self.node_field(c,10)&4)!=0 || self.find_attr(c,utf8("hidden"))>=0){}
+            else if(t==40){if(pre){self.put(10);}else{self.pending_space=true;}}
+            else if(t==42){self.alt_text(c);}
+            else{
+                if(block_tag(t) && !pre){self.pending_space=true;}
+                self.flatten(c,pre);
+                if(block_tag(t) && !pre){self.pending_space=true;}
+            }
+            c=self.node_field(c,4);
+        }
+    }
+
+    // ---- addresses -------------------------------------------------------
+    /// 0 unusable, 1 as written, 2 http to https, 3 protocol-relative,
+    /// 4 path below the base origin, 5 HTTPS with an upper-case scheme.
+    private fn address_kind(borrow self,k:int,fragment:bool):int{
+        if(k<0){return 0;}
+        let a:int=self.attrs[k*4+2];let b:int=a+self.attrs[k*4+3];
+        while(a<b && white(int(self.chars[a]))){a++;}while(b>a && white(int(self.chars[b-1]))){b--;}
+        if(a==b || b-a>4096){return 0;}
+        val first:int=int(self.chars[a]);
+        if(first==35){
+            if(!fragment || b-a<2 || !ident_start(int(self.chars[a+1]))){return 0;}
+            for(let i:int=a+2;i<b;i++){if(!ident_char(int(self.chars[i]))){return 0;}}
+            return 1;
+        }
+        if(!fragment){for(let i:int=a;i<b;i++){if(self.chars[i]==35){b=i;break;}}if(a==b){return 0;}}
+        if(first==47){
+            if(b-a>2 && self.chars[a+1]==47){val h:int=int(self.chars[a+2]);if(h==47 || h==63 || h==35 || white(h)){return 0;}return 3;}
+            if(self.base_size>0){return 4;}return 0;
+        }
+        let colon:int=-1;
+        for(let i:int=a;i<b;i++){val c:int=int(self.chars[i]);if(c==47 || c==63 || c==35){break;}if(c==58){colon=i;break;}}
+        if(colon<0){return 1;}
+        if(colon+3>=b || self.chars[colon+1]!=47 || self.chars[colon+2]!=47){return 0;}
+        val h:int=int(self.chars[colon+3]);if(h==47 || h==63 || h==35 || white(h)){return 0;}
+        if(colon-a==5 && ascii_lower(int(self.chars[a]))==104 && ascii_lower(int(self.chars[a+1]))==116 &&
+           ascii_lower(int(self.chars[a+2]))==116 && ascii_lower(int(self.chars[a+3]))==112 && ascii_lower(int(self.chars[a+4]))==115){
+            if(self.chars[a]==104 && self.chars[a+1]==116 && self.chars[a+2]==116 && self.chars[a+3]==112 && self.chars[a+4]==115){return 1;}
+            return 5;
+        }
+        if(colon-a==4 && ascii_lower(int(self.chars[a]))==104 && ascii_lower(int(self.chars[a+1]))==116 &&
+           ascii_lower(int(self.chars[a+2]))==116 && ascii_lower(int(self.chars[a+3]))==112){return 2;}
+        return 0;
+    }
+    private fn address_byte(borrow mut self,c:int):void{
+        if(c<=32 || c==127 || c==92){
+            self.put(37);val h:int=c>>4;val l:int=c&15;
+            if(h<10){self.put(48+h);}else{self.put(55+h);}if(l<10){self.put(48+l);}else{self.put(55+l);}
+        }else{self.escaped(c,true);}
+    }
+    /// Writes ` name="address"` for attribute record k of the given kind.
+    private fn address(borrow mut self,borrow name:slice<byte>,k:int,kind:int,fragment:bool):void{
+        let a:int=self.attrs[k*4+2];let b:int=a+self.attrs[k*4+3];
+        while(a<b && white(int(self.chars[a]))){a++;}while(b>a && white(int(self.chars[b-1]))){b--;}
+        if(!fragment || self.chars[a]!=35){for(let i:int=a;i<b;i++){if(self.chars[i]==35 && !fragment){b=i;break;}}}
+        self.put(32);self.append(name);self.append(utf8("=\""));
+        if(kind==2){self.append(utf8("https"));a+=4;}
+        else if(kind==5){self.append(utf8("https"));a+=5;}
+        else if(kind==3){self.append(utf8("https:"));}
+        else if(kind==4){for(let i:int=0;i<self.base_size;i++){self.escaped(int(self.base_copy[i]),true);}}
+        for(let i:int=a;i<b;i++){self.address_byte(int(self.chars[i]));}
+        self.put(34);
+    }
+    private fn pair(borrow self,a:int):int{
+        if(!self.digits(a,2)){return -1;}return (int(self.chars[a])-48)*10+int(self.chars[a+1])-48;
+    }
+    private fn date_at(borrow self,a:int,i:int,n:int):bool{
+        if(i+10>n || !self.digits(a+i,4) || self.chars[a+i+4]!=45 || self.chars[a+i+7]!=45){return false;}
+        val m:int=self.pair(a+i+5);val d:int=self.pair(a+i+8);return m>=1 && m<=12 && d>=1 && d<=31;
+    }
+    private fn clock_at(borrow self,a:int,i:int,n:int):int{
+        if(i+5>n || self.chars[a+i+2]!=58){return 0;}
+        val h:int=self.pair(a+i);val m:int=self.pair(a+i+3);if(h<0 || h>23 || m<0 || m>59){return 0;}
+        if(i+5<n && self.chars[a+i+5]==58){if(i+8>n){return 0;}val sec:int=self.pair(a+i+6);if(sec<0 || sec>59){return 0;}return 8;}
+        return 5;
+    }
+    /// HTDL datetime: date, clock, or date T clock with Z or an offset.
+    private fn datetime_ok(borrow self,k:int):bool{
+        if(k<0){return false;}
+        val a:int=self.attrs[k*4+2];val n:int=self.attrs[k*4+3];
+        if(n>25){return false;}
+        if(n==10 && self.date_at(a,0,n)){return true;}
+        if(n>=5 && n<=8 && self.clock_at(a,0,n)==n){return true;}
+        if(n<16 || !self.date_at(a,0,n) || self.chars[a+10]!=84){return false;}
+        val c:int=self.clock_at(a,11,n);if(c==0){return false;}val rest:int=11+c;
+        if(rest==n){return true;}if(rest+1==n){return self.chars[a+rest]==90;}
+        return rest+6==n && (self.chars[a+rest]==43 || self.chars[a+rest]==45) && self.clock_at(a,rest+1,n)==5;
+    }
+    private fn digits(borrow self,a:int,count:int):bool{
+        for(let i:int=0;i<count;i++){if(self.chars[a+i]<48 || self.chars[a+i]>57){return false;}}return true;
+    }
+
+    // ---- structure -------------------------------------------------------
+    private fn ensure_para(borrow mut self,d:int):void{
+        if(self.para_open){return;}
+        self.para_start=self.used;self.para_text=self.total_text;
+        self.begin(6,-1,d);self.append(utf8(">"));
+        self.para_open=true;self.at_start=true;self.pending_space=false;
+    }
+    private fn close_para(borrow mut self):void{
+        if(!self.para_open){return;}
+        self.para_open=false;
+        if(self.total_text==self.para_text){self.used=self.para_start;return;}
+        self.append(utf8("</div>"));
+    }
+    /// Ends an element opened at `start` whose content began at `body`:
+    /// empty elements (or ones without required text) are taken back.
+    private fn finish(borrow mut self,start:int,body:int,txt:int,needs_text:bool):bool{
+        if(self.code!=0){return false;}
+        if(self.used==body || (needs_text && self.total_text==txt)){self.used=start;self.total_text=txt;return false;}
+        self.append(utf8("</div>"));return true;
+    }
+    private fn emit_children(borrow mut self,n:int,d:int,phrase:bool):void{
+        let c:int=self.node_field(n,2);
+        while(c>=0 && self.code==0){
+            if(phrase){self.phrase_child(c,d);}else{self.flow_child(c,d);}
+            c=self.node_field(c,4);
+        }
+    }
+    private fn flow_child(borrow mut self,c:int,d:int):void{
+        val t:int=self.tag_of(c);
+        if(t==0){
+            if(!self.para_open && !self.nonblank(self.node_field(c,8),self.node_field(c,9))){return;}
+            self.ensure_para(d);self.text_bytes(self.node_field(c,8),self.node_field(c,9));return;
+        }
+        if((self.node_field(c,10)&4)!=0){self.dropped_count++;return;}
+        self.cascade(c,d+1);
+        if(self.hidden(c,d+1)){self.dropped_count++;return;}
+        if(t==42){self.image(c,d+1);return;}
+        if(t==40){if(self.para_open){self.type_name(29);self.append(utf8("></div>"));self.at_start=true;self.pending_space=false;}return;}
+        if(!block_tag(t)){
+            if(self.present[d*48+40]!=0 && (self.computed[d*48+40]==2 || self.computed[d*48+40]==3)){
+                // Each child of a flex or grid box is an item of its own.
+                self.close_para();
+                if((self.node_field(c,10)&1)!=0 && !(t==13 && self.link_target(c)!=0)){self.container(c,d+1,5);}
+                else{self.ensure_para(d);self.phrase_element(c,d+1);self.close_para();}
+                return;
+            }
+            if((self.node_field(c,10)&1)!=0){
+                if(t==13 && self.link_target(c)!=0){self.ensure_para(d);self.phrase_element(c,d+1);}
+                else{self.emit_children(c,d+1,false);}
+                return;
+            }
+            self.ensure_para(d);self.phrase_element(c,d+1);return;
+        }
+        self.close_para();self.block_element(c,d+1);
+    }
+    private fn phrase_child(borrow mut self,c:int,d:int):void{
+        val t:int=self.tag_of(c);
+        if(t==0){self.text_bytes(self.node_field(c,8),self.node_field(c,9));return;}
+        if((self.node_field(c,10)&4)!=0){self.dropped_count++;return;}
+        self.cascade(c,d+1);
+        if(self.hidden(c,d+1)){self.dropped_count++;return;}
+        self.phrase_element(c,d+1);
+    }
+    private fn image(borrow mut self,c:int,d:int):void{
+        let k:int=self.find_attr(c,utf8("src"));
+        if(k<0 || self.attrs[k*4+3]<5 || (ascii_lower(int(self.chars[self.attrs[k*4+2]]))==100 && ascii_lower(int(self.chars[self.attrs[k*4+2]+1]))==97)){
+            val lazy:int=self.find_attr(c,utf8("data-src"));if(lazy>=0){k=lazy;}
+        }
+        val kind:int=self.address_kind(k,false);
+        if(kind==0){
+            val alt:int=self.find_attr(c,utf8("alt"));
+            if(alt>=0 && self.nonblank(self.attrs[alt*4+2],self.attrs[alt*4+3])){self.ensure_para(d-1);self.alt_text(c);}
+            return;
+        }
+        self.close_para();
+        self.begin(23,c,d);self.address(utf8("src"),k,kind,false);
+        val alt:int=self.find_attr(c,utf8("alt"));self.put(32);
+        if(alt>=0){self.attribute_text(utf8("alt"),self.attrs[alt*4+2],self.attrs[alt*4+3]);}else{self.append(utf8("alt=\"\""));}
+        self.append(utf8("></div>"));
+    }
+    private fn link_target(borrow self,c:int):int{return self.address_kind(self.find_attr(c,utf8("href")),true);}
+    private fn container(borrow mut self,c:int,d:int,kind:int):void{
+        val start:int=self.used;val txt:int=self.total_text;
+        self.begin(kind,c,d);
+        if(kind==31){val cite:int=self.find_attr(c,utf8("cite"));val ck:int=self.address_kind(cite,true);if(ck!=0){self.address(utf8("cite"),cite,ck,true);}}
+        self.append(utf8(">"));val body:int=self.used;
+        if(kind==12){self.main_used=true;}
+        if(kind==14 || kind==15 || kind==16){self.landmark_depth++;}
+        if(kind==22){self.form_depth++;}
+        self.emit_children(c,d,false);self.close_para();
+        if(kind==14 || kind==15 || kind==16){self.landmark_depth--;}
+        if(kind==22){self.form_depth--;}
+        if(!self.finish(start,body,txt,false) && kind==12){self.main_used=false;}
+    }
+    private fn phrase_root(borrow mut self,c:int,d:int,kind:int,level:int,needs_text:bool):void{
+        val start:int=self.used;val txt:int=self.total_text;
+        self.begin(kind,c,d);
+        if(kind==8){self.append(utf8(" level="));self.put(48+level);}
+        self.append(utf8(">"));val body:int=self.used;
+        self.at_start=true;self.pending_space=false;
+        self.emit_children(c,d,true);
+        self.finish(start,body,txt,needs_text);
+        self.at_start=true;self.pending_space=false;
+    }
+    private fn block_element(borrow mut self,c:int,d:int):void{
+        val t:int=self.tag_of(c);
+        if(t==6 || t==73 || t==70 || (t==58 && (self.node_field(c,10)&1)==0)){self.phrase_root(c,d,6,0,false);return;}
+        if(heading_tag(t)){self.phrase_root(c,d,8,t-16,true);return;}
+        if(t==43 || t==104 || t==126 || t==127){
+            val start:int=self.used;val txt:int=self.total_text;
+            self.begin(32,c,d);self.append(utf8(">"));val body:int=self.used;
+            self.flatten(c,true);
+            // A browser drops the line break right after the opening tag.
+            if(self.code==0 && self.used>body && self.result[body]==byte(10)){
+                for(let i:int=body;i+1<self.used;i++){self.result[i]=self.result[i+1];}self.used--;
+            }
+            self.finish(start,body,txt,true);return;
+        }
+        if(t==41){self.begin(30,c,d);self.append(utf8("></div>"));return;}
+        if(t==14 || t==16 || t==102 || t==103){self.list(c,d,t==16);return;}
+        if(t==59){self.table(c,d);return;}
+        if(t==8){if(!self.main_used && self.landmark_depth==0){self.container(c,d,12);}else{self.container(c,d,5);}return;}
+        if(t==9){self.container(c,d,13);return;}
+        if(t==23){self.container(c,d,39);return;}
+        if(t==24){self.container(c,d,40);return;}
+        if(t==10){self.container(c,d,14);return;}
+        if(t==11){self.container(c,d,15);return;}
+        if(t==12){self.container(c,d,16);return;}
+        if(t==44){self.container(c,d,31);return;}
+        if(t==74){if(self.form_depth==0){self.container(c,d,22);}else{self.container(c,d,5);}return;}
+        self.container(c,d,5);
+    }
+    /// A space before an inline element belongs to the text around it.
+    private fn flush_space(borrow mut self):void{
+        if(self.pending_space && !self.at_start){self.put(32);}self.pending_space=false;
+    }
+    private fn inline(borrow mut self,c:int,d:int,kind:int,needs_text:bool):void{
+        self.flush_space();
+        val start:int=self.used;val txt:int=self.total_text;
+        self.begin(kind,c,d);
+        if(kind==59){val title:int=self.find_attr(c,utf8("title"));
+            if(title>=0 && self.nonblank(self.attrs[title*4+2],self.attrs[title*4+3])){self.put(32);self.attribute_text(utf8("expansion"),self.attrs[title*4+2],self.attrs[title*4+3]);}}
+        if(kind==60){val k:int=self.find_attr(c,utf8("datetime"));self.put(32);self.attribute_text(utf8("datetime"),self.attrs[k*4+2],self.attrs[k*4+3]);}
+        self.append(utf8(">"));val body:int=self.used;
+        if(kind==27 || kind==63){self.flatten(c,false);}else{self.emit_children(c,d,true);}
+        self.finish(start,body,txt,needs_text);
+    }
+    private fn phrase_element(borrow mut self,c:int,d:int):void{
+        val t:int=self.tag_of(c);
+        if(t==40){self.type_name(29);self.append(utf8("></div>"));self.at_start=true;self.pending_space=false;return;}
+        if(t==109){return;}
+        if(t==42){self.alt_text(c);return;}
+        if(t==13 && self.link_depth==0){
+            val href:int=self.find_attr(c,utf8("href"));val kind:int=self.address_kind(href,true);
+            if(kind!=0){
+                self.flush_space();
+                val start:int=self.used;val txt:int=self.total_text;
+                self.begin(17,c,d);self.address(utf8("href"),href,kind,true);
+                val label:int=self.find_attr(c,utf8("aria-label"));let labelled:bool=false;
+                if(label>=0 && self.nonblank(self.attrs[label*4+2],self.attrs[label*4+3])){
+                    self.put(32);self.attribute_text(utf8("a11y-label"),self.attrs[label*4+2],self.attrs[label*4+3]);labelled=true;}
+                self.append(utf8(">"));val body:int=self.used;
+                self.link_depth++;self.emit_children(c,d,true);self.link_depth--;
+                if(labelled){if(self.code==0){self.append(utf8("</div>"));}}else{self.finish(start,body,txt,true);}
+                return;
+            }
+        }
+        if(t==25 || t==26 || t==46 || t==47 || t==48){self.inline(c,d,25,false);return;}
+        if(t==27 || t==28){self.inline(c,d,26,false);return;}
+        if(t==33){self.inline(c,d,57,false);return;}
+        if(t==34){self.inline(c,d,58,false);return;}
+        if(t==35){self.inline(c,d,61,false);return;}
+        if(t==36){self.inline(c,d,62,false);return;}
+        if(t==29 || t==30 || t==31){self.inline(c,d,27,false);return;}
+        if(t==32){self.inline(c,d,63,false);return;}
+        if(t==37 || t==38){self.inline(c,d,59,true);return;}
+        if(t==39 && self.datetime_ok(self.find_attr(c,utf8("datetime")))){self.inline(c,d,60,false);return;}
+        if(block_tag(t)){
+            self.pending_space=true;self.emit_children(c,d,true);self.pending_space=true;return;
+        }
+        // Generic inline element: a span only when it carries an id or a style.
+        let keep:bool=(self.node_field(c,10)&2)!=0;
+        if(!keep && self.styled){
+            for(let s:int=1;s<=43 && !keep;s++){
+                if(cssflux::inherited(s)){
+                    if(self.present[d*48+s]!=self.present[(d-1)*48+s] || self.computed[d*48+s]!=self.computed[(d-1)*48+s]){keep=true;}
+                }else if(self.present[d*48+s]!=0 && s<=28){keep=true;}
+            }
+        }
+        if(keep){self.inline(c,d,28,false);}else{self.emit_children(c,d,true);}
+    }
+    private fn list(borrow mut self,c:int,d:int,ordered:bool):void{
+        val start:int=self.used;val txt:int=self.total_text;
+        self.begin(18,c,d);
+        if(ordered){self.append(utf8(" ordered=true>"));}else{self.append(utf8(" ordered=false>"));}
+        val body:int=self.used;
+        let implicit:bool=false;let item_start:int=0;let item_body:int=0;
+        let x:int=self.node_field(c,2);
+        while(x>=0 && self.code==0){
+            val t:int=self.tag_of(x);
+            if(t==15 && (self.node_field(x,10)&4)==0){
+                if(implicit){self.close_para();if(self.used==item_body){self.used=item_start;}else{self.append(utf8("</div>"));}implicit=false;}
+                self.cascade(x,d+1);
+                if(self.hidden(x,d+1)){self.dropped_count++;}
+                else{
+                    val s0:int=self.used;val t0:int=self.total_text;
+                    self.begin(19,x,d+1);self.append(utf8(">"));val b0:int=self.used;
+                    self.emit_children(x,d+1,false);self.close_para();self.finish(s0,b0,t0,false);
+                }
+            }else if(t==0 && !self.nonblank(self.node_field(x,8),self.node_field(x,9)) && !self.para_open){}
+            else{
+                if(!implicit){
+                    item_start=self.used;self.begin(19,-1,d);self.append(utf8(">"));item_body=self.used;implicit=true;
+                }
+                self.flow_child(x,d);
+            }
+            x=self.node_field(x,4);
+        }
+        if(implicit){self.close_para();if(self.used==item_body){self.used=item_start;}else{self.append(utf8("</div>"));}}
+        self.finish(start,body,txt,false);
+    }
+    /// A table whose cells hold blocks is a layout grid, not data.
+    private fn layout_table(borrow self,c:int):bool{
+        let x:int=self.node_field(c,2);
+        while(x>=0){
+            val t:int=self.tag_of(x);
+            if((t==65 || t==66) && (self.node_field(x,10)&1)!=0){return true;}
+            let next:int=-1;
+            if(t!=0 && t!=59 && t!=65 && t!=66){next=self.node_field(x,2);}
+            if(next<0){
+                let y:int=x;
+                while(y>=0 && y!=c && self.node_field(y,4)<0){y=self.node_field(y,1);}
+                if(y<0 || y==c){return false;}
+                next=self.node_field(y,4);
+            }
+            x=next;
+        }
+        return false;
+    }
+    private let rows:int;private let row_open:bool;private let row_start:int;private let row_cells:int;private let table_body:int;
+    private fn table(borrow mut self,c:int,d:int):void{
+        if(self.layout_table(c)){self.container(c,d,5);return;}
+        // Content a browser moves out of a broken table comes before it.
+        self.foster(c,d);self.close_para();
+        val start:int=self.used;val txt:int=self.total_text;
+        self.begin(33,c,d);self.append(utf8(">"));
+        self.table_body=self.used;self.rows=0;self.row_open=false;
+        self.table_children(c,d);self.close_row();
+        if(self.code!=0){return;}
+        if(self.rows==0){self.used=start;self.total_text=txt;self.container(c,d,5);return;}
+        self.append(utf8("</div>"));
+    }
+    /// Text and elements that sit in a table outside every cell.
+    private fn foster(borrow mut self,n:int,d:int):void{
+        let x:int=self.node_field(n,2);
+        while(x>=0 && self.code==0){
+            val t:int=self.tag_of(x);
+            if(t==65 || t==66 || t==60){}
+            else if(t!=0 && (self.node_field(x,10)&4)!=0){}
+            else if(t>=61 && t<=64 || (t!=0 && t!=59 && (self.node_field(x,10)&16)!=0)){
+                self.cascade(x,d+1);if(!self.hidden(x,d+1)){self.foster(x,d+1);}
+            }else{self.flow_child(x,d);}
+            x=self.node_field(x,4);
+        }
+    }
+    private fn close_row(borrow mut self):void{
+        if(!self.row_open){return;}
+        self.row_open=false;
+        if(self.row_cells==0){self.used=self.row_start;return;}
+        self.append(utf8("</div>"));self.rows++;
+    }
+    private fn table_children(borrow mut self,n:int,d:int):void{
+        let x:int=self.node_field(n,2);
+        while(x>=0 && self.code==0){
+            val t:int=self.tag_of(x);
+            if(t!=0 && (self.node_field(x,10)&4)==0){
+                self.cascade(x,d+1);
+                if(self.hidden(x,d+1)){self.dropped_count++;}
+                else if(t==60){if(self.used==self.table_body){self.phrase_root(x,d+1,38,0,true);}}
+                else if(t==64){
+                    self.close_row();
+                    self.row_start=self.used;self.begin(34,x,d+1);self.append(utf8(">"));
+                    self.row_open=true;self.row_cells=0;self.row_children(x,d+1);self.close_row();
+                }else if(t==65 || t==66){
+                    if(!self.row_open){self.row_start=self.used;self.begin(34,-1,d);self.append(utf8(">"));self.row_open=true;self.row_cells=0;}
+                    self.cell(x,d+1);
+                }else if(t==61 || t==62 || t==63){self.close_row();self.table_children(x,d+1);}
+                else if((self.node_field(x,10)&16)!=0){self.table_children(x,d+1);}
+            }
+            x=self.node_field(x,4);
+        }
+    }
+    private fn row_children(borrow mut self,n:int,d:int):void{
+        let x:int=self.node_field(n,2);
+        while(x>=0 && self.code==0){
+            val t:int=self.tag_of(x);
+            if(t!=0 && (self.node_field(x,10)&4)==0){
+                self.cascade(x,d+1);
+                if(self.hidden(x,d+1)){self.dropped_count++;}
+                else if(t==65 || t==66){self.cell(x,d+1);}
+                else if(t!=64 && !(t>=59 && t<=63) && (self.node_field(x,10)&16)!=0){self.row_children(x,d+1);}
+            }
+            x=self.node_field(x,4);
+        }
+    }
+    private fn cell(borrow mut self,x:int,d:int):void{
+        let kind:int=35;if(self.tag_of(x)==66){kind=36;}
+        self.begin(kind,x,d);
+        val colspan:int=self.find_attr(x,utf8("colspan"));val rowspan:int=self.find_attr(x,utf8("rowspan"));
+        if(colspan>=0){val v:int=span_value(slice_of(self.chars,self.attrs[colspan*4+2],self.attrs[colspan*4+3]),0,self.attrs[colspan*4+3]);
+            if(v>1){self.append(utf8(" columns="));self.number(v);}}
+        if(rowspan>=0){val v:int=span_value(slice_of(self.chars,self.attrs[rowspan*4+2],self.attrs[rowspan*4+3]),0,self.attrs[rowspan*4+3]);
+            if(v>1){self.append(utf8(" rows="));self.number(v);}}
+        self.append(utf8(">"));
+        self.at_start=true;self.pending_space=false;
+        self.emit_children(x,d,true);
+        self.append(utf8("</div>"));self.row_cells++;
+        self.at_start=true;self.pending_space=false;
+    }
+
+    // ---- document --------------------------------------------------------
+    private fn first_tag(borrow self,t:int):int{
+        for(let n:int=0;n<self.node_count;n++){if(self.tag_of(n)==t){return n;}}return -1;
+    }
+    private fn emit_document(borrow mut self,borrow style_name:slice<byte>):void{
+        self.cascade(0,0);
+        self.append(utf8("<div type=document version=0.3 "));
+        val lang:int=self.find_attr(0,utf8("lang"));
+        if(lang>=0 && self.nonblank(self.attrs[lang*4+2],self.attrs[lang*4+3])){self.attribute_text(utf8("lang"),self.attrs[lang*4+2],self.attrs[lang*4+3]);}
+        else{self.append(utf8("lang=und"));}
+        self.append(utf8("><div type=head><div type=title>"));
+        val title:int=self.first_tag(3);val title_start:int=self.used;
+        self.at_start=true;self.pending_space=false;val counted:int=self.total_text;
+        if(title>=0){self.flatten(title,false);}
+        if(self.used==title_start){val h:int=self.first_tag(17);if(h>=0){self.flatten(h,false);}}
+        if(self.used==title_start){self.append(utf8("Sem título"));}
+        self.total_text=counted;
+        self.append(utf8("</div>"));
+        for(let n:int=0;n<self.node_count;n++){
+            if(self.tag_of(n)!=99){continue;}
+            val name:int=self.find_attr(n,utf8("name"));val content:int=self.find_attr(n,utf8("content"));
+            if(name<0 || content<0 || !self.nonblank(self.attrs[content*4+2],self.attrs[content*4+3])){continue;}
+            if(word_index(self.attr_value(name),0,self.attrs[name*4+3],utf8("description"))!=1){continue;}
+            self.append(utf8("<div type=meta name=description "));
+            self.attribute_text(utf8("content"),self.attrs[content*4+2],self.attrs[content*4+3]);self.append(utf8("></div>"));
+            break;
+        }
+        if(self.styled && len(style_name)>0 && len(style_name)<=1024){
+            let ok:bool=style_name[0]!=47;let colon:bool=false;
+            for(let i:int=0;i<len(style_name);i++){val c:int=int(style_name[i]);
+                if(c<=32 || c==92 || c==127 || c==35 || c==34 || c==60 || c==38){ok=false;}
+                if(c==58){colon=true;}}
+            if(ok && !colon){
+                self.append(utf8("<div type=presentation src=\""));self.append(style_name);
+                self.append(utf8("\" language=fluxstyle></div>"));
+            }
+        }
+        self.append(utf8("</div>"));
+        self.cascade(2,1);
+        self.begin(4,2,1);self.append(utf8(">"));
+        self.emit_children(2,1,false);self.close_para();
+        self.append(utf8("</div></div>"));
+        self.write_style();
+    }
+    private fn write_style(borrow mut self):void{
+        if(!self.styled){return;}
+        self.flux.header();
+        for(let g:int=0;g<self.group_count;g++){
+            val p:int=g*32;val mask:int=self.groups[p+1];
+            self.flux.open_class(g);
+            for(let s:int=1;s<=29;s++){
+                if((mask&(1<<s))==0){continue;}
+                val v:int=self.groups[p+2+s];
+                if(s==4){self.flux.children(v&3,(v>>2)&3,v>>11,(v>>4)&127);}
+                else{self.flux.property(s,v);}
+            }
+            self.flux.close();
+        }
+        if(self.flux.failed()){self.code=2;}
     }
 }
