@@ -12,6 +12,9 @@ public pure fn reservation(source_bytes:int,nodes:int,inputs:int):int{
 /// This is a trusted local host API, not a page capability or geometry engine.
 public final class Page{
     private own program:fluxstyle::Program;
+    // Folha padrão do navegador (origem do navegador). Avaliada à parte; em
+    // cada nó, uma propriedade que o autor produz substitui a padrão.
+    private own defaults:fluxstyle::Program;
     private own data:*int;private let offset:int;
     private let capacity:int;private let inputs:int;private let stride:int;private let reserved:int;
     private let count:int;private let staged:int;private let instance:int;private let semantic:int;
@@ -37,6 +40,15 @@ public final class Page{
     fn document_instance(borrow self):int{return self.instance;}
     fn semantic_version(borrow self):int{return self.semantic;}
     fn size(borrow self):int{return self.count;}
+    /// Usa `source` como folha padrão do navegador. Chame antes de begin/refresh.
+    /// Sem entradas (`input`): os valores padrão não dependem do autor.
+    fn use_defaults(borrow mut self,borrow source:slice<byte>):int{
+        if(!self.active || self.begun || len(source)>65536){return 204;}
+        own program:fluxstyle::Program=try_new fluxstyle::Program(source,400000+len(source));
+        if(program==null){return 401;}if(!program.is_open()){return program.diagnostic().code;}
+        self.defaults=move(program);self.count=0;return 0;
+    }
+    fn has_defaults(borrow self):bool{return self.defaults!=null;}
     fn evaluations(borrow self):int{return self.evaluated;}
     fn cache_hits(borrow self):int{return self.reused;}
     fn diagnostic(borrow self):htdl::Diagnostic{return self.error;}
@@ -118,6 +130,16 @@ public final class Page{
             let mask:int=0;for(let property:int=1;property<=15;property++){
                 self.data[self.capacity*self.stride-self.offset+p+3+property]=0;
                 if(scratch.has(property)){mask|=1<<(property-1);self.data[self.capacity*self.stride-self.offset+p+3+property]=scratch.value(property);}}
+            if(self.defaults!=null){
+                own fallback:fluxstyle::Style=try_new fluxstyle::Style();
+                own none:fluxstyle::Inputs=try_new fluxstyle::Inputs(1);
+                if(fallback==null || !fallback.is_ready() || none==null){return self.fail(401,node);}
+                val base:htdl::Diagnostic=self.defaults.evaluate(document,node,none,self.revision+1,fallback);
+                if(base.code!=0){self.error=base;self.failed_node=node;return base.code;}
+                for(let property:int=1;property<=15;property++){
+                    if((mask&(1<<(property-1)))==0 && fallback.has(property)){
+                        mask|=1<<(property-1);self.data[self.capacity*self.stride-self.offset+p+3+property]=fallback.value(property);}}
+            }
             self.data[self.capacity*self.stride-self.offset+p+3]=mask;
         }
         self.data[self.capacity*self.stride-self.offset+p+19]=1;return 0;
@@ -151,5 +173,6 @@ public final class Page{
         self.active=false;self.begun=false;self.count=0;
         own data:*int=move(self.data);
         own program:fluxstyle::Program=move(self.program);
+        own defaults:fluxstyle::Program=move(self.defaults);
     }
 }
