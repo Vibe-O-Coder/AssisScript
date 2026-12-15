@@ -156,6 +156,8 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
  * namespace declares its own String (std/strings.assis has a legacy one). */
 static bool prelude_string_loaded;static int prelude_tokens;
 static void load_prelude(Vec *out){
+    /* Pages get String from the embedded AssisWeb SDK (std/web/text.assis), never from disk. */
+    if(target_page)return;
     bool wanted=false,own_string=false,string_map=false;SourceFile *file=NULL;bool spaced=false;
     for(int i=0;i<out->n;i++){
         Token *t=out->v[i];

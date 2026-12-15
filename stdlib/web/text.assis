@@ -1,0 +1,39 @@
+namespace unicode;
+// AssisWeb phase 3: dynamic page text. "count: ${n}", "a" + b and += build a
+// String; it goes anywhere a text (slice<byte>) is expected. The host keeps
+// the bytes for the current event only (16 KiB, 64 texts per event), so a
+// String never outlives the handler or main that built it. Store text that
+// must last with state::set_text or a node's set_text.
+extern("assis_web_v1","assis_web_v1","text_new") fn native_new():int;
+extern("assis_web_v1","assis_web_v1","text_push") fn native_push(handle:int,borrow content:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_push_int") fn native_push_int(handle:int,value:int):int;
+extern("assis_web_v1","assis_web_v1","text_push_bool") fn native_push_bool(handle:int,value:bool):int;
+extern("assis_web_v1","assis_web_v1","text_size") fn native_size(handle:int):int;
+extern("assis_web_v1","assis_web_v1","text_equals") fn native_equals(handle:int,borrow other:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_compare") fn native_compare(handle:int,borrow other:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_find") fn native_find(handle:int,borrow part:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_starts_with") fn native_starts_with(handle:int,borrow part:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_ends_with") fn native_ends_with(handle:int,borrow part:slice<byte>):int;
+
+/// Text built while the page runs. Copying a String copies the reference:
+/// both names see later appends.
+public value struct String{
+    let handle:int;
+    /// Appends text or another String.
+    fn push(self,borrow content:slice<byte>):void{unsafe{native_push(self.handle,content);}}
+    /// Appends an integer in decimal.
+    fn push_int(self,value:int):void{unsafe{native_push_int(self.handle,value);}}
+    /// Appends "true" or "false".
+    fn push_bool(self,value:bool):void{unsafe{native_push_bool(self.handle,value);}}
+    /// Size in bytes (UTF-8), the same as len(text).
+    fn size(self):int{unsafe{return native_size(self.handle);}}
+    fn is_empty(self):bool{unsafe{return native_size(self.handle)==0;}}
+    fn equals(self,borrow other:slice<byte>):bool{unsafe{return native_equals(self.handle,other)!=0;}}
+    /// Byte order: negative, 0 or positive, like the comparison operators.
+    fn compare(self,borrow other:slice<byte>):int{unsafe{return native_compare(self.handle,other);}}
+    /// Byte index of the first match, or -1.
+    fn find(self,borrow part:slice<byte>):int{unsafe{return native_find(self.handle,part);}}
+    fn contains(self,borrow part:slice<byte>):bool{unsafe{return native_find(self.handle,part)>=0;}}
+    fn starts_with(self,borrow part:slice<byte>):bool{unsafe{return native_starts_with(self.handle,part)!=0;}}
+    fn ends_with(self,borrow part:slice<byte>):bool{unsafe{return native_ends_with(self.handle,part)!=0;}}
+}

@@ -132,6 +132,8 @@ static void memory_arguments(Node *n,TypeRef *r){
             /* A deduced borrow keeps accepting the unmanaged pointers that
              * legacy callers passed before the mode was inferred. */
             Function *f=n->kind==N_CALL?n->fn:NULL;Var *p=f&&i<f->params.n?f->params.v[i]:NULL;
+            /* A page String is a copied text handle retyped as slice<byte>: no loan. */
+            if(target_page&&a->page_string){memory_expr(a);continue;}
             Var *v=borrow_reference(a,mode);
             if((!v||v->deferred)&&p&&p->implicit_mode>=2&&!managed_origin(a)){memory_expr(a);no_escape(a);continue;}
             loan_add(v,mode,a->t,true);

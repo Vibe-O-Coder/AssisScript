@@ -35,12 +35,13 @@ para um handler faz o host recusar a página ao carregar.
 
 | Tipo | Uso |
 |---|---|
-| `Node` | Um nó do documento. `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
+| `Node` | Um nó do documento. `set_text(texto)`, `get_text(): String`, `value(): String` e `set_value(texto)` (só `Input` e `Textarea`), `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
 | `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()` |
 | `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility` (fase 1 entrega Load e Click) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
 | `Option<T>` | `None` ou `Some(valor)` |
 | `Result<T, E>` | `Ok(valor)` ou `Err(erro)` |
+| `String` | Texto montado durante o evento (fase 3). `push`, `push_int`, `push_bool`, `size`, `is_empty`, `equals`, `compare`, `find`, `contains`, `starts_with`, `ends_with`. Vale onde a API pede texto |
 | `WebError` | `NotFound`, `NodeGone`, `WrongKind`, `InvalidValue`, `QuotaExceeded`, `NotAllowed` |
 
 `set_text` nunca interpreta marcação: `"<div>"` aparece como texto.
@@ -52,12 +53,38 @@ para `Link`.
 | Namespace | Funções |
 |---|---|
 | `document` | `find_by_id(id): Option<Node>`, `require_by_id(id): Node` |
-| `state` | `get_int`, `set_int`, `get_bool`, `set_bool`, `remove` |
+| `state` | `get_int`, `set_int`, `get_bool`, `set_bool`, `get_text`, `set_text`, `remove` |
 | `console` | `log`, `warn`, `error`, `log_number` |
 
 O estado é lido pelo FluxStyle (`input x = state("count", 0)`); o SansSCript
 anima a mudança. A página não mexe em geometria nem em estilo: ela muda
 estado, texto e marcações, e o FS/SSC decidem a aparência e o movimento.
+
+## Texto dinâmico (fase 3)
+
+```assis
+fn greet(event: Event) {
+    val name = document::require_by_id("name").value();
+    val n = state::get_int("visits") + 1;
+    state::set_int("visits", n);
+    document::require_by_id("hello").set_text("Hi, ${name}! Visit ${n}");
+    let log: String = "visits: ";
+    log += "${n}";
+    console::log(log);
+}
+```
+
+`+`, `+=` e `"${...}"` montam um `String`; `${}` aceita texto, `int` e `bool`.
+Uma variável que vai receber `+=` precisa ser declarada `String`
+(`let s: String = "..."`), como no AssisScript nativo. `get_text()` devolve o
+último texto posto por `set_text`, ou o texto do documento (com o dos filhos).
+
+Um `String` de página vale só durante o evento que o criou: o host guarda até
+64 textos e 16 KiB por evento, até 4096 bytes cada, e passar disso para a
+página com QuotaExceeded. Para guardar texto, use `set_text`, `set_value` ou
+`state::set_text`, que aceita uma palavra curta (vazia ou `[a-z][a-z0-9-]*`,
+até 64 bytes, como `home` ou `dark`); `set_int` na mesma chave apaga a
+palavra.
 
 ## Erros, Option e Result
 

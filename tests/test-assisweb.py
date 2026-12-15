@@ -48,6 +48,12 @@ safe fn console(borrow p:webpage::Page):void{
         for(let i:int=0;i<size;i++){out[i]=p.console_byte(e,i);}print(p.console_level(e),slice_of(out,0,size));
     }
 }
+safe fn value(borrow p:webpage::Page,borrow id:slice<byte>):void{
+    val index:int=p.find(id);assert(index>=0);val size:int=p.value_size(index);
+    if(size<0){print("(original)");return;}
+    own out:*byte=try_alloc<byte>(size+1);assert(out!=null);
+    for(let i:int=0;i<size;i++){out[i]=p.value_byte(index,i);}print(slice_of(out,0,size));
+}
 safe fn click(borrow mut p:webpage::Page,borrow id:slice<byte>):int{return p.click(p.find(id));}
 fn main():int{
     own file:File=file_open(PATH,0);assert(file!=null);
@@ -230,7 +236,7 @@ fn main() {
         for source,message in [
                 ('import "std/web.assis";\nclass Box{let v:int;}\nfn main(){}','value struct com um campo'),
                 ('import "std/web.assis";\nvalue struct Pair{let a:int;let b:int;}\nfn main(){}','value struct com um campo'),
-                ('import "std/web.assis";\nfn main(){ let s = "a" + "b"; console::log(s); }','perfil'),
+                ('import "std/web.assis";\nfn main(){ let x = 1.5; }','perfil'),
                 ('import "std/web.assis";\nenum Two{ A(int,int); B; }\nfn main(){}','enum com um campo'),
                 ('import "std/web.assis";\nfn pick(): Option<slice<byte>> { return new Option<slice<byte>>.None(); }\nfn main(){}','Copy'),
                 ('import "std/web.assis";\nfn main(): Option<int> { return new Option<int>.None(); }','assinatura'),
@@ -249,6 +255,76 @@ fn main() {
         built=self.invoke('build',file,'-o',binary);self.assertEqual(built.returncode,0,built.stderr)
         ran=subprocess.run([str(binary)],capture_output=True,text=True,timeout=60)
         self.assertEqual((ran.returncode,ran.stdout),(0,'-13\n'))
+
+    def test_phase3_strings_interpolation_and_node_text(self):
+        code='''import "std/web.assis";
+fn main() {
+    state::set_int("count", 2);
+    val n = state::get_int("count");
+    val greet = document::require_by_id("greet").get_text();
+    document::require_by_id("out").set_text("${greet}: ${n} items, many=${n > 1}");
+    console::log("count is " + "${n}");
+}
+fn go(event: Event) {
+    val name = document::require_by_id("name").value();
+    let s: String = "Hi, ";
+    s += name;
+    s += "!";
+    if (s.equals("Hi, Ana!") && s.starts_with("Hi") && s.ends_with("!") && s.find("Ana") == 4 && s.size() == 8 && s.compare("Hi, B") < 0) {
+        document::require_by_id("out").set_text(s);
+    }
+    document::require_by_id("name").set_value("Bia");
+    console::log(document::require_by_id("name").value());
+    state::set_text("tab", "home-2");
+    console::log(state::get_text("tab"));
+    console::log(document::require_by_id("out").get_text());
+}
+'''
+        body=('<div type="paragraph" id="greet">Hello <div type="text">big</div> world</div><div type="paragraph" id="out">0</div>'
+              '<div type="input" id="name" value="Ana" a11y-label="Name"></div><div type="button" id="go" on:click="go">Go</div>')
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,
+                    'assert(p.settle(1000));assert(p.failure()==0);show(p,utf8("out"));value(p,utf8("name"));'
+                    'assert(click(p,utf8("go"))==0);assert(p.settle(1000));print(p.failure());show(p,utf8("out"));value(p,utf8("name"));'
+                    'print(p.state_text_size(utf8("tab")));console(p);',
+                    'Hello big world: 2 items, many=true\n(original)\n0\nHi, Ana!\nBia\n6\n'
+                    '0 count is 2\n0 Bia\n0 home-2\n0 Hi, Ana!\n',flags)
+
+    def test_phase3_user_typed_value_and_state_text_rules(self):
+        code='''import "std/web.assis";
+fn main() {}
+fn go(event: Event) {
+    console::log("typed: " + document::require_by_id("name").value());
+    state::set_text("theme", "dark");
+    state::set_int("theme", 3);
+    console::log("[" + state::get_text("theme") + "]");
+    console::log_number(state::get_int("theme"));
+    let d: String = "ab";
+    d += d;
+    d += d;
+    console::log(d);
+}
+'''
+        body='<div type="input" id="name" a11y-label="Name"></div><div type="button" id="go" on:click="go">Go</div>'
+        self.run_host(code,body,
+            'assert(p.settle(1000));print(p.set_value(p.find(utf8("name")),utf8("Zé")),p.set_value(p.find(utf8("go")),utf8("x")));'
+            'assert(click(p,utf8("go"))==0);assert(p.settle(1000));console(p);',
+            '0 3\n0 typed: Zé\n0 []\n0 3\n0 abababab\n')
+
+    def test_phase3_quota_stale_handles_and_wrong_kinds_stop_the_page(self):
+        cases=[('for (let i = 0; i < 65; i++) { val s = "x" + "${i}"; }',5),
+               ('let s: String = "abcdefgh"; for (let i = 0; i < 12; i++) { s += s; }',5),
+               ('state::set_int("h", ("a" + "b").handle);',0),
+               ('document::require_by_id("count").value();',3),
+               ('state::set_text("tab", "Home Page");',4)]
+        for statement,failure in cases:
+            with self.subTest(statement=statement):
+                self.run_host('import "std/web.assis";\nfn main() { '+statement+' }\nfn increment(event: Event) {}\nfn reset(event: Event) {}\n',BODY,
+                    'print(p.settle(1000),p.failure());',f'{"false" if failure else "true"} {failure}\n')
+        stale=('import "std/web.assis";\nfn main() { state::set_int("h", ("a" + "b").handle); }\n'
+               'fn increment(event: Event) { console::log(new unicode::String(state::get_int("h"))); }\nfn reset(event: Event) {}\n')
+        self.run_host(stale,BODY,'assert(p.settle(1000));assert(click(p,utf8("add"))==0);print(p.settle(1000),p.failure());','false 4\n')
 
     def test_stream_worker_embeds_the_web_sdk(self):
         out=self.compile_web(COUNTER).read_bytes()

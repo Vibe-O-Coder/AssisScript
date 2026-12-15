@@ -27,7 +27,7 @@ static void safe_node(Node *n){
         if(equal_type(n->decl,type_str)&&n->immutable&&n->a->kind==N_STR)n->var->static_text=true;
         else{if(!n->ownership&&n->a&&n->a->legacy_own)safe_node(n->a);if(!n->ownership)error(n->t,"safe exige own/borrow; operação legada exige unsafe { ... }");safe_resource(n->decl,n->t);}
     }
-    if(n->kind==N_NAME&&n->var&&resource_type(n->ty)&&!n->var->ownership&&!n->var->static_text)error(n->t,"referência legada em safe exige unsafe { ... }");
+    if(n->kind==N_NAME&&n->var&&resource_type(n->ty)&&!n->var->ownership&&!n->var->static_text&&!(target_page&&string_type(n->var->ty)))error(n->t,"referência legada em safe exige unsafe { ... }");
     if((n->kind==N_SELF&&!n->ownership)||(n->kind==N_UNARY&&(n->op=='&'||n->op=='*'))||(n->kind==N_BINARY&&n->ty.depth)||n->kind==N_DEFER)error(n->t,"operação bruta em safe exige unsafe { ... }");
     if(n->kind==N_CALL){
         if(n->legacy_own)error(n->t,"resultado own de %s() exige vínculo own local (own x = ...) ou for (x in ...)",n->a->t->text);

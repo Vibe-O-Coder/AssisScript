@@ -31,10 +31,15 @@ static bool page_type(Type t){return page_one_type(t)||page_pair_type(t);}
 /* These names describe VM imports, never a native dynamic-library allowance. */
 static const char *page_web_imports[]={"document_find_by_id","node_set_text","node_set_number","node_set_hidden","node_set_disabled",
     "node_is_hidden","node_is_disabled","node_is_checked","node_focus","node_kind","event_kind","event_target","event_prevent_default",
-    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id"};
+    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id",
+    /* Phase 3: dynamic text. A text handle is a negative register value the host resolves for the current event. */
+    "text_new","text_push","text_push_int","text_push_bool","text_size","text_equals","text_compare","text_find",
+    "text_starts_with","text_ends_with","node_text","node_value","node_set_value","state_get_text","state_set_text"};
 /* Parameter shapes: i int/handle, b bool, t borrowed text. */
-static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t"};
+static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t",
+    "","it","ii","ib","i","it","it","it","it","it","i","i","it","t","tt"};
 #define PAGE_WEB_FIRST 32
+static int page_web_text_new(void){page_web=true;return PAGE_WEB_FIRST+19;}
 static int page_web_count(void){return (int)(sizeof(page_web_imports)/sizeof(page_web_imports[0]));}
 static int page_import(Function *f){
     if(!f||!f->foreign||f->result_mode)return 0;
@@ -69,9 +74,11 @@ static bool page_is_temp(Var *v){
 }
 static int page_local_count(Function *f){int n=0;for(int i=0;i<f->vars.n;i++){Var *v=f->vars.v[i];if(!page_is_temp(v))n+=page_width(v->ty);}return n;}
 static int page_param_registers(Function *f){int n=f->owner&&f->receiver_mode?1:0;for(int i=0;i<f->params.n;i++)n+=page_width(((Var*)f->params.v[i])->ty);return n;}
+static void page_check_node(Node *n);
 static void page_require_text(Node *n){
-    /* Text is a literal or a local/parameter holding one; there is no text arithmetic yet. */
+    /* Text is a literal, a local/parameter holding one, or a phase-3 String value. */
     if(n->kind==N_STR)return;
+    if(n->page_string){page_check_node(n);return;}
     if(n->kind==N_NAME&&page_text_type(n->ty))return;
     if(n->kind==N_BUILTIN&&n->op==T_UTF8&&n->items.n==1&&((Node*)n->items.v[0])->kind==N_STR)return;
     error(n->t,"page-asv2: texto só como literal ou local de texto");
@@ -228,6 +235,9 @@ static void page_value(BackendValue *v,Function *f,int r){
             page_constant(r,(uint64_t)v->offset);break;
         }
         if(!page_scalar_class(v->layout))error(v->site,"page-asv2: construção fora do perfil");
+        /* new String() (also behind "${...}" and text +) asks the host for an empty event text. */
+        if(!v->tagged&&!v->arguments.n&&v->layout==find_class(STRING_CLASS)){page_op(12,r,r,0,page_web_text_new());break;}
+        if(!v->tagged&&!v->arguments.n)error(v->site,"page-asv2: value struct exige o valor do campo");
         if(v->tagged)page_constant(r,(uint64_t)v->offset);else page_value(v->arguments.v[0],f,r);break;
     case BV_COND:{
         page_value(v->a,f,r);int skip=page_code.n;page_op(9,r,0,0,0);page_value(v->b,f,r);int end=page_code.n;page_op(8,0,0,0,0);
