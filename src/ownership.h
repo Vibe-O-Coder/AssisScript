@@ -316,6 +316,7 @@ static int memory_stmt(Node *n){
         if(owned_field){
             if(!v||!memory_place(n->a))error(n->t,"campo own exige posição em proprietário gerenciado");
             (void)memory_reference(n->a->a,false,false);memory_access(memory_handle(v),n->t,true,false);
+            if(loan_conflict(v,true,true))error(n->t,"mutação exige acesso exclusivo; há borrow ativo");
             if(n->op!='=')error(n->t,"campo own aceita somente atribuição simples");
         }else{
             bool own_target=v&&n->a->kind==N_NAME&&v->ownership==1&&!v->deferred&&!v->parent&&!v->root;
