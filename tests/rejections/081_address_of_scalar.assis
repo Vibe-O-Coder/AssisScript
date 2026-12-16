@@ -1,0 +1,1 @@
+fn main(){ let x = 3; unsafe { let p: u64 = address_of(x); print(p); } }

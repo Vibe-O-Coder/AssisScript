@@ -142,6 +142,32 @@ fn main() {
 O retorno é deduzido como novo (`own`). Se a função devolver algo que pertence
 a um parâmetro, o retorno é deduzido como empréstimo desse parâmetro.
 
+## Trocar o valor do dono
+
+Um dono pode receber um recurso novo com `=`. O valor anterior é liberado na
+hora (e o `drop` dele roda, se houver); se ele já tinha sido entregue com
+`move`, nada é liberado:
+
+```assis
+final class Tela {
+    let largura: int;
+    fn init(mut self, largura: int): void { self.largura = largura; }
+    fn drop(mut self): void { print("libera", self.largura); }
+}
+
+fn main() {
+    let tela = new Tela(640);
+    tela = new Tela(800);   // imprime "libera 640"
+    let antiga = move(tela);
+    tela = new Tela(1024);  // nada a liberar: o valor anterior foi entregue
+    print(tela.largura, antiga.largura);
+}
+```
+
+A troca pede o dono livre: com um empréstimo ativo (`let leitura = tela;` ainda
+em uso) o compilador responde `não é possível reatribuir proprietário com borrow
+ativo`. Um empréstimo (`borrow`) não troca de dono; só o dono troca de valor.
+
 ## Até quando dura um empréstimo
 
 Um empréstimo criado com `let` (`let leitura = p;`) dura até o **último uso**
@@ -180,6 +206,40 @@ fn main() {
     print(outro.y);
 }
 ```
+
+## Campos de `self` emprestados ao mesmo tempo
+
+Dentro de um método, cada campo `own` de `self` é emprestado separadamente.
+Um campo pode estar emprestado para alteração enquanto outro é lido:
+
+```assis
+class Loja { let itens: int; fn init(mut self): void { self.itens = 3; } }
+class Pagina {
+    let total: int;
+    fn init(mut self): void { self.total = 0; }
+    fn atualizar(mut self, loja: Loja): void { self.total += loja.itens; }
+}
+class Aba {
+    own loja: Loja;
+    own pagina: Pagina;
+    fn init(mut self): void { self.loja = new Loja(); self.pagina = new Pagina(); }
+    fn recarregar(mut self): void { self.pagina.atualizar(self.loja); }
+}
+
+fn main() {
+    let aba = new Aba();
+    aba.recarregar();
+    print(aba.pagina.total);
+}
+```
+
+O que continua proibido é emprestar uma parte e o todo ao mesmo tempo, como
+`self.pagina` para alteração e `self` inteiro para leitura.
+
+Uma `final class` com `drop` também pode tirar um campo `own` com `move` nos
+próprios métodos, desde que devolva um valor ao campo antes de cada saída do
+método. Se esquecer, o compilador aponta `devolva o campo movido ... antes de
+sair`.
 
 ## O que não precisa de nada disso
 

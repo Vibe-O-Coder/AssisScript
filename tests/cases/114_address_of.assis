@@ -1,0 +1,8 @@
+// address_of(buffer) entrega o endereço como u64, só dentro de unsafe.
+fn main(){
+    own a = alloc<byte>(16); own b = alloc<byte>(16);
+    unsafe {
+        let pa: u64 = address_of(a); let pb: u64 = address_of(b);
+        print(pa != u64(0), pa == address_of(a), pa != pb);
+    }
+}

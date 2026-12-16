@@ -1,0 +1,2 @@
+safe fn endereco(): u64 { own b = alloc<byte>(16); return address_of(b); }
+fn main(){ print(endereco()); }
