@@ -72,7 +72,8 @@ static void readability_scan(Function *f,Node *n,int *modes,bool *self_mut,int *
     }
     if(n->kind==N_RETURN&&n->a){
         Node *a=n->a;
-        if(a->kind==N_SELF){if(*returns_from==-3)*returns_from=-1;else if(*returns_from!=-1)*returns_other=true;}
+        if(a->kind==N_STR||(a->kind==N_BUILTIN&&a->op==T_UTF8)){if(*returns_from==-3)*returns_from=-4;else if(*returns_from!=-4)*returns_other=true;}
+        else if(a->kind==N_SELF){if(*returns_from==-3)*returns_from=-1;else if(*returns_from!=-1)*returns_other=true;}
         else if(a->kind==N_NAME){int i=readability_param_index(f,a);if(i>=0&&f->result_mode<=1)modes[i]=1;*returns_other=true;}
         else{
             int i=(a->kind==N_MEMBER||a->kind==N_INDEX)?readability_param_index(f,readability_root(a)):-2;
@@ -101,6 +102,8 @@ static void apply_implicit_modes(Function *f){
     readability_scan(f,f->body,modes,&self_mut,&returns_from,&returns_other);
     /* Methods without a receiver are legacy (collection templates included). */
     if(f->owner&&!f->receiver_mode)return;
+    /* A slice result whose every return is a text literal borrows static data. */
+    if(!returns_other&&returns_from==-4&&slice_type(f->result)&&(!f->result_mode||(f->result_mode==2&&f->result_from==-2))){f->result_mode=2;f->result_from=-3;}
     bool managed=f->safe||(safe_entry&&!f->explicit_unsafe&&!f->pure&&!readability_stdlib(f->t)&&!readability_legacy(f->body));
     if(managed)for(int i=0;i<n;i++){
         Var *v=f->params.v[i];if(v->implicit_mode!=-1||!readability_resource(v->ty))continue;

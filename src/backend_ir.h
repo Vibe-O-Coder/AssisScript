@@ -115,7 +115,7 @@ static BackendValue *backend_value(Node *n){
         else if(n->op==T_LEN)v->kind=BV_LENGTH;
         else if(n->op==T_ASSERT)v->kind=BV_ASSERT;
         else if(n->op==T_TEXT)v->kind=BV_NONNULL;
-        else if(n->op==T_BYTES)v->kind=BV_REINTERPRET;
+        else if(n->op==T_BYTES||n->op==T_ADDRESS_OF)v->kind=BV_REINTERPRET;
         else if(n->op==T_U8||n->op==T_I64||n->op==T_NUMTYPE||n->op==T_BOOL)v->kind=BV_CAST;
         else v->kind=BV_RUNTIME;
         for(int i=0;i<n->items.n;i++)push(&v->arguments,backend_value(n->items.v[i]));
@@ -183,7 +183,7 @@ static BackendBlock *backend_statement(BackendLowering *s,Node *n,BackendBlock *
     }
     if(n->kind==N_BREAK||n->kind==N_CONTINUE){backend_cleanup(s,b,s->loop_base);backend_jump(b,n->kind==N_BREAK?s->end:s->again);return NULL;}
     if(n->kind==N_RETURN){
-        if(optimize&&s->function->source->pure&&n->a&&n->a->kind==N_CALL&&n->a->fn==s->function->source){b->terminator=BT_TAIL;for(int i=0;i<n->a->items.n;i++)push(&b->arguments,backend_value(n->a->items.v[i]));return NULL;}
+        if(optimize&&s->function->source->pure&&pure_scalar_params(s->function->source)&&n->a&&n->a->kind==N_CALL&&n->a->fn==s->function->source){b->terminator=BT_TAIL;for(int i=0;i<n->a->items.n;i++)push(&b->arguments,backend_value(n->a->items.v[i]));return NULL;}
         BackendInstruction *op=backend_instruction(b,BI_SAVE_RETURN,n->t);op->type=s->function->source->result;op->value=n->a?backend_value(n->a):NULL;op->preserve=b->return_saved=s->cleanups.n>0;backend_cleanup(s,b,0);b->terminator=BT_RETURN;return NULL;
     }
     BackendInstruction *op;
@@ -237,7 +237,7 @@ static void verify_backend_ir(void){
         for(int j=0;j<f->blocks.n;j++){
             BackendBlock *b=f->blocks.v[j];if(!b->scheduled||b->id!=j)fatal("IR: bloco sem posição de emissão");
             if(b->terminator==BT_BRANCH&&(!b->condition||!equal_type(b->condition->type,type_bool)))fatal("IR: ramo sem condição bool");
-            if(b->terminator==BT_TAIL&&(!f->source->pure||b->arguments.n!=f->source->params.n))fatal("IR: substituição em cauda inválida");
+            if(b->terminator==BT_TAIL&&(!f->source->pure||!pure_scalar_params(f->source)||b->arguments.n!=f->source->params.n))fatal("IR: substituição em cauda inválida");
             for(int k=0;k<b->cases.n;k++){BackendCase *choice=b->cases.v[k];if(choice->target<0||choice->target>=f->blocks.n)fatal("IR: braço fora do CFG");}
             int returns=0;
             for(int k=0;k<b->instructions.n;k++){

@@ -10,7 +10,7 @@ typedef struct { Token *t; DefId id; Type bound; Token *bound_at; } TypeParamete
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use,string_temp;Vec capture_roots;Token *literal; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use,string_temp;Vec capture_roots;Token *literal;Var *loan;int pinned; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
@@ -75,7 +75,8 @@ static void type_spelling(Type t,char *out,size_t cap){
         }
         snprintf(out+strlen(out),cap-strlen(out),"): ");
         if(t.ref->result_mode==1)snprintf(out+strlen(out),cap-strlen(out),"own ");
-        if(t.ref->result_mode>=2)snprintf(out+strlen(out),cap-strlen(out),"borrow %s(%d) ",t.ref->result_mode==3?"mut":"",t.ref->result_from);
+        if(t.ref->result_mode>=2&&t.ref->result_from==-3)snprintf(out+strlen(out),cap-strlen(out),"borrow(static) ");
+        else if(t.ref->result_mode>=2)snprintf(out+strlen(out),cap-strlen(out),"borrow %s(%d) ",t.ref->result_mode==3?"mut":"",t.ref->result_from);
         type_spelling(*t.ref->result,out+strlen(out),cap-strlen(out));return;
     }
     snprintf(out+strlen(out),cap-strlen(out),"%s",type_base(t));
@@ -113,7 +114,10 @@ static Class *find_class(const char *name);static Class *trait_class(Type t);sta
 #include "namespaces.h"
 static int parse_ownership(void){if(accept(T_OWN))return 1;if(accept(T_BORROW))return accept(T_MUT)?3:2;return 0;}
 static int parse_result_mode(Token **source,bool indexed,int *index){
-    int mode=parse_ownership();if(mode>=2&&!indexed&&peek()->kind!='('){*source=NULL;return mode;}if(mode>=2){expect('(');Token *t=peek()->kind==T_SELF?take():expect(indexed?T_INT:T_ID);expect(')');if(indexed){if(t->number>INT_MAX)error(t,"índice de vida inválido");*index=t->kind==T_SELF?-1:(int)t->number;}else *source=t;}return mode;
+    int mode=parse_ownership();if(mode>=2&&!indexed&&peek()->kind!='('){*source=NULL;return mode;}if(mode>=2){expect('(');
+        /* borrow(static): the result borrows program data (text literals, b"..."). */
+        if(peek()->kind==T_ID&&same(peek()->text,"static")){Token *t=take();expect(')');if(mode!=2)error(t,"borrow mut(static) não existe: dados estáticos são somente leitura");if(indexed)*index=-3;else *source=t;return mode;}
+        Token *t=peek()->kind==T_SELF?take():expect(indexed?T_INT:T_ID);expect(')');if(indexed){if(t->number>INT_MAX)error(t,"índice de vida inválido");*index=t->kind==T_SELF?-1:(int)t->number;}else *source=t;}return mode;
 }
 static Type function_type(Function *f){
     TypeRef *ref=mem(sizeof(*ref));ref->origin=f->t;ref->pure=f->pure;ref->safe=f->safe||f->pure;ref->result=type_copy(f->result);
@@ -236,7 +240,7 @@ static Node *prefix(void){
     case T_BUFFER:case T_TRY_BUFFER:case T_GROW:n=node(N_BUILTIN,t);n->op=t->kind;expect('<');n->decl=parse_type();generic_end();args(&n->items);break;
     case '[':n=node(N_ARRAY,t);if(peek()->kind!=']'){do{push(&n->items,expression(1));}while(accept(',')&&peek()->kind!=']');}expect(']');break;
     case T_NUMTYPE:n=node(N_BUILTIN,t);n->op=T_NUMTYPE;n->decl=numeric_type(t->text);args(&n->items);break;
-    case T_UTF8:case T_C_CALLBACK:case T_SLICE_MAKE:case T_ALLOC:case T_LEN:case T_I64:case T_U8:case T_BOOL:case T_TEXT:case T_BYTES:case T_MOVE:case T_READ:case T_NOW:n=node(N_BUILTIN,t);n->op=t->kind;args(&n->items);break;
+    case T_UTF8:case T_ADDRESS_OF:case T_C_CALLBACK:case T_SLICE_MAKE:case T_ALLOC:case T_LEN:case T_I64:case T_U8:case T_BOOL:case T_TEXT:case T_BYTES:case T_MOVE:case T_READ:case T_NOW:n=node(N_BUILTIN,t);n->op=t->kind;args(&n->items);break;
     case T_WRITE_BYTES:case T_SLEEP:case T_CIVIL:case T_FILE_SYNC:case T_FILE_REPLACE:case T_FILE_REMOVE:case T_FILE_OPEN:case T_FILE_READ:case T_FILE_WRITE:case T_FILE_CLOSE:case T_IO_ERROR:case T_ARGC:case T_ARG_LEN:case T_ARG_COPY:n=node(N_BUILTIN,t);n->op=t->kind;args(&n->items);break;
     case T_INTERP:n=node(N_BUILTIN,t);n->op=T_INTERP;args(&n->items);break;
     case '(':n=expression(1);expect(')');break;
@@ -553,7 +557,8 @@ static Function *parse_function_named(Class *owner,Token *name){
         else{if(!v->ownership&&peek()->kind==T_MUT&&peek_at(1)->kind==T_ID){take();v->ownership=3;}v->t=expect(T_ID);expect(':');v->ty=parse_type();if(!v->ownership)v->implicit_mode=-1;push(&f->params,v);}}while(accept(','));}
     expect(')');bool typed=parsing_foreign||(peek()->kind!='{'&&!(parsing_trait&&peek()->kind==';'));if(typed){expect(':');f->result_mode=parse_result_mode(&f->result_source,false,&f->result_from);}
     if(f->result_mode>=2&&!f->result_source)f->result_from=-2;
-    if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
+    if(f->result_source&&f->result_source->kind==T_ID&&same(f->result_source->text,"static"))f->result_from=-3;
+    else if(f->result_source){f->result_from=-1;for(int i=0;i<f->params.n;i++)if(same(((Var*)f->params.v[i])->t->text,f->result_source->text))f->result_from=i;if(f->result_from<0&&!(owner&&f->result_source->kind==T_SELF&&(f->receiver_mode||owner->closure)))error(f->result_source,"origem de vida deve nomear um parâmetro borrow ou self gerenciado");}
     f->result=typed?parse_type():type_void;f->foreign=parsing_foreign;if(f->foreign){expect(';');f->body=node(N_BLOCK,f->t);}else if(parsing_trait&&accept(';'))f->body=NULL;else f->body=block();type_parameters=previous;if(!parsing_trait&&!f->type_params.n&&!(owner&&owner->type_params.n))push(&all_functions,f);return f;
 }
 static Function *parse_function(Class *owner){return parse_function_named(owner,NULL);}
@@ -675,10 +680,14 @@ static bool pure_contract(Type t,bool symbolic){
     if(numeric(t)||floating(t)||equal_type(t,type_bool)||(symbolic&&!t.depth&&t.kind==TY_VAR))return true;
     if(declared_value_type(t))return true;
     if(!function_value(t)||t.ref->closure||!t.ref->pure||!pure_contract(*t.ref->result,symbolic))return false;
-    for(int i=0;i<t.ref->arguments.n;i++)if(!pure_contract(*(Type*)t.ref->arguments.v[i],symbolic))return false;
+    for(int i=0;i<t.ref->arguments.n;i++){Type a=*(Type*)t.ref->arguments.v[i];if(!pure_contract(a,symbolic)&&!(slice_type(a)&&pure_contract(slice_element(a),symbolic)))return false;}
     return true;
 }
 static bool pure_value(Type t){return pure_contract(t,false);}
+/* pure fn may read borrowed slices of Copy elements: reading is not an effect,
+ * but the call then depends on memory (IR_READ) and is not a scalar leaf. */
+static bool pure_slice(Type t){return slice_type(t)&&pure_value(slice_element(t));}
+static bool pure_scalar_params(Function *f){for(int i=0;i<f->params.n;i++)if(slice_type(((Var*)f->params.v[i])->ty))return false;return true;}
 static bool isvoid(Type t){return equal_type(t,type_void);}
 static bool assignable(Type target,Type value){
     if(equal_type(target,value))return true;
@@ -709,7 +718,7 @@ static void valid_type(Type t,Token *where,bool result){
         valid_type(*t.ref->result,where,true);
         for(int i=0;i<t.ref->arguments.n;i++)valid_type(*(Type*)t.ref->arguments.v[i],where,false);
         Type value=t;value.depth=0;
-        if(t.ref->result_mode>=2){int from=t.ref->result_from;int mode=from==-1?t.ref->receiver_mode:from>=0&&from<t.ref->arguments.n?parameter_mode(t.ref,from):0;if(mode<2||(t.ref->result_mode==3&&mode!=3))error(where,"retorno borrow exige origem borrow compatível na assinatura");}
+        if(t.ref->result_mode>=2&&t.ref->result_from!=-3){int from=t.ref->result_from;int mode=from==-1?t.ref->receiver_mode:from>=0&&from<t.ref->arguments.n?parameter_mode(t.ref,from):0;if(mode<2||(t.ref->result_mode==3&&mode!=3))error(where,"retorno borrow exige origem borrow compatível na assinatura");}
         if(t.ref->result_mode&&!pointer_like(*t.ref->result)&&!slice_type(*t.ref->result)&&!equal_type(*t.ref->result,type_str))error(where,"contrato de propriedade exige referência");
         for(int i=0;i<t.ref->arguments.n;i++)if(parameter_mode(t.ref,i)&&!pointer_like(*(Type*)t.ref->arguments.v[i])&&!slice_type(*(Type*)t.ref->arguments.v[i])&&!equal_type(*(Type*)t.ref->arguments.v[i],type_str))error(where,"contrato de propriedade exige referência");
         if(slice_type(*t.ref->result)&&t.ref->result_mode<2)error(where,"slice exige retorno borrow com origem explícita");
@@ -724,11 +733,12 @@ static void c_signature(Function *f,bool callback){
     for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(!c_scalar(v->ty)||v->ownership==1||(callback&&v->ownership)||(!v->ty.depth&&v->ownership))error(v->t,"ABI C exige escalares ou ponteiros; own e agregados por valor não são suportados");}
 }
 static void signature(Function *f){
+    if(f->pure)for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(pure_slice(v->ty)&&!v->ownership){v->ownership=2;v->implicit_mode=0;}}
     valid_type(f->result,f->t,true);
     valid_type(function_type(f),f->t,true);
     if(f->pure&&!pure_value(f->result))error(f->t,"pure exige retorno int, byte, bool ou função pure nesta etapa");
     for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];valid_type(v->ty,v->t,false);for(int j=0;j<i;j++){Var *old=f->params.v[j];if(same(old->t->text,v->t->text))error(v->t,"parâmetro declarado duas vezes");}}
-    if(f->pure)for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(!pure_value(v->ty))error(v->t,"parâmetro pure exige int, byte, bool ou função pure nesta etapa");v->immutable=true;}
+    if(f->pure)for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(pure_slice(v->ty)&&v->ownership!=3){v->ownership=2;v->immutable=true;continue;}if(!pure_value(v->ty))error(v->t,"parâmetro pure exige int, byte, bool, slice de Copy (borrow) ou função pure");v->immutable=true;}
     if(f->foreign)c_signature(f,false);
 }
 static int layout_depth;
@@ -1180,10 +1190,10 @@ static Type check_expr(Node *n){
         if(g){Token *site=n->t;Node *value=copy_constant(constant_source(g),0);Type actual=check_expr(value);require_assign(g->ty,actual,site);*n=*value;n->ty=g->ty;check_depth--;return n->ty;}
     }
     if(checking->pure){
-        if((n->kind==N_NEW&&(n->op==T_TRY_NEW||!value_type(n->decl)))||n->kind==N_ARRAY||n->kind==N_STR||n->kind==N_NULL||n->kind==N_SELF||n->kind==N_INDEX)
+        if((n->kind==N_NEW&&(n->op==T_TRY_NEW||!value_type(n->decl)))||n->kind==N_ARRAY||n->kind==N_STR||n->kind==N_NULL||n->kind==N_SELF)
             error(n->t,"pure permite apenas valores int, byte e bool nesta etapa");
         if(n->kind==N_UNARY&&(n->op=='&'||n->op=='*'))error(n->t,"pure não permite ponteiros");
-        if(n->kind==N_BUILTIN&&n->op!=T_I64&&n->op!=T_U8&&n->op!=T_NUMTYPE&&n->op!=T_BOOL)error(n->t,"efeito não permitido em pure: %s",n->t->text);
+        if(n->kind==N_BUILTIN&&n->op!=T_I64&&n->op!=T_U8&&n->op!=T_NUMTYPE&&n->op!=T_BOOL&&n->op!=T_LEN&&n->op!=T_UTF8&&n->op!=T_SLICE_MAKE)error(n->t,"efeito não permitido em pure: %s",n->t->text);
     }
     Type a,b,ty=type_void;
     if(n->kind==N_NAME&&!lookup(n->t->text)&&checking->owner&&checking->owner->closure&&find_field(checking->owner,n->t->text)){n->kind=N_MEMBER;n->a=node(N_SELF,n->t);}
@@ -1287,6 +1297,7 @@ static Type check_expr(Node *n){
     }
     case N_INDEX:
         a=check_expr(n->a);b=check_expr(n->b);if(!numeric(b))error(n->t,"índice deve ser inteiro");
+        if(checking->pure&&!slice_type(a))error(n->t,"pure só indexa slice emprestado");
         if(slice_type(a)){ty=slice_element(a);n->lvalue=!value_type(ty);}else if(a.depth){ty=pointed(a);n->lvalue=true;}else if(equal_type(a,type_str))ty=type_u8;
         else if(collection_of(a)&&!collection_of(a)->map){ty=collection_of(a)->key;n->lvalue=true;}
         else if(object_method_call(n,a,"get",n->b)){ty=n->ty;check_depth--;return ty;}
@@ -1343,6 +1354,7 @@ static Type check_expr(Node *n){
         else if(n->op==T_ALLOC){if(!numeric(a))error(n->t,"alloc<byte> recebe uma quantidade inteira de bytes");ty=pointer(type_u8);}
         else if(n->op==T_LEN&&object_method_call(n,a,"size",NULL)){ty=n->ty;check_depth--;return ty;}
         else if(n->op==T_LEN){if(!equal_type(a,type_str)&&!collection_of(a)&&!a.depth&&!slice_type(a))error(n->t,"len recebe text, Array, HashMap ou buffer gerenciado; slice também é aceito");ty=type_i64;}
+        else if(n->op==T_ADDRESS_OF){if(a.depth!=1)error(n->t,"address_of recebe um buffer *T (own, borrow ou legado) e devolve o endereço u64; só em unsafe");ty=numeric_type("u64");}
         else if(n->op==T_BYTES){if(!equal_type(a,type_str))error(n->t,"bytes recebe text e retorna uma visão emprestada *byte");ty=pointer(type_u8);}
         else if(n->op==T_MOVE){if(!pointer_like(a))error(n->t,"move exige um proprietário de objeto ou buffer");ty=a;}
         else if(n->op==T_TEXT){if(!equal_type(a,pointer(type_u8)))error(n->t,"text recebe *byte terminado em zero; o buffer deve permanecer vivo");ty=type_str;}
@@ -1487,7 +1499,7 @@ static int check_statement(Node *n,bool scoped){
         }
         Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
         bool inferred_ownership=false;
-        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||trait_class(n->decl))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
+        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||(slice_type(n->decl)&&n->immutable))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
             /* `let xs = [1, 2]` owns a new allocation, an own result or a move;
              * `let r = dono` borrows it (shared). */
             Node *init=n->a;
@@ -1507,7 +1519,7 @@ static int check_statement(Node *n,bool scoped){
         }
         no_inferred_ownership:
         if(n->immutable&&!inferred_ownership&&!pure_value(n->decl)&&!equal_type(n->decl,type_str)&&!function_value(n->decl))error(n->t,"val aceita int, byte, bool, text e funções nesta etapa");
-        if(checking->pure&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar sem own/borrow");
+        if(checking->pure&&!(pure_slice(n->decl)&&n->ownership==2)&&(!pure_value(n->decl)||n->ownership))error(n->t,"local pure exige valor escalar ou slice emprestado, sem own");
         Var *v=mem(sizeof(*v));v->t=n->t;v->ty=n->decl;v->ownership=n->ownership;
         v->immutable=n->immutable;v->constant=n->op==T_CONST;v->last_use=inferred_ownership;
         if(v->immutable&&n->a->kind==N_STR&&equal_type(n->decl,type_str))v->literal=n->a->t;

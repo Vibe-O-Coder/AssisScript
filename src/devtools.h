@@ -67,7 +67,7 @@ static void doc_function(FILE *out,Function *f){
     if(f->type_params.n){fputc('<',out);for(int i=0;i<f->type_params.n;i++){if(i)fputs(", ",out);fputs(((TypeParameter*)f->type_params.v[i])->t->text,out);}fputc('>',out);}fputc('(',out);
     if(f->receiver_mode)fprintf(out,"borrow %sself",f->receiver_mode==3?"mut ":"");
     for(int i=0;i<f->params.n;i++){Var *p=f->params.v[i];if(i||f->receiver_mode)fputs(", ",out);fprintf(out,"%s%s: %s",p->ownership==1?"own ":p->ownership==2?"borrow ":p->ownership==3?"borrow mut ":"",p->t->text,type_name(p->ty));}
-    fputs("): ",out);if(f->result_mode==1)fputs("own ",out);else if(f->result_mode>=2)fprintf(out,"borrow%s(%s) ",f->result_mode==3?" mut":"",f->result_from==-1?"self":((Var*)f->params.v[f->result_from])->t->text);
+    fputs("): ",out);if(f->result_mode==1)fputs("own ",out);else if(f->result_mode>=2)fprintf(out,"borrow%s(%s) ",f->result_mode==3?" mut":"",f->result_from==-1?"self":f->result_from==-3?"static":((Var*)f->params.v[f->result_from])->t->text);
     fprintf(out,"%s\n```\n\n",type_name(f->result));
 }
 static void document_api(const char *output){

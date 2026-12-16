@@ -6,12 +6,12 @@ enum {
     T_BREAK,T_CONTINUE,T_ALLOC,T_LEN,T_EQ,T_NE,T_LE,T_GE,T_AND,T_OR,T_SHL,T_SHR,
     T_ADDSET,T_SUBSET,T_MULSET,T_DIVSET,T_MODSET,T_ANDSET,T_ORSET,T_XORSET,T_SHLSET,T_SHRSET,T_IMPORT,T_FILE_END,
     T_INC,T_DEC,T_YURI,T_BODY,T_STRUCT,T_BUFFER,T_TRY_BUFFER,T_ASSERT,T_BYTES,T_OWN,T_BORROW,T_MUT,T_MOVE,T_DEFER,T_DIV,T_FOR,T_READ,T_NOW,T_SAFE,T_UNSAFE,
-    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT,T_INTERP,T_GROW
+    T_PRIVATE,T_VAL,T_PURE,T_VALUE,T_ENUM,T_MATCH,T_FILE,T_FILE_OPEN,T_FILE_READ,T_FILE_WRITE,T_FILE_CLOSE,T_IO_ERROR,T_ARGC,T_ARG_LEN,T_ARG_COPY,T_NUMTYPE,T_REAL,T_NAMESPACE,T_PUBLIC,T_SLEEP,T_CIVIL,T_FILE_SYNC,T_FILE_REPLACE,T_FILE_REMOVE,T_WRITE_BYTES,T_SLICE,T_SLICE_MAKE,T_EXTERN,T_C_CALLBACK,T_PLATFORM,T_CLOSURE,T_CHAR,T_CONST,T_SUPER,T_WRITE,T_UTF8,T_IS,T_AS,T_ARROW,T_LAMBDA,T_DOTDOT,T_INTERP,T_GROW,T_ADDRESS_OF
 };
 typedef struct { const char *name; int kind; } Word;
 static const Word words[]={
     {"extern",T_EXTERN},{"c_callback",T_C_CALLBACK},{"platform",T_PLATFORM},{"closure",T_CLOSURE},
-    {"is",T_IS},{"as",T_AS},{"const",T_CONST},{"super",T_SUPER},{"utf8",T_UTF8},{"fn",T_FN},{"class",T_CLASS},{"import",T_IMPORT},
+    {"is",T_IS},{"as",T_AS},{"const",T_CONST},{"super",T_SUPER},{"utf8",T_UTF8},{"address_of",T_ADDRESS_OF},{"fn",T_FN},{"class",T_CLASS},{"import",T_IMPORT},
     {"slice_of",T_SLICE_MAKE},{"read_bytes",T_READ},{"monotonic_ms",T_NOW},{"write_bytes",T_WRITE_BYTES},{"sleep_ms",T_SLEEP},{"civil_ms",T_CIVIL},{"file_sync",T_FILE_SYNC},{"file_replace",T_FILE_REPLACE},{"file_remove",T_FILE_REMOVE},{"File",T_FILE},{"file_open",T_FILE_OPEN},{"file_read",T_FILE_READ},{"file_write",T_FILE_WRITE},{"file_close",T_FILE_CLOSE},{"io_error",T_IO_ERROR},{"arg_count",T_ARGC},{"arg_size",T_ARG_LEN},{"arg_copy",T_ARG_COPY},
     {"slice",T_SLICE},
     {"let",T_LET},{"int",T_I64},{"byte",T_U8},{"bool",T_BOOL},{"text",T_TEXT},{"void",T_VOID},
@@ -157,6 +157,34 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
             t->text=copy(begin,(size_t)(p-begin));t->kind=T_ID;
             for(int i=0;words[i].name;i++)if(same(words[i].name,t->text)){t->kind=words[i].kind;break;}
             if((t->kind==T_ID||t->kind==T_GROW)&&!strncmp(t->text,"__assis_",8)&&!current_source->internal)error(t,"o prefixo __assis_ é reservado ao compilador");
+            /* b"..." is a byte literal: `\xHH` writes the byte HH itself (not the
+             * code point), there is no interpolation, and the value is a static
+             * slice<byte> exactly like utf8("..."). Adjacent byte literals join. */
+            if(same(t->text,"b")&&*p=='"'){
+                p++;col++;size_t cap=64,n=0;unsigned char *str=mem(cap);
+                while(*p&&*p!='"'){
+                    if(*p=='\n'||*p=='\r')error(t,"literal de bytes sem fechamento; use \\n");
+                    unsigned char c=(unsigned char)*p++;col++;
+                    if(c=='\\'){
+                        if(!*p)error(t,"escape incompleto");c=(unsigned char)*p++;col++;
+                        if(c=='n')c='\n';else if(c=='r')c='\r';else if(c=='t')c='\t';else if(c=='0')c=0;
+                        else if(c=='"'||c=='\\'||c=='\'')(void)0;
+                        else if(c=='x'){unsigned v=0;for(int i=0;i<2;i++){if(!*p||digit((unsigned char)*p)<0)error(t,"escape de byte exige dois dígitos hexadecimais: \\xHH");v=v*16+(unsigned)digit((unsigned char)*p++);col++;}c=(unsigned char)v;}
+                        else if(c=='u')error(t,"literal de bytes não aceita \\u; use \\xHH para cada byte ou um texto UTF-8 comum");
+                        else error(t,"escape desconhecido em literal de bytes");
+                    }
+                    if(n+2>cap){cap*=2;str=realloc(str,cap);if(!str)fatal("memória insuficiente");}
+                    str[n++]=c;
+                }
+                if(*p!='"')error(t,"literal de bytes sem aspas de fechamento");p++;col++;str[n]=0;
+                char *text=copy(begin,(size_t)(p-begin));
+                if(tokens.n>=4){Token *a=tokens.v[tokens.n-4],*b=tokens.v[tokens.n-3],*lit=tokens.v[tokens.n-2],*c=tokens.v[tokens.n-1];
+                    if(a->kind==T_UTF8&&b->kind=='('&&lit->kind==T_STR&&lit->text[0]=='b'&&c->kind==')'){
+                        char *joined=mem(lit->len+n+1);memcpy(joined,lit->str,lit->len);memcpy(joined+lit->len,str,n);lit->str=joined;lit->len+=n;
+                        size_t la=strlen(lit->text),lb=strlen(text);char *both=mem(la+lb+2);memcpy(both,lit->text,la);both[la]=' ';memcpy(both+la+1,text,lb+1);lit->text=both;free(t);continue;}}
+                t->kind=T_UTF8;t->text=copy("utf8",4);push(&tokens,t);push(&tokens,lex_token(t,'(',"("));
+                Token *lit=lex_token(t,T_STR,text);lit->str=(char*)str;lit->len=n;push(&tokens,lit);push(&tokens,lex_token(t,')',")"));continue;
+            }
         } else if(ascii_digit((unsigned char)*p)) {
             char *begin=p;char *q=p;
             while(ascii_digit((unsigned char)*q)||*q=='_')q++;
@@ -233,6 +261,12 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
                 t->kind=')';t->text=copy(")",1);push(&tokens,t);continue;
             }
             t->kind=T_STR;t->str=str;t->len=n;t->text=copy(begin,(size_t)(p-begin));
+            /* "a" "b" (also across lines) is one literal: long texts can be split
+             * without runtime concatenation. Interpolated texts do not join. */
+            if(tokens.n){Token *prev=tokens.v[tokens.n-1];
+                if(prev->kind==T_STR&&prev->text&&prev->text[0]=='"'){
+                    char *joined=mem(prev->len+n+1);memcpy(joined,prev->str,prev->len);memcpy(joined+prev->len,str,n);prev->str=joined;prev->len+=n;
+                    size_t la=strlen(prev->text),lb=strlen(t->text);char *both=mem(la+lb+2);memcpy(both,prev->text,la);both[la]=' ';memcpy(both+la+1,t->text,lb+1);prev->text=both;free(str);free(t);continue;}}
         } else {
             static const Word ops[]={{"<<=",T_SHLSET},{"..",T_DOTDOT},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
             int length=1;t->kind=(unsigned char)*p;

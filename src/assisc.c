@@ -789,7 +789,7 @@ static void gen_stmt(Node *n){
     case N_BREAK:gen_cleanup(loop_cleanup[loop_count-1]);branch(loop_end[loop_count-1]);break;
     case N_CONTINUE:gen_cleanup(loop_cleanup[loop_count-1]);branch(loop_start[loop_count-1]);break;
     case N_RETURN:
-        if(optimize&&generating->pure&&n->a&&n->a->kind==N_CALL&&n->a->fn==generating){
+        if(optimize&&generating->pure&&pure_scalar_params(generating)&&n->a&&n->a->kind==N_CALL&&n->a->fn==generating){
             for(int i=0;i<n->a->items.n;i++){gen_expr(n->a->items.v[i]);INS(0x50);}
             for(int i=n->a->items.n-1;i>=0;i--){INS(0x58);store_local(generating->params.v[i]);}
             branch(generating_body);break;

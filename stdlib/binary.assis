@@ -72,6 +72,34 @@ public final class Buffer {
     fn push_u32_be(borrow mut self, value: int): void { for (k in 0..4) { self.push(byte((value >> (24 - 8 * k)) & 255)); } }
     fn push_u64_be(borrow mut self, value: u64): void { for (k in 0..8) { self.push(byte(int((value >> u64(56 - 8 * k)) & u64(255)))); } }
     /// Mesmo em little endian (x86, ARM, maioria dos formatos de arquivo).
+    /// Acrescenta `value` em decimal ASCII ("-42"), sem String intermediária.
+    fn append_int(borrow mut self, value: int): void {
+        if (value < 0) {
+            self.push('-');
+            // -(INT64_MIN) não cabe em int: o último dígito sai antes de negar.
+            val last: int = -(value % 10);
+            val rest: int = -(value / 10);
+            if (rest > 0) { self.append_int(rest); }
+            self.push(byte(48 + last));
+            return;
+        }
+        let digits: int = 1;
+        let scale: int = 1;
+        while (value / scale >= 10) { scale *= 10; digits++; }
+        self.reserve(self.count + digits);
+        while (scale > 0) { self.push(byte(48 + (value / scale) % 10)); scale /= 10; }
+    }
+    /// Acrescenta `value` em hexadecimal minúsculo com pelo menos `width` dígitos.
+    fn append_hex(borrow mut self, value: u64, width: int): void {
+        let digits: int = 1;
+        while (digits < 16 && (value >> u64(4 * digits)) != u64(0)) { digits++; }
+        if (width > digits) { digits = width; }
+        if (digits > 16) { self.fill('0', digits - 16); digits = 16; }
+        for (k in 0..digits) {
+            val d: int = int((value >> u64(4 * (digits - 1 - k))) & u64(15));
+            self.push(byte(if (d < 10) { 48 + d } else { 87 + d }));
+        }
+    }
     fn push_u16_le(borrow mut self, value: int): void { self.push(byte(value & 255)); self.push(byte((value >> 8) & 255)); }
     fn push_u32_le(borrow mut self, value: int): void { for (k in 0..4) { self.push(byte((value >> (8 * k)) & 255)); } }
     fn push_u64_le(borrow mut self, value: u64): void { for (k in 0..8) { self.push(byte(int((value >> u64(8 * k)) & u64(255)))); } }
