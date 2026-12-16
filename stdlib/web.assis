@@ -1,0 +1,50 @@
+// AssisWeb API v1 (assisweb_v1): page SDK. Compile with --target page-asv2.
+// Types live outside any namespace so pages write Node, Event and EventKind
+// directly; functions live in the document, state and console namespaces.
+// Misuse (a stale node, a wrong node kind, an invalid key) stops the page
+// with a message in the console instead of returning error codes.
+import "std/web/document.assis";
+import "std/web/state.assis";
+import "std/web/console.assis";
+import "std/web/types.assis";
+
+extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_set_number") fn assisweb_node_set_number(node:int,value:int):int;
+extern("assis_web_v1","assis_web_v1","node_set_hidden") fn assisweb_node_set_hidden(node:int,value:bool):int;
+extern("assis_web_v1","assis_web_v1","node_set_disabled") fn assisweb_node_set_disabled(node:int,value:bool):int;
+extern("assis_web_v1","assis_web_v1","node_is_hidden") fn assisweb_node_is_hidden(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_is_disabled") fn assisweb_node_is_disabled(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_is_checked") fn assisweb_node_is_checked(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_focus") fn assisweb_node_focus(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_kind") fn assisweb_node_kind(node:int):NodeKind;
+extern("assis_web_v1","assis_web_v1","event_kind") fn assisweb_event_kind(event:int):EventKind;
+extern("assis_web_v1","assis_web_v1","event_target") fn assisweb_event_target(event:int):int;
+extern("assis_web_v1","assis_web_v1","event_prevent_default") fn assisweb_event_prevent_default(event:int):int;
+
+/// A node of this page's HTDL document. Using a node after it was removed or
+/// after the page reloaded stops the page; it never reaches another node.
+value struct Node{
+    let handle:int;
+    /// Replaces the text. Never parses markup: "<div>" appears as text.
+    fn set_text(self,borrow content:slice<byte>):void{unsafe{assisweb_node_set_text(self.handle,content);}}
+    /// Shows an integer in decimal.
+    fn set_number(self,value:int):void{unsafe{assisweb_node_set_number(self.handle,value);}}
+    fn set_hidden(self,value:bool):void{unsafe{assisweb_node_set_hidden(self.handle,value);}}
+    fn set_disabled(self,value:bool):void{unsafe{assisweb_node_set_disabled(self.handle,value);}}
+    fn is_hidden(self):bool{unsafe{return assisweb_node_is_hidden(self.handle)!=0;}}
+    fn is_disabled(self):bool{unsafe{return assisweb_node_is_disabled(self.handle)!=0;}}
+    fn is_checked(self):bool{unsafe{return assisweb_node_is_checked(self.handle)!=0;}}
+    /// Asks for focus. Only focusable controls, only during a user event.
+    fn focus(self):void{unsafe{assisweb_node_focus(self.handle);}}
+    fn kind(self):NodeKind{unsafe{return assisweb_node_kind(self.handle);}}
+}
+
+/// The event being handled. Valid only during its handler.
+value struct Event{
+    let handle:int;
+    fn kind(self):EventKind{unsafe{return assisweb_event_kind(self.handle);}}
+    /// The node where the event happened.
+    fn target(self):Node{unsafe{return new Node(assisweb_event_target(self.handle));}}
+    /// Cancels the default action, like following a link or submitting a form.
+    fn prevent_default(self):void{unsafe{assisweb_event_prevent_default(self.handle);}}
+}

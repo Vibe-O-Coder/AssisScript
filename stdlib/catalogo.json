@@ -652,6 +652,23 @@
       "dependencies": [
         "unicode"
       ]
+    },
+    {
+      "name": "web",
+      "required": false,
+      "doc": "BIBLIOTECA-web.md",
+      "description": "AssisWeb API v1 para scripts de página (--target page-asv2): Node, Event, document, state e console em inglês; o compilador usa a cópia embutida.",
+      "dependencies": []
+    },
+    {
+      "name": "webpage",
+      "required": false,
+      "doc": "BIBLIOTECA-webpage.md",
+      "description": "Host ASV3 do AssisWeb: carrega documento HTDL e programa, liga on:click a handlers e guarda estado, console e falhas de contrato.",
+      "dependencies": [
+        "pagevm",
+        "htdl"
+      ]
     }
   ]
 }

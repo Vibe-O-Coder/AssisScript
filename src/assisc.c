@@ -61,9 +61,13 @@ static bool target_arm64=!HOST_RUN_X64;
 static bool target_page;
 static bool page_compile_worker;
 static char *page_stream_source;
-static const char page_stream_sdk[] =
+static const char *page_stream_sdk[][2] = {
 #include "page_sdk.inc"
-;
+};
+static const char *page_sdk_text(const char *path){
+    for(size_t i=0;i<sizeof(page_stream_sdk)/sizeof(page_stream_sdk[0]);i++)if(!strcmp(page_stream_sdk[i][0],path))return page_stream_sdk[i][1];
+    return NULL;
+}
 
 #include "version.h"
 #define VERSION ASSIS_VERSION
@@ -634,7 +638,7 @@ static void gen_expr_inner(Node *n){
         if(n->fn->owner){gen_expr(n->a->a);INS(0x50);}
         for(int i=0;i<n->items.n;i++){gen_expr(n->items.v[i]);INS(0x50);}
         if(n->fn->owner){
-            load_stack(RAX,n->items.n*8);nonnull(n->t);if(n->op==T_SUPER)call_label(n->fn->label);else call_virtual(n->slot);
+            load_stack(RAX,n->items.n*8);nonnull(n->t);if(n->op==T_SUPER||n->fn->owner->value)call_label(n->fn->label);else call_virtual(n->slot);
         }else call_label(n->fn->label);
         clean_stack(n->items.n+(n->fn->owner?1:0)+(n->temp?1:0));break;
     case N_NEW:{

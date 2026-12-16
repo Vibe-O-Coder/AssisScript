@@ -295,6 +295,7 @@ test-pagevm: bin/assis
 test-page-runtime: bin/assis
 	python3 tests/test-page-backend.py
 	python3 tests/test-page-host.py
+	python3 tests/test-assisweb.py
 test-wasm-spike:
 	python3 tests/test-wasm-spike.py
 

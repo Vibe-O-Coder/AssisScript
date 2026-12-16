@@ -61,9 +61,12 @@ static void package_alias_boundary(Token *t,const char *original,const char *ali
 static char *resolve_module(Token *where){
     if(!where->len||strlen(where->str)!=where->len)error(where,"caminho de importação vazio ou contém byte nulo");
     if(page_compile_worker){
-        if(!same(where->str,"std/page.assis"))error(where,"page-compile-worker: somente std/page.assis embutido");
-        return copy("std/page.assis",14);
+        if(!page_sdk_text(where->str))error(where,"page-compile-worker: somente o SDK embutido (std/page.assis, std/web.assis)");
+        return copy(where->str,where->len);
     }
+    // Page SDK modules are always the copy embedded in the compiler, so a page
+    // compiles the same with or without the stdlib/web/ files installed.
+    if(target_page&&page_sdk_text(where->str))return copy(where->str,where->len);
     const char *name=where->str;char *package=resolve_package(where,name);if(package)return package;
     char *dir=path_directory(where->file->path),*found=module_candidate(dir,name);free(dir);
     if(found){package_import_boundary(where,found);return found;}
@@ -82,8 +85,9 @@ static char *resolve_module(Token *where){
     error(where,"módulo não encontrado: %s (use caminho relativo, -I ou ASSIS_PATH)",name);
 }
 static char *read_module_text(const char *path,bool from_stdin){
-    if(page_compile_worker){
-        const char *input=same(path,"page.assis")?page_stream_source:page_stream_sdk;
+    if(page_compile_worker||(target_page&&page_sdk_text(path))){
+        const char *input=page_compile_worker&&same(path,"page.assis")?page_stream_source:page_sdk_text(path);
+        if(!input)fatal("page-compile-worker: módulo não embutido");
         size_t n=strlen(input);source_bytes+=n;
         if(source_bytes>65536)fatal("page-asv2: fonte e SDK excedem 64 KiB");
         last_source_digest=source_sha256((const unsigned char*)input,n);
@@ -110,10 +114,11 @@ static char *read_module_text(const char *path,bool from_stdin){
 static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,int depth){
     if(target_page&&depth>16)error(where,"page-asv2: limite de 16 módulos");
     if(depth>128)error(where,"importação aninhada demais");
-    char *absolute=page_compile_worker?copy(path,strlen(path)):absolute_path(path);
+    bool embedded=page_compile_worker||(target_page&&page_sdk_text(path));
+    char *absolute=embedded?copy(path,strlen(path)):absolute_path(path);
     for(int i=0;i<source_files.n;i++){
         SourceFile *old=source_files.v[i];
-        if(same(old->path,absolute)||(!page_compile_worker&&same_file(old->path,absolute))){
+        if(same(old->path,absolute)||(!embedded&&!page_sdk_text(old->path)&&same_file(old->path,absolute))){
             if(old->state==1)error(where,"ciclo de importação detectado: %s",old->path);
             package_alias_boundary(where,old->path,absolute);
             if(!same(old->path,absolute)){

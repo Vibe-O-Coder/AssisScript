@@ -2,6 +2,8 @@
 
 Desde 13/12/2026 o parser aceita também documentos `version="0.2"`, com 22 tipos novos parecidos com os do HTML (IDs 24 a 45): veja [HTDL 0.2](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-/blob/main/docs/HTDL-0.2.md). O leitor e o frame do navegador continuam mostrando só 0.1.
 
+Desde 14/12/2026 o parser aceita também `version="0.3"` (tipos 46 a 63: mídia, listas de definição, `dialog`, grupos, medidores e inline semântico; veja [HTDL 0.3](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-/blob/main/docs/HTDL-0.3.md)) e `version="0.4"` (`source`, `canvas`, `width`/`height`, `input` de hora e cor e componentes próprios `x-*`; veja [HTDL 0.4](https://github.com/Vibe-O-Coder/Hypertext-Div-Language-HTDL-/blob/main/docs/HTDL-0.4.md)). Na 0.4, `stage_catalog`, `load_catalog` e `inspect` expandem os componentes antes de conferir: a árvore ativada só tem tipos do catálogo, `max_kind()` devolve 67 e a chave 54 guarda o nome do componente de cada elemento expandido.
+
 # htdl — parser HTDL e catálogo estático
 
 Continuação de 02/11/2026: `stage_catalog`/`load_catalog` validam os 23 tipos

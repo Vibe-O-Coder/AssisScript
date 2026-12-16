@@ -620,7 +620,7 @@ static void parse(void){
                 }
                 bool hidden=accept(T_PRIVATE);
                 if(peek()->kind==T_LET||peek()->kind==T_OWN){bool owned=take()->kind==T_OWN;Field *f=mem(sizeof(*f));f->owned=owned;f->t=expect(T_ID);f->owner=c;f->private=hidden;expect(':');f->ty=parse_type();expect(';');push(&c->own_fields,f);}
-                else if(accept(T_FN)){if(record)error(c->t,"struct declara somente campos; use class para métodos");Function *f=parse_function(c);f->private=hidden;push(&c->own_methods,f);}
+                else if(accept(T_FN)){if(record&&!c->value)error(c->t,"struct declara somente campos; use class para métodos");Function *f=parse_function(c);f->private=hidden;push(&c->own_methods,f);}
                 else error(peek(),"classe aceita campos let/own e métodos fn");
             }
             expect('}');if(tagged&&!c->variants.n)error(c->t,"enum exige ao menos uma variante");type_parameters=previous;push(c->type_params.n?&generic_classes:&classes,c);
@@ -729,8 +729,14 @@ static void valid_type(Type t,Token *where,bool result){
 static bool c_scalar(Type t){return t.depth||(integer(t)||floating(t)||equal_type(t,type_bool)||equal_type(t,type_str));}
 static void c_signature(Function *f,bool callback){
     if(f->params.n>64)error(f->t,"ABI C aceita até 64 argumentos");
-    if(f->owner||f->type_params.n||f->result_mode||(!isvoid(f->result)&&!c_scalar(f->result)))error(f->t,"ABI C exige função global e retorno escalar sem ownership");
-    for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(!c_scalar(v->ty)||v->ownership==1||(callback&&v->ownership)||(!v->ty.depth&&v->ownership))error(v->t,"ABI C exige escalares ou ponteiros; own e agregados por valor não são suportados");}
+    bool page_web=!callback&&f->foreign_symbol&&f->foreign_library[0]&&same(f->foreign_library[0],"assis_web_v1");
+    /* AssisWeb imports may return a field-less enum: the page VM carries its tag. */
+    bool web_enum=page_web&&!f->result.depth&&f->result.kind==TY_OBJ&&find_class(f->result.name)&&find_class(f->result.name)->tagged;
+    if(f->owner||f->type_params.n||f->result_mode||(!isvoid(f->result)&&!c_scalar(f->result)&&!web_enum))error(f->t,"ABI C exige função global e retorno escalar sem ownership");
+    for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];
+        /* AssisWeb page imports receive borrowed text as (offset,length) of page memory; never a native ABI. */
+        if(page_web&&v->ownership==2&&slice_type(v->ty)&&equal_type(slice_element(v->ty),type_u8))continue;
+        if(!c_scalar(v->ty)||v->ownership==1||(callback&&v->ownership)||(!v->ty.depth&&v->ownership))error(v->t,"ABI C exige escalares ou ponteiros; own e agregados por valor não são suportados");}
 }
 static void signature(Function *f){
     if(f->pure)for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];if(pure_slice(v->ty)&&!v->ownership){v->ownership=2;v->implicit_mode=0;}}
@@ -762,6 +768,7 @@ static void layout(Class *c){
     }
     for(int i=0;i<c->own_methods.n;i++){
         Function *f=c->own_methods.v[i];signature(f);
+        if(c->value&&(f->receiver_mode!=2||same(f->t->text,"drop")))error(f->t,"método de value struct exige self imutável (self ou borrow self); o valor é copiado");
         if(same(f->t->text,"drop")&&(!c->sealed||f->receiver_mode!=3||f->params.n||!isvoid(f->result)))error(f->t,"drop exige final class, borrow mut self, zero argumentos e retorno void");
         if(find_field(c,f->t->text))error(f->t,"método em conflito com campo");
         for(int j=0;j<i;j++){Function *old=c->own_methods.v[j];if(same(old->t->text,f->t->text))error(f->t,"método declarado duas vezes");}

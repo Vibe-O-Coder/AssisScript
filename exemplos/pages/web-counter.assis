@@ -1,0 +1,30 @@
+// AssisWeb API v1: a click counter. The page in web-counter.htdl binds its
+// buttons with on:click="increment" and on:click="reset".
+//   assis build exemplos/pages/web-counter.assis --target page-asv2 -o web-counter.asv3
+import "std/web.assis";
+
+// Runs once when the page loads (the Load event).
+fn main() {
+    state::set_int("count", 0);
+    show_count();
+}
+
+fn increment(event: Event) {
+    state::set_int("count", state::get_int("count") + 1);
+    show_count();
+}
+
+fn reset(event: Event) {
+    state::set_int("count", 0);
+    console::log("counter reset");
+    show_count();
+    // The status line is optional: find_by_id returns None when it is missing.
+    match (document::find_by_id("status")) {
+        Some(status) { status.set_text("Counter was reset."); }
+        None { console::warn("no status line"); }
+    }
+}
+
+fn show_count() {
+    document::require_by_id("count").set_number(state::get_int("count"));
+}
