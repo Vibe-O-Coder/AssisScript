@@ -111,7 +111,7 @@ pure fn is_void(t: int): bool {
 // Conteúdo lido como texto cru até </nome>.
 pure fn is_raw(t: int): bool {
     return t == T_STYLE || t == T_SCRIPT || t == T_NOSCRIPT || t == T_TEXTAREA || t == T_TITLE || t == T_XMP ||
-        t == 84 || t == 121 || t == 122 || t == T_PLAINTEXT;
+        t == T_TEMPLATE || t == 84 || t == 121 || t == 122 || t == T_PLAINTEXT;
 }
 // Subárvore descartada na conversão (scripts, mídia, gráficos, molduras).
 pure fn is_dropped(t: int): bool {
@@ -294,6 +294,10 @@ public final class Converter {
     private own display_none: Array<int>;
     private own direct: Array<int>;     // por nó: 1 se tem declaração própria
     private own font_px: Array<f64>;
+    private own vars: collections::StringMap<int>;
+    private own var_at: Array<int>;
+    private own var_len: Array<int>;
+    private let collect_only: bool;
     // saída
     private own out: binary::Buffer;
     private own fs: binary::Buffer;
@@ -328,7 +332,7 @@ public final class Converter {
         self.css = new binary::Buffer(); self.sel = new Array<int>(); self.rule_sel = new Array<int>();
         self.decl = new Array<int>(); self.decl_value = new Array<f64>(); self.rule_decl = new Array<int>();
         self.inline_from = new Array<int>(); self.inline_to = new Array<int>();
-        self.computed = new Array<f64>(); self.authored = new Array<int>(); self.style_of = new Array<int>(); self.display_none = new Array<int>(); self.direct = new Array<int>(); self.font_px = new Array<f64>();
+        self.computed = new Array<f64>(); self.authored = new Array<int>(); self.style_of = new Array<int>(); self.display_none = new Array<int>(); self.direct = new Array<int>(); self.font_px = new Array<f64>(); self.vars = new collections::StringMap<int>(); self.var_at = new Array<int>(); self.var_len = new Array<int>();
         self.out = new binary::Buffer(); self.fs = new binary::Buffer();
         self.ids = new collections::StringSet(); self.names = new collections::StringSet(); self.labels = new collections::StringMap<int>();
         self.base_at = -1;
@@ -637,6 +641,12 @@ public final class Converter {
         if (t == T_LI) { self.close_item(T_LI, T_LI, T_UL, T_OL); }
         if (t == T_DT || t == T_DD) { self.close_item(T_DT, T_DD, T_DL, T_DL); }
         if (is_heading(t) && is_heading(self.tag[self.top()])) { self.stack.pop(); }
+        if (t == T_TR || t == T_THEAD || t == T_TBODY || t == T_TFOOT || t == T_CAPTION || t == T_COLGROUP || is_cell(t)) {
+            // Parte de tabela fecha uma legenda ainda aberta.
+            val table = self.find_open(T_TABLE, false);
+            val caption = self.find_open(T_CAPTION, false);
+            if (table > 0 && caption > table) { self.pop_to(caption); }
+        }
         if (t == T_TR || t == T_THEAD || t == T_TBODY || t == T_TFOOT || t == T_CAPTION || t == T_COLGROUP) {
             val table = self.find_open(T_TABLE, false);
             if (table > 0) {
@@ -977,7 +987,7 @@ public final class Converter {
         while (c >= 0) {
             val t = self.tag[c];
             if (t >= 0 && !is_dropped(t) && !self.is_hidden(c) && t != T_A) {
-                if (t == T_INPUT || t == T_SELECT || t == T_TEXTAREA || t == T_BUTTON || t == T_TABLE || t == T_UL || t == T_OL) { return true; }
+                if (t == T_INPUT || t == T_SELECT || t == T_TEXTAREA || t == T_BUTTON || closes_p(t)) { return true; }
                 if (t == T_IMG && self.classify(c) == C_BLOCK) { return true; }
                 if (self.needs_block(c)) { return true; }
             }
@@ -1227,23 +1237,22 @@ public final class Converter {
         val aria = self.attribute_named(c, utf8("aria-label"));
         if (!self.value_blank(aria)) { self.attribute_text(aria, label); self.write_buffer_attribute(utf8("a11y-label"), label.as_slice()); }
         self.write(utf8(">"));
-        let body_at = 0;
-        let body_end = 0;
+        let body_written = false;
         for (k in 0..len(kids)) {
             if (k == caption) {
                 self.close_para();
-                if (k > 0 && body_end == body_at) { self.write(utf8("<div type=paragraph></div>")); }
+                // Legenda no fim precisa de conteúdo antes dela.
+                if (k == last_at && caption != first_at && !body_written) { self.write(utf8("<div type=paragraph></div>")); body_written = true; }
                 val x = kids[k];
                 self.open(x, K_CAPTION); self.write(utf8(">")); self.inline_children(x, false); self.close();
-                if (k == 0) { body_at = self.out.size(); }
                 continue;
             }
+            val before = self.out.size();
             self.block_item(kids[k]);
-            body_end = self.out.size();
+            if (self.out.size() != before) { body_written = true; }
         }
         self.close_para();
-        if (self.out.size() == body_at || (caption == 0 && self.out.size() == body_at)) { self.write(utf8("<div type=paragraph></div>")); }
-        else if (caption < 0 && len(kids) == 0) { self.write(utf8("<div type=paragraph></div>")); }
+        if (!body_written) { self.write(utf8("<div type=paragraph></div>")); }
         self.close();
     }
 
@@ -1757,6 +1766,23 @@ public final class Converter {
             while (j < b && s[j] != '{') { if (s[j] == '"' || s[j] == '\'') { val q = s[j]; j++; while (j < b && s[j] != q) { j++; } } j++; }
             if (j >= b) { return; }
             val e = self.block_end(s, j, b);
+            if (self.collect_only) {
+                // Variáveis valem quando a regra casa com html ou body (:root, html, body, *).
+                val sel_mark = len(self.sel);
+                val rs_mark = len(self.rule_sel);
+                self.selectors(s, i, j, -1);
+                let root = false;
+                let r = rs_mark;
+                while (r < len(self.rule_sel)) {
+                    if (self.matches(0, self.rule_sel[r], self.rule_sel[r + 1]) || self.matches(2, self.rule_sel[r], self.rule_sel[r + 1])) { root = true; }
+                    r += 4;
+                }
+                while (len(self.sel) > sel_mark) { self.sel.pop(); }
+                while (len(self.rule_sel) > rs_mark) { self.rule_sel.pop(); }
+                if (root) { self.declarations(s, j + 1, e); }
+                i = e + 1;
+                continue;
+            }
             val rule = len(self.rule_decl) / 2;
             self.r_rules++;
             self.rule_decl.push(len(self.decl) / 4);
@@ -1797,7 +1823,74 @@ public final class Converter {
                 while (m > vs && space(s[m - 1])) { m--; }
                 if (m > vs && s[m - 1] == '!') { important = true; ve = m - 1; }
             }
+            if (ne - ns > 2 && s[ns] == '-' && s[ns + 1] == '-') {
+                if (self.collect_only) { self.define_var(s, ns, ne, vs, ve); }
+                continue;
+            }
+            if (self.collect_only) { continue; }
+            if (self.has_var(s, vs, ve)) {
+                own full = new binary::Buffer();
+                for (x in ns..ne) { full.push(s[x]); }
+                full.push(':');
+                val at = full.size();
+                self.expand(s, vs, ve, full, 0);
+                if (!self.property(full.as_slice(), 0, ne - ns, at, full.size(), important)) { self.r_ignored++; }
+                continue;
+            }
             if (!self.property(s, ns, ne, vs, ve, important)) { self.r_ignored++; }
+        }
+    }
+
+    // ------------------------------------------- variáveis (custom properties)
+
+    // --nome: valor. Vale a última definição do arquivo, em qualquer seletor.
+    private fn define_var(borrow mut self, borrow s: slice<byte>, ns: int, ne: int, vs0: int, ve0: int): void {
+        let vs = vs0;
+        let ve = ve0;
+        while (vs < ve && space(s[vs])) { vs++; }
+        while (ve > vs && space(s[ve - 1])) { ve--; }
+        if (ve - vs > 4096 || len(self.var_at) >= 4096) { return; }
+        val at = self.pool_copy(s, vs, ve, false);
+        own key = new binary::Buffer();
+        for (i in ns..ne) { key.push(s[i]); }
+        if (self.vars.has(key.as_slice())) {
+            val k = self.vars.get(key.as_slice());
+            self.var_at[k] = at; self.var_len[k] = ve - vs;
+            return;
+        }
+        self.vars.set(key.as_slice(), len(self.var_at));
+        self.var_at.push(at); self.var_len.push(ve - vs);
+    }
+    private fn has_var(borrow self, borrow s: slice<byte>, a: int, b: int): bool {
+        for (i in a..b) { if (starts_ci(s, i, utf8("var("))) { return true; } }
+        return false;
+    }
+    // Copia s[a..b) para out trocando var(--x[, padrão]) pelo valor.
+    private fn expand(borrow self, borrow s: slice<byte>, a: int, b: int, mut out: binary::Buffer, depth: int): void {
+        let i = a;
+        while (i < b) {
+            if (!starts_ci(s, i, utf8("var(")) || depth > 8 || out.size() > 8192) { out.push(s[i]); i++; continue; }
+            let j = i + 4;
+            let level = 1;
+            let comma = -1;
+            while (j < b && level > 0) {
+                if (s[j] == '(') { level++; } else if (s[j] == ')') { level--; if (level == 0) { break; } }
+                else if (s[j] == ',' && level == 1 && comma < 0) { comma = j; }
+                j++;
+            }
+            let ns = i + 4;
+            while (ns < j && space(s[ns])) { ns++; }
+            let ne = if (comma >= 0) comma else j;
+            while (ne > ns && space(s[ne - 1])) { ne--; }
+            own key = new binary::Buffer();
+            for (x in ns..ne) { key.push(s[x]); }
+            if (self.vars.has(key.as_slice())) {
+                val k = self.vars.get(key.as_slice());
+                self.expand(self.pool.as_slice(), self.var_at[k], self.var_at[k] + self.var_len[k], out, depth + 1);
+            } else if (comma >= 0) {
+                self.expand(s, comma + 1, j, out, depth + 1);
+            }
+            i = j + 1;
         }
     }
 
@@ -2180,9 +2273,9 @@ public final class Converter {
         let v = [0.0];
         val unit = self.dimension(s, vs, ve, v);
         if (v[0] <= 0.0) { return false; }
-        if (unit == 5 || unit == 2) { self.add_decl(29, 5, v[0], important); return true; }
-        if (unit == 4) { self.add_decl(29, 5, v[0] / 100.0, important); return true; }
-        if (unit == 1 || unit == 3) { self.add_decl(29, unit + 10, v[0], important); return true; }
+        // Número herda como número; medidas viram px no próprio elemento (unidades 11..14).
+        if (unit == 5) { self.add_decl(29, 5, v[0], important); return true; }
+        if (unit >= 1 && unit <= 4) { self.add_decl(29, unit + 10, v[0], important); return true; }
         return false;
     }
     // font: [estilo] [peso] tamanho[/altura] família.
@@ -2353,8 +2446,33 @@ public final class Converter {
             self.font_px.push(16.0);
         }
         for (i in 0..count * P) { self.computed.push(0.0); self.authored.push(0); }
+        // Folha sem comentários (fora de textos entre aspas).
         own sheet = new binary::Buffer();
-        sheet.append(self.css.as_slice());
+        val css_size = self.css.size();
+        let ci = 0;
+        while (ci < css_size) {
+            val c = self.css.get(ci);
+            if (c == '/' && ci + 1 < css_size && self.css.get(ci + 1) == '*') {
+                ci += 2;
+                while (ci + 1 < css_size && !(self.css.get(ci) == '*' && self.css.get(ci + 1) == '/')) { ci++; }
+                ci += 2;
+                sheet.push(' ');
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                sheet.push(c); ci++;
+                while (ci < css_size && self.css.get(ci) != c && self.css.get(ci) != 10) {
+                    if (self.css.get(ci) == '\\' && ci + 1 < css_size) { sheet.push(self.css.get(ci)); ci++; }
+                    sheet.push(self.css.get(ci)); ci++;
+                }
+                if (ci < css_size) { sheet.push(self.css.get(ci)); ci++; }
+                continue;
+            }
+            sheet.push(c); ci++;
+        }
+        self.collect_only = true;
+        self.stylesheet(sheet.as_slice(), 0, sheet.size(), 0);
+        self.collect_only = false;
         self.stylesheet(sheet.as_slice(), 0, sheet.size(), 0);
         for (node in 0..count) {
             if (self.tag[node] < 0) { continue; }
@@ -2444,7 +2562,9 @@ public final class Converter {
                 val pw = if (parent >= 0 && self.authored[parent * P + 16] != 0) self.computed[parent * P + 16] else 400.0;
                 if (v == 1.0) { value = if (pw < 600.0) 700.0 else 900.0; } else { value = if (pw > 500.0) 400.0 else 100.0; }
             } else if (p == 29) {
-                if (unit == 11) { value = v / font; } else if (unit == 13) { value = v * 16.0 / font; }
+                // Altura absoluta guardada como -px; vira multiplicador ao gerar o FS.
+                if (unit == 11) { value = -v; } else if (unit == 12) { value = -(v * font); }
+                else if (unit == 13) { value = -(v * 16.0); } else if (unit == 14) { value = -(v / 100.0 * font); }
             } else if (unit == 2) { value = v * font; }
             else if (unit == 3) { value = v * 16.0; }
             if (p == 6 && v == 1.0) { self.display_none[node] = 1; }
@@ -2489,17 +2609,23 @@ public final class Converter {
     private fn get(borrow self, node: int, p: int): f64 { return self.computed[node * 34 + p]; }
     private fn fs_length(borrow mut self, mut b: binary::Buffer, borrow name: slice<byte>, node: int, p: int, nonnegative: bool): int {
         if (!self.has(node, p)) { return 0; }
-        val v = self.get(node, p);
+        let v = self.get(node, p);
         if (nonnegative && v < 0.0) { self.r_ignored++; return 0; }
+        // Faixas que o motor do navegador aceita.
+        if (p == 27) { v = minimum_f(v, 1024.0); }
+        if (p == 15) { v = minimum_f(maximum_f(v, 1.0), 256.0); }
         b.append(name); b.append(utf8(": ")); self.fs_number(b, v); b.append(utf8("px; "));
         return 1;
     }
-    // Lados: o FS tem um valor só; usa o maior.
+    // Lados: o FS tem um valor só para os quatro; usa o menor (lado sem valor conta 0),
+    // para não criar recuo nem estouro que a página não tinha.
     private fn fs_sides(borrow mut self, mut b: binary::Buffer, borrow name: slice<byte>, node: int, first_p: int): int {
         let found = false;
         let m = 0.0;
-        for (k in 0..4) { if (self.has(node, first_p + k)) { val v = self.get(node, first_p + k); if (!found || v > m) { m = v; } found = true; } }
+        for (k in 0..4) { if (self.has(node, first_p + k)) { found = true; } }
+        if (found) { m = 32767.0; for (k in 0..4) { val v = if (self.has(node, first_p + k)) self.get(node, first_p + k) else 0.0; if (v < m) { m = v; } } }
         if (!found || m < 0.0) { return 0; }
+        m = minimum_f(m, 16384.0);
         b.append(name); b.append(utf8(": ")); self.fs_number(b, m); b.append(utf8("px; "));
         return 1;
     }
@@ -2513,9 +2639,39 @@ public final class Converter {
         return 1;
     }
 
+    private fn fs_weight(borrow self, mut b: binary::Buffer, node: int): int {
+        let w = int(self.get(node, 16) + 50.0) / 100 * 100;
+        if (w < 100) { w = 100; }
+        if (w > 900) { w = 900; }
+        b.append(utf8("fontWeight: ")); push_decimal(b, w); b.append(utf8("; "));
+        return 1;
+    }
+
+    // Todos os filhos que viram caixa têm largura própria e não há texto solto?
+    private fn row_ready(borrow self, node: int): bool {
+        let c = self.first[node];
+        while (c >= 0) {
+            val t = self.tag[c];
+            if (t == -1) { if (!self.blank(c)) { return false; } }
+            else if (!is_dropped(t) && !self.is_hidden(c)) {
+                if (is_transparent(t)) { if (!self.row_ready(c)) { return false; } }
+                else if (!self.has(c, 0)) { return false; }
+            }
+            c = self.next[c];
+        }
+        return true;
+    }
+
     // Corpo do style de um nó; devolve quantas propriedades.
     private fn style_body(borrow mut self, node: int, mut b: binary::Buffer): int {
         let n = 0;
+        if (self.classify(node) == C_INLINE) {
+            // Trechos em linha não têm caixa própria: só fundo, cor e peso.
+            if (self.has(node, 11)) { b.append(utf8("background: ")); self.fs_color(b, self.get(node, 11)); b.append(utf8("; ")); n++; }
+            if (self.has(node, 12)) { b.append(utf8("color: ")); self.fs_color(b, self.get(node, 12)); b.append(utf8("; ")); n++; }
+            if (self.has(node, 16)) { n += self.fs_weight(b, node); }
+            return n;
+        }
         n += self.fs_length(b, utf8("width"), node, 0, true);
         n += self.fs_length(b, utf8("height"), node, 1, true);
         n += self.fs_sides(b, utf8("padding"), node, 2);
@@ -2524,7 +2680,8 @@ public final class Converter {
             let gap = if (self.has(node, 8)) self.get(node, 8) else 0.0;
             if (gap < 0.0) { gap = 0.0; }
             if (display == 2) {
-                val column = self.has(node, 7) && self.get(node, 7) == 2.0;
+                // O motor só põe lado a lado filhos com largura definida; sem isso, empilha.
+                val column = (self.has(node, 7) && self.get(node, 7) == 2.0) || !self.row_ready(node);
                 if (column) { b.append(utf8("children: column(gap: ")); } else { b.append(utf8("children: row(gap: ")); }
                 self.fs_number(b, gap); b.append(utf8("px); ")); n++;
             } else if (display == 3) {
@@ -2545,11 +2702,7 @@ public final class Converter {
             b.append(utf8("opacity: ")); self.fs_number(b, v); b.append(utf8("; ")); n++;
         }
         if (self.has(node, 15) && self.get(node, 15) > 0.0) { n += self.fs_length(b, utf8("fontSize"), node, 15, true); }
-        if (self.has(node, 16)) {
-            let w = int(self.get(node, 16) + 50.0) / 100 * 100;
-            if (w < 100) { w = 100; } if (w > 900) { w = 900; }
-            b.append(utf8("fontWeight: ")); push_decimal(b, w); b.append(utf8("; ")); n++;
-        }
+        if (self.has(node, 16)) { n += self.fs_weight(b, node); }
         if (self.has(node, 17)) { n += self.fs_word(b, utf8("textAlign"), utf8("start center end"), int(self.get(node, 17))); }
         n += self.fs_length(b, utf8("minWidth"), node, 18, true);
         n += self.fs_length(b, utf8("maxWidth"), node, 19, true);
@@ -2560,7 +2713,11 @@ public final class Converter {
         if (self.has(node, 33) && self.get(node, 33) == 1.0) { b.append(utf8("borderWidth: 0px; ")); n++; }
         else { n += self.fs_length(b, utf8("borderWidth"), node, 27, true); }
         if (self.has(node, 28)) { b.append(utf8("borderColor: ")); self.fs_color(b, self.get(node, 28)); b.append(utf8("; ")); n++; }
-        if (self.has(node, 29) && self.get(node, 29) > 0.0) { b.append(utf8("lineHeight: ")); self.fs_number(b, self.get(node, 29)); b.append(utf8("; ")); n++; }
+        if (self.has(node, 29) && self.get(node, 29) != 0.0) {
+            let lh = self.get(node, 29);
+            if (lh < 0.0) { lh = -lh / maximum_f(self.font_px[node], 1.0); }
+            if (lh >= 0.01) { b.append(utf8("lineHeight: ")); self.fs_number(b, minimum_f(lh, 16.0)); b.append(utf8("; ")); n++; }
+        }
         if (self.has(node, 30)) { n += self.fs_word(b, utf8("justify"), utf8("start center end spaceBetween spaceAround spaceEvenly"), int(self.get(node, 30))); }
         if (self.has(node, 31)) { if (self.get(node, 31) == 1.0) { b.append(utf8("wrap: true; ")); } else { b.append(utf8("wrap: false; ")); } n++; }
         return n;
@@ -2568,32 +2725,72 @@ public final class Converter {
 
     // Um `style` por combinação final; FS 0.2 aceita 60 flows e 480 saídas.
     private fn generate(borrow mut self): void {
+        // 1) Corpo de cada nó e quantos nós usam cada corpo.
         own bodies = new collections::StringMap<int>();
-        own txt = new binary::Buffer();
-        let outputs = 0;
+        own all = new binary::Buffer();
+        own body_at = new Array<int>();
+        own body_len = new Array<int>();
+        own outputs = new Array<int>();
+        own uses = new Array<int>();
+        own node_body = new Array<int>();
+        for (node in 0..len(self.tag)) { node_body.push(-1); }
         for (node in 2..len(self.tag)) {
-            if (self.tag[node] < 0 || node == 1 || self.parent[node] == 1 || self.display_none[node] != 0) { continue; }
+            if (self.tag[node] < 0 || self.parent[node] == 1 || self.display_none[node] != 0) { continue; }
             own body = new binary::Buffer();
             val n = self.style_body(node, body);
             if (n == 0) { continue; }
-            if (bodies.has(body.as_slice())) { self.style_of[node] = bodies.get(body.as_slice()); continue; }
-            if (bodies.size() == 60 || outputs + n > 480) { self.r_merged++; continue; }
-            val index = bodies.size();
-            bodies.set(body.as_slice(), index);
-            outputs += n;
-            self.style_of[node] = index;
-            txt.append(utf8("style .css_")); push_decimal(txt, index + 1); txt.append(utf8(" { "));
-            txt.append(body.as_slice());
-            txt.append(utf8("}\n"));
+            if (bodies.has(body.as_slice())) {
+                val k = bodies.get(body.as_slice());
+                uses[k] = uses[k] + 1; node_body[node] = k;
+                continue;
+            }
+            val k = len(uses);
+            bodies.set(body.as_slice(), k);
+            body_at.push(all.size()); body_len.push(body.size()); all.append(body.as_slice());
+            outputs.push(n); uses.push(1); node_body[node] = k;
         }
-        self.r_styles = bodies.size();
-        if (bodies.size() > 0) {
-            self.fs.append(utf8("fluxstyle 0.2;\n"));
-            self.fs.append(txt.as_slice());
+        // 2) Ficam os corpos mais usados que cabem nos limites do FS (empate: ordem do documento).
+        own keep = new Array<int>();
+        for (k in 0..len(uses)) { keep.push(0); }
+        let total = 0;
+        let kept = 0;
+        while (kept < style_limit()) {
+            let pick = -1;
+            for (k in 0..len(uses)) {
+                if (keep[k] == 0 && total + outputs[k] <= 480 && (pick < 0 || uses[k] > uses[pick])) { pick = k; }
+            }
+            if (pick < 0) { break; }
+            keep[pick] = 1; total += outputs[pick]; kept++;
         }
+        // 3) Numera na ordem do documento e escreve.
+        own number = new Array<int>();
+        for (k in 0..len(uses)) { number.push(-1); }
+        let next_number = 0;
+        for (k in 0..len(uses)) {
+            if (keep[k] == 0) { continue; }
+            number[k] = next_number; next_number++;
+            if (next_number == 1) { self.fs.append(utf8("fluxstyle 0.2;\n")); }
+            self.fs.append(utf8("style .css_")); push_decimal(self.fs, next_number); self.fs.append(utf8(" { "));
+            for (i in body_at[k]..body_at[k] + body_len[k]) { self.fs.push(all.get(i)); }
+            self.fs.append(utf8("}\n"));
+        }
+        for (node in 0..len(self.tag)) {
+            val k = node_body[node];
+            if (k < 0) { continue; }
+            if (number[k] < 0) { self.r_merged++; } else { self.style_of[node] = number[k]; }
+        }
+        self.r_styles = next_number;
     }
 
 }
+
+/// Quantos blocos `style` o conversor gera no máximo. O FS 0.2 aceita 60
+/// flows, mas o Program atual só guarda 42 sem estourar (registro de 6 ints
+/// em 256); 40 deixa folga até a correção no repositório do FluxStyle.
+public pure fn style_limit(): int { return 40; }
+
+pure fn minimum_f(a: f64, b: f64): f64 { if (a < b) { return a; } return b; }
+pure fn maximum_f(a: f64, b: f64): f64 { if (a > b) { return a; } return b; }
 
 pure fn inherited(p: int): bool { return p == 12 || p == 15 || p == 16 || p == 17 || p == 29; }
 

@@ -26,6 +26,7 @@ jobs:
           python3 tests/test-htdl-recovery.py
           python3 tests/test-htdl-catalog.py
           python3 tests/test-htmlstatic.py
+          python3 tests/test-webimport.py
           python3 tests/test-fluxstyle.py
           python3 tests/test-flowpage.py
           python3 tests/test-pageframe.py

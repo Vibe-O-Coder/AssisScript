@@ -539,6 +539,16 @@
       ]
     },
     {
+      "name": "webimport",
+      "required": false,
+      "doc": "BIBLIOTECA-webimport.md",
+      "description": "Converte HTML real (tolerante) para HTDL 0.2 e CSS para FluxStyle 0.2, com a cascata resolvida.",
+      "dependencies": [
+        "binary",
+        "collections"
+      ]
+    },
+    {
       "name": "pageime",
       "required": false,
       "doc": "BIBLIOTECA-pageime.md",

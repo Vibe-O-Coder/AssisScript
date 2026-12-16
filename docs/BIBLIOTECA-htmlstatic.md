@@ -1,5 +1,9 @@
 # Importação de HTML estático local
 
+Para converter páginas reais (HTML tolerante, com CSS) use
+[`webimport`](BIBLIOTECA-webimport.md). `htmlstatic` continua como
+importador estrito para HTDL 0.1.
+
 `std/htmlstatic.assis` converte um subconjunto de HTML UTF-8 em um
 candidato HTDL 0.1. O Frame valida esse candidato com o catálogo comum
 antes de publicar leitura, layout e acessibilidade. Os offsets do HTDL

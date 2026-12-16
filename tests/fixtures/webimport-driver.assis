@@ -1,0 +1,41 @@
+// Driver dos testes de std/webimport: HTML pela entrada padrão, CSS e base
+// opcionais pelos argumentos. Imprime o HTDL, o FS e as verificações.
+import "std/webimport.assis";
+import "std/fluxstyle.assis";
+import "std/fs.assis";
+import "std/io.assis";
+fn main(): int {
+    own html = new binary::Buffer();
+    own chunk: *byte = alloc<byte>(65536);
+    while (true) { val n = read_bytes(chunk, 65536); if (n <= 0) { break; } for (i in 0..n) { html.push(chunk[i]); } }
+    own c = new webimport::Converter();
+    let css = new String();
+    if (io::argv(1, css) && css != "-") {
+        own sheet = new binary::Buffer();
+        if (!fs::read_binary(css, sheet)) { return 2; }
+        c.add_css(sheet.as_slice());
+    }
+    let base = new String();
+    if (io::argv(2, base)) { if (!c.set_base(base)) { print("base recusada"); } }
+    if (!c.load_html(html.as_slice())) { print("load", c.status()); return 0; }
+    val code = c.convert("page.fxs");
+    val out = c.htdl();
+    write_bytes(1, out, len(out));
+    print("");
+    print("--FS--");
+    val f = c.fluxstyle();
+    write_bytes(1, f, len(f));
+    print("--END--");
+    own store = new documents::Store(8000000, 20000, 65536);
+    val d = htdl::load_catalog(store, 1, c.htdl());
+    print("status", code);
+    print("htdl", d.code, d.start);
+    if (len(f) > 0) {
+        own program = new fluxstyle::Program(f, 1000000);
+        val g = program.diagnostic();
+        print("fs", g.code, g.line, g.column);
+    } else { print("fs none"); }
+    val r = c.summary();
+    print("report", r.elements, r.dropped, r.hidden, r.rules, r.declarations, r.ignored, r.styles, r.merged, r.stylesheets);
+    return 0;
+}

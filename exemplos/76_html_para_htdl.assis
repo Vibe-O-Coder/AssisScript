@@ -1,0 +1,56 @@
+// Converte uma página HTML (com CSS) para HTDL 0.2 + FluxStyle 0.2.
+//
+//   assis build exemplos/76_html_para_htdl.assis -o html-para-htdl
+//   ./html-para-htdl pagina.html saida [--css estilo.css]... [--base https://site.org]
+//
+// Grava saida.htdl e, se a página tiver estilo aproveitável, saida.fxs
+// (ligada no head do HTDL). Nada é baixado: folhas externas entram com --css.
+import "std/webimport.assis";
+import "std/fs.assis";
+import "std/io.assis";
+import "std/path.assis";
+
+fn main(): int {
+    let entrada = new String();
+    let saida = new String();
+    if (!io::argv(1, entrada) || !io::argv(2, saida)) {
+        print("uso: html-para-htdl <pagina.html> <saida> [--css arquivo.css]... [--base https://origem]");
+        return 2;
+    }
+    own conversor = new webimport::Converter();
+    let i = 3;
+    let opcao = new String();
+    let valor = new String();
+    while (io::argv(i, opcao)) {
+        if (!io::argv(i + 1, valor)) { print("falta o valor de", opcao); return 2; }
+        if (opcao == "--css") {
+            own folha = new binary::Buffer();
+            if (!fs::read_binary(valor, folha) || !conversor.add_css(folha.as_slice())) { print("não consegui ler", valor); return 1; }
+        } else if (opcao == "--base") {
+            if (!conversor.set_base(valor)) { print("--base precisa ser https://..."); return 2; }
+        } else { print("opção desconhecida:", opcao); return 2; }
+        i += 2;
+    }
+    own html = new binary::Buffer();
+    if (!fs::read_binary(entrada, html)) { print("não consegui ler", entrada); return 1; }
+    if (!conversor.load_html(html.as_slice())) { print("página grande demais (limite 4 MiB)"); return 1; }
+    let nome_fxs = new String();
+    nome_fxs += path::base_name(saida);
+    nome_fxs += ".fxs";
+    if (conversor.convert(nome_fxs) != 0) { print("o resultado passa dos limites do HTDL (1 MiB)"); return 1; }
+    let arquivo = new String();
+    arquivo += saida;
+    arquivo += ".htdl";
+    if (!fs::write_binary(arquivo, conversor.htdl())) { print("não consegui gravar", arquivo); return 1; }
+    if (len(conversor.fluxstyle()) > 0) {
+        let folha = new String();
+        folha += saida;
+        folha += ".fxs";
+        if (!fs::write_binary(folha, conversor.fluxstyle())) { print("não consegui gravar", folha); return 1; }
+    }
+    val r = conversor.summary();
+    print("elementos", r.elements, "descartados", r.dropped, "ocultos", r.hidden, "folhas externas", r.stylesheets);
+    print("regras CSS", r.rules, "declarações aplicadas", r.declarations, "sem equivalente", r.ignored);
+    print("blocos style", r.styles, "nós sem estilo pelo limite", r.merged);
+    return 0;
+}
