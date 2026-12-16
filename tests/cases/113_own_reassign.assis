@@ -1,0 +1,14 @@
+// Reatribuir uma variável own libera o valor anterior (se ainda não foi movido).
+final class Tela { let w: int; fn init(mut self, w: int): void { self.w = w; } fn drop(mut self): void { print("libera", self.w); } }
+fn usa(own t: Tela): void { print("usa", t.w); }
+fn main(){
+    own tela = new Tela(10); print(tela.w);
+    tela = new Tela(20); print(tela.w);
+    own outra = move(tela);
+    tela = new Tela(30); print(tela.w, outra.w);
+    for (i in 0..2) { tela = new Tela(40 + i); }
+    let n = 3;
+    if (n > 2) { usa(move(tela)); }
+    tela = new Tela(50);
+    print("fim", tela.w);
+}

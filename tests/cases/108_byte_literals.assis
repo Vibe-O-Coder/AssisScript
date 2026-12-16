@@ -1,0 +1,9 @@
+// b"..." grava bytes crus: \xHH é o byte HH, não o ponto de código U+00HH.
+fn main() {
+    borrow png: slice<byte> = b"\x89PNG\r\n\x1a\n";
+    print(len(png), int(png[0]), int(png[1]), int(png[7]));
+    print(len("\x89"), len(b"\x89"));
+    val misto = b"\xff\x00" "ok";
+    print(len(misto), int(misto[0]), int(misto[1]), int(misto[2]));
+    print(len(b""), b"ascii \"puro\"");
+}

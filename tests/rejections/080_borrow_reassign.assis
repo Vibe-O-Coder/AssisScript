@@ -1,0 +1,2 @@
+final class Tela { let w: int; fn init(mut self, w: int): void { self.w = w; } }
+fn main(){ own a = new Tela(1); borrow mut r: Tela = a; r = new Tela(3); print(r.w); }

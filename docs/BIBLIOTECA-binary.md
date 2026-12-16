@@ -33,6 +33,9 @@ fn main() {
 | `reserve(n)` | garante capacidade para `n` bytes |
 | `push_u16_be`, `push_u32_be`, `push_u64_be` | inteiro sem sinal em big endian |
 | `push_u16_le`, `push_u32_le`, `push_u64_le` | o mesmo em little endian |
+| `append_int(n)` / `append_uint(n)` | inteiro em decimal ASCII (`-42`, `18446744073709551615`), sem `String` intermediária |
+| `append_padded(n, largura, preenchimento)` | decimal com pelo menos `largura` bytes; com `'0'` o sinal vem antes dos zeros (`-0042`) |
+| `append_hex(n, dígitos)` | `u64` em hexadecimal minúsculo com pelo menos `dígitos` dígitos (`00ff`) |
 | `as_slice()` / `range(início, n)` | visão emprestada (vale até a próxima alteração) |
 
 ## Funções

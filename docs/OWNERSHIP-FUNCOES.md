@@ -24,9 +24,10 @@ safe fn observar(borrow p: Ponto): borrow(p) Ponto { return p; }
 | `borrow mut p: T` | Acesso exclusivo. Não aceita compartilhado, nem outra referência ativa ao mesmo recurso. |
 | `: own T` | Retorna alocação, retorno own de outra função ou move. Quem recebe deve assumir own, transferir ou liberar explicitamente. Descartar o resultado é erro. |
 | `: borrow(p) T` | Retorno derivado exclusivamente do parâmetro borrow p. Uma origem local, outro parâmetro ou um parâmetro own não pode escapar. |
+| `: borrow(static) slice<byte>` | Retorno de texto que vive o programa inteiro: literal `"..."`, `utf8("...")`, `b"..."`, `val` com literal ou outra função `borrow(static)`. Não existe `borrow mut(static)`. |
 | `: borrow mut(p) T` | Retorno exclusivo derivado de parâmetro borrow mut. Uma referência compartilhada nunca ganha mutabilidade. |
 
-Um retorno declara uma única origem. Não há inferência, união de vidas ou vida estática implícita. Funções genéricas preservam contratos por identidade e verificam cada instância concreta. Parâmetros/retornos sem modo continuam legados; recursos gerenciados não podem atravessá-los. Empréstimos de text só podem ser encaminhados de uma origem já emprestada; não há conversão gerenciada de buffers para text.
+Um retorno declara uma única origem. Não há inferência, união de vidas ou vida estática implícita: a vida estática de texto literal é escrita como `borrow(static)`. Funções genéricas preservam contratos por identidade e verificam cada instância concreta. Parâmetros/retornos sem modo continuam legados; recursos gerenciados não podem atravessá-los. Empréstimos de text só podem ser encaminhados de uma origem já emprestada; não há conversão gerenciada de buffers para text.
 
 ## Funções como valores
 

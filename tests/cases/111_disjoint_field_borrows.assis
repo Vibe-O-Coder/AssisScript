@@ -1,0 +1,20 @@
+// Empréstimos separados por campo: self.pagina (mut) e self.loja (leitura) juntos.
+class Loja { let n: int; fn init(mut self): void { self.n = 7; } fn doc(self): int { return self.n; } }
+class Pagina {
+    let soma: int;
+    fn init(mut self): void { self.soma = 0; }
+    fn refresh(mut self, borrow loja: Loja, x: int): int { self.soma += loja.n + x; return self.soma; }
+}
+class Aba {
+    own loja: Loja; own pagina: Pagina; let contador: int;
+    fn init(mut self): void { self.loja = new Loja(); self.pagina = new Pagina(); self.contador = 0; }
+    fn atualizar(mut self): int { return self.pagina.refresh(self.loja, self.loja.doc()); }
+    fn duas_vezes(mut self): int {
+        borrow mut p: Pagina = self.pagina;
+        borrow l: Loja = self.loja;
+        self.contador += 1;
+        p.refresh(l, 1);
+        return p.refresh(l, self.contador);
+    }
+}
+fn main(){ own a = new Aba(); print(a.atualizar()); print(a.duas_vezes()); }

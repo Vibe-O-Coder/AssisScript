@@ -1,0 +1,13 @@
+// binary::Buffer escreve inteiros como texto ASCII sem String intermediária.
+import "std/binary.assis";
+fn main() {
+    own b = new binary::Buffer();
+    b.append(b"P6\n");
+    b.append_int(640); b.push(' '); b.append_int(480); b.append("\n255\n");
+    b.append_int(-42); b.push(' '); b.append_int(0); b.push(' ');
+    b.append_int(-9223372036854775807 - 1); b.push(' ');
+    b.append_uint(u64(0) - u64(1)); b.push(' ');
+    b.append_padded(-42, 5, '0'); b.push('|'); b.append_padded(7, 3, ' '); b.push('|');
+    b.append_hex(u64(255), 4); b.push(' '); b.append_hex(u64(0), 0);
+    print(b.as_slice());
+}

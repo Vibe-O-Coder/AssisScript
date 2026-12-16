@@ -1,0 +1,8 @@
+struct Caixa { let v: int; }
+final class Janela {
+    own caixa: Caixa;
+    fn init(mut self): void { self.caixa = new Caixa(1); }
+    fn tira(mut self, n: int): void { own t = move(self.caixa); if (n > 0) { return; } self.caixa = move(t); }
+    fn drop(mut self): void { print("fechou", self.caixa.v); }
+}
+fn main(){ own j = new Janela(); j.tira(1); }
