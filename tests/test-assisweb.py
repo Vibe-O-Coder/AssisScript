@@ -99,8 +99,8 @@ class AssisWeb(backend.PageBackend):
         self.run_host((example/'web-counter.assis').read_text(encoding='utf-8'),' '.join(body.split()),
             'assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);'
             'assert(click(p,utf8("reset"))==0);assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
-            'show(p,utf8("count"));show(p,utf8("status"));console(p);',
-            '1\nCounter was reset.\n0 counter reset\n')
+            'show(p,utf8("count"));show(p,utf8("summary"));show(p,utf8("status"));console(p);',
+            '1\nClicked 1 times\nCounter was reset.\n0 counter reset\n')
 
     def test_option_result_and_question_mark_use_two_registers(self):
         code='''import "std/web.assis";
@@ -149,6 +149,50 @@ fn main() {
         for flags in ((),('--no-opt',)):
             with self.subTest(flags=flags):
                 self.run_host(code,'<div type="paragraph" id="x">x</div>','assert(p.settle(1000));console(p);','0 107\n0 10\n',flags)
+
+    def test_text_built_at_run_time_lives_for_one_event(self):
+        code='''import "std/web.assis";
+fn main() {
+    state::set_int("count", 0);
+    show();
+}
+fn show() {
+    let line = make_text().add("Clicked ").add_number(state::get_int("count")).add(" times");
+    let note = make_text().add(" (").add_number(-7).add(")");
+    line.add_text(note);
+    document::require_by_id("count").set_text_from(line);
+    console::log_number(line.length());
+    if (line.equals("Clicked 0 times (-7)")) { console::log("same"); }
+}
+fn press(event: Event) {
+    state::set_int("count", state::get_int("count") + 1);
+    show();
+}
+'''
+        body='<div type="paragraph" id="count">-</div><div type="button" id="go" on:click="press">Go</div>'
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,'assert(p.settle(1000));assert(click(p,utf8("go"))==0);assert(click(p,utf8("go"))==0);'
+                    'assert(p.settle(1000));assert(p.failure()==0);show(p,utf8("count"));console(p);',
+                    'Clicked 2 times (-7)\n0 20\n0 same\n0 20\n0 20\n',flags)
+
+    def test_text_limits_and_stale_handles_stop_the_page(self):
+        for steps,code in [
+                (2,'''import "std/web.assis";
+fn main() { state::set_int("t", make_text().add("x").handle); }
+fn press(event: Event) { new Text(state::get_int("t")).add("y"); }
+'''),
+                (5,'''import "std/web.assis";
+fn main() { let i = 0; while (i < 17) { make_text(); i = i + 1; } }
+fn press(event: Event) {}
+'''),
+                (5,'''import "std/web.assis";
+fn main() { let t = make_text(); let i = 0; while (i < 50) { t.add("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); i = i + 1; } }
+fn press(event: Event) {}
+''')]:
+            with self.subTest(code=code):
+                self.run_host(code,'<div type="button" id="go" on:click="press">Go</div>',
+                    'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("go"))==0);p.settle(1000);}print(p.failure());',f'{steps}\n')
 
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()

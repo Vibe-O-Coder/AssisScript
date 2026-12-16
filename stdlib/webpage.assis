@@ -38,6 +38,9 @@ public final class Page{
     private let instance_id:int;private let origin_id:int;private let generation_id:int;
     private let running:bool;private let opened:bool;private let prevented:bool;
     private let focus_index:int;private let failure_code:int;
+    // Texts built by the page (Text). They live until the end of the event
+    // that made them: 16 per event, 4096 bytes each.
+    private own scratch:*byte;private own scratch_size:*int;private let scratch_total:int;
 
     fn init(borrow mut self,instance:int,origin:int):void{
         if(instance<=0 || origin<=0){return;}
@@ -48,6 +51,7 @@ public final class Page{
         self.state_keys=try_alloc<byte>(64*64);self.state_key_size=try_alloc<int>(64);self.state_values=try_alloc<int>(64);
         self.log_level=try_alloc<int>(64);self.log_at=try_alloc<int>(64);self.log_size=try_alloc<int>(64);self.log_text=try_alloc<byte>(16384);
         self.queue_request=try_alloc<int>(32);self.queue_kind=try_alloc<int>(32);self.queue_node=try_alloc<int>(32);
+        self.scratch=try_alloc<byte>(16*4096);self.scratch_size=try_alloc<int>(16);if(self.scratch==null || self.scratch_size==null){return;}
         if(self.kinds==null || self.flags==null || self.handlers==null || self.id_at==null || self.id_size==null || self.ids==null ||
            self.text_starts==null || self.text_sizes==null || self.texts==null || self.spare==null || self.state_keys==null ||
            self.state_key_size==null || self.state_values==null || self.log_level==null || self.log_at==null ||
@@ -213,6 +217,50 @@ public final class Page{
         if(negative){self.texts[at]=byte(45);}
         let n:int=value;for(let i:int=size-1;i>=size-digits;i--){let d:int=n%10;if(d<0){d= -d;}self.texts[at+i]=byte(48+d);n/=10;}
     }
+    /// Slot of a Text handle made during the running event, or -1 (NodeGone).
+    private fn scratch_of(borrow mut self,handle:int):int{
+        if(handle<1 || (handle-1)/16!=self.event_request || (handle-1)%16>=self.scratch_total){self.failure_code=2;return -1;}
+        return (handle-1)%16;
+    }
+    private fn scratch_append(borrow mut self,slot:int,value:byte):void{
+        if(self.failure_code!=0){return;}
+        if(self.scratch_size[slot]==4096){self.failure_code=5;return;}
+        self.scratch[slot*4096+self.scratch_size[slot]]=value;self.scratch_size[slot]++;
+    }
+    private fn scratch_number(borrow mut self,slot:int,value:int):void{
+        if(value<0){self.scratch_append(slot,byte(45));}
+        let digits:int=1;let rest:int=value/10;while(rest!=0){digits++;rest/=10;}
+        for(let k:int=digits-1;k>=0;k--){
+            let n:int=value;for(let j:int=0;j<k;j++){n/=10;}let d:int=n%10;if(d<0){d= -d;}self.scratch_append(slot,byte(48+d));
+        }
+    }
+    private fn text_answer(borrow mut self,id:int,a:int,b:int):int{
+        if(id==19){
+            if(self.scratch_total==16){self.failure_code=5;return 0;}
+            val slot:int=self.scratch_total;self.scratch_total++;self.scratch_size[slot]=0;return self.event_request*16+slot+1;
+        }
+        if(id==25){
+            val n:int=self.node_of(a);if(n<0){return 0;}val slot:int=self.scratch_of(b);if(slot<0){return 0;}
+            val size:int=self.scratch_size[slot];val at:int=self.reserve(n,size);if(at<0){return 0;}
+            for(let i:int=0;i<size;i++){self.texts[at+i]=self.scratch[slot*4096+i];}return 0;
+        }
+        val slot:int=self.scratch_of(a);if(slot<0){return 0;}
+        if(id==20){
+            if(!self.text_valid(b,4096)){self.failure_code=4;return 0;}
+            for(let i:int=0;i<self.machine.text_length(b);i++){self.scratch_append(slot,byte(self.machine.text_byte(b,i)));}return 0;
+        }
+        if(id==21){self.scratch_number(slot,b);return 0;}
+        if(id==22){
+            val other:int=self.scratch_of(b);if(other<0){return 0;}val size:int=self.scratch_size[other];
+            for(let i:int=0;i<size;i++){self.scratch_append(slot,self.scratch[other*4096+i]);}return 0;
+        }
+        if(id==23){return self.scratch_size[slot];}
+        if(id==24){self.scratch_size[slot]=0;return 0;}
+        if(!self.text_valid(b,4096)){self.failure_code=4;return 0;}
+        val size:int=self.machine.text_length(b);if(size!=self.scratch_size[slot]){return 0;}
+        for(let i:int=0;i<size;i++){if(int(self.scratch[slot*4096+i])!=self.machine.text_byte(b,i)){return 0;}}
+        return 1;
+    }
     private fn log(borrow mut self,level:int,packed:int,number:int,is_number:bool):void{
         if(level<0 || level>2){self.failure_code=4;return;}
         if(!is_number && !self.text_valid(packed,1024)){self.failure_code=4;return;}
@@ -280,6 +328,7 @@ public final class Page{
             for(let i:int=0;i<size;i++){self.state_keys[s*64+i]=byte(self.machine.text_byte(a,i));}
             self.state_key_size[s]=size;self.state_values[s]=b;self.state_total++;return 0;
         }
+        if(id>=19 && id<=26){return self.text_answer(id,a,b);}
         if(id==16){self.log(a,b,0,false);return 0;}
         if(id==17){self.log(a,0,b,true);return 0;}
         self.failure_code=4;return 0;
@@ -299,7 +348,7 @@ public final class Page{
             if(kind==0){started=self.machine.begin_event(self.instance_id,self.origin_id,self.generation_id,request);}
             else{started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.handlers[node],request);}
             if(!started){return -2;}
-            self.event_request=request;self.event_kind=kind;self.event_node=node;self.running=true;self.prevented=false;
+            self.event_request=request;self.event_kind=kind;self.event_node=node;self.running=true;self.prevented=false;self.scratch_total=0;
         }
         val result:int=self.machine.run(max_work);
         if(result==3){
