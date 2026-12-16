@@ -78,18 +78,18 @@ public final class Inputs{
 /// Caller-owned last valid author outputs for one live semantic node.
 public final class Style{
     private own data:*int;private let mask:int;private let revision:int;private let bound:doctree::NodeId;
-    fn init(borrow mut self):void{self.data=try_alloc<int>(26);}
+    fn init(borrow mut self):void{self.data=try_alloc<int>(29);}
     fn is_ready(borrow self):bool{return self.data!=null;}
     fn version(borrow self):int{return self.revision;}
     fn node(borrow self):doctree::NodeId{return self.bound;}
-    fn has(borrow self,property:int):bool{return property>=1 && property<=26 && (self.mask&(1<<(property-1)))!=0;}
+    fn has(borrow self,property:int):bool{return property>=1 && property<=29 && (self.mask&(1<<(property-1)))!=0;}
     fn value(borrow self,property:int):int{assert(self.has(property));return self.data[property-1];}
     /// Trusted host operation; copies all values before exposing the new version.
     fn commit(borrow mut self,node:doctree::NodeId,version:int,mask:int,borrow values:slice<int>):bool{
-        if(!self.is_ready() || version<=self.revision || (len(values)!=15 && len(values)!=26)){return false;}
+        if(!self.is_ready() || version<=self.revision || (len(values)!=15 && len(values)!=26 && len(values)!=29)){return false;}
         if(self.revision>0 && (self.bound.instance!=node.instance || self.bound.slot!=node.slot || self.bound.generation!=node.generation)){return false;}
-        for(let i:int=0;i<26;i++){self.data[i]=0;if(i<len(values)){self.data[i]=values[i];}}
-        if(len(values)==15){mask&=32767;}
+        for(let i:int=0;i<29;i++){self.data[i]=0;if(i<len(values)){self.data[i]=values[i];}}
+        if(len(values)==15){mask&=32767;}if(len(values)==26){mask&=67108863;}
         self.bound=node;self.mask=mask;self.revision=version;return true;
     }
 }
@@ -98,7 +98,7 @@ public final class Style{
 public final class Program{
     private own source:*byte;private own nodes:*int;private own marks:*int;private own values:*int;
     private own definitions:*int;private own flows:*int;private own bindings:*int;private own outputs:*int;private own pending:*int;
-    private own simples:*int;private let simple_count:int;private let v2:bool;
+    private own simples:*int;private let simple_count:int;private let v2:bool;private let v3:bool;
     private let length:int;private let cursor:int;private let token:int;private let begin:int;private let end:int;
     private let literal:int;private let literal_type:int;private let count:int;private let definition_count:int;
     private let flow_count:int;private let binding_count:int;private let output_count:int;private let current_flow:int;
@@ -150,6 +150,7 @@ public final class Program{
                     else if(self.eq(start,self.cursor,utf8("ms"))){self.literal_type=4;divisor=1000;}
                     else if(self.eq(start,self.cursor,utf8("s"))){self.literal_type=4;}
                     else if(self.eq(start,self.cursor,utf8("Hz"))){self.literal_type=5;}
+                    else if(self.v3 && self.eq(start,self.cursor,utf8("deg"))){self.literal_type=2;}
                     else{self.fail(201,start,self.cursor);return;}}}
             if(self.cursor<self.length && name_char(int(self.source[self.cursor]))){self.fail(101,self.begin,self.cursor+1);return;}
             val number:Number=decimal(slice_of(self.source,self.begin,number_end-self.begin),false,multiplier,divisor);
@@ -333,7 +334,7 @@ public final class Program{
         self.expect(59);val index:int=self.make(3,source,0,0,value,type,start,self.begin);
         self.nodes[index*16+13]=key_start;self.nodes[index*16+14]=key_end;self.nodes[index*16+15]=scope;self.define(index,start,end);
     }
-    /// Output properties 1..15 are FS 0.1; 16..26 exist only in FS 0.2 resources.
+    /// Output properties 1..15 are FS 0.1; 16..26 need FS 0.2; 27..29 (target.scale/rotate/opacity) need FS 0.3.
     private fn property(borrow self,a:int,b:int,c:int,d:int):int{
         let result:int=0;
         if(self.eq(a,b,utf8("layout"))){
@@ -349,8 +350,9 @@ public final class Program{
             if(self.eq(c,d,utf8("borderWidth"))){result=22;}if(self.eq(c,d,utf8("borderColor"))){result=23;}}
         if(self.eq(a,b,utf8("text"))){if(self.eq(c,d,utf8("size"))){result=11;}if(self.eq(c,d,utf8("weight"))){result=12;}
             if(self.eq(c,d,utf8("align"))){result=13;}if(self.eq(c,d,utf8("lineHeight"))){result=24;}}
-        if(self.eq(a,b,utf8("target"))){if(self.eq(c,d,utf8("offsetX"))){result=14;}if(self.eq(c,d,utf8("offsetY"))){result=15;}}
-        if(result>15 && !self.v2){return 0;}return result;
+        if(self.eq(a,b,utf8("target"))){if(self.eq(c,d,utf8("offsetX"))){result=14;}if(self.eq(c,d,utf8("offsetY"))){result=15;}
+            if(self.eq(c,d,utf8("scale"))){result=27;}if(self.eq(c,d,utf8("rotate"))){result=28;}if(self.eq(c,d,utf8("opacity"))){result=29;}}
+        if(result>15 && !self.v2){return 0;}if(result>26 && !self.v3){return 0;}return result;
     }
     /// FS 0.2 short names used by style blocks, close to the CSS vocabulary.
     private fn short_property(borrow self,a:int,b:int):int{
@@ -365,11 +367,12 @@ public final class Program{
         if(self.eq(a,b,utf8("margin"))){return 20;}if(self.eq(a,b,utf8("grow"))){return 21;}
         if(self.eq(a,b,utf8("borderWidth"))){return 22;}if(self.eq(a,b,utf8("borderColor"))){return 23;}
         if(self.eq(a,b,utf8("lineHeight"))){return 24;}if(self.eq(a,b,utf8("justify"))){return 25;}if(self.eq(a,b,utf8("wrap"))){return 26;}
+        if(self.v3 && self.eq(a,b,utf8("scale"))){return 27;}if(self.v3 && self.eq(a,b,utf8("rotate"))){return 28;}
         return 0;
     }
     private fn property_type(borrow self,property:int):int{
         if(property==4){return 9;}if(property==5 || property==13 || property==25){return 7;}if(property==6){return 8;}
-        if(property==7 || property==8 || property==23){return 6;}if(property==10 || property==12 || property==21 || property==24){return 2;}
+        if(property==7 || property==8 || property==23){return 6;}if(property==10 || property==12 || property==21 || property==24 || property>=27){return 2;}
         if(property==26){return 1;}return 3;
     }
     /// Flow record (6 ints): name span, base name span (-1 without extends), resolved base index, reserved.
@@ -630,10 +633,10 @@ public final class Program{
            self.flows==null || self.bindings==null || self.outputs==null || self.pending==null || self.simples==null){self.fail(401,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
         self.next();
-        // Optional header `fluxstyle 0.2;` enables the 0.2 extensions; `fluxstyle 0.1;` is the default.
+        // Optional header `fluxstyle 0.2;`/`0.3;` enables the extensions; `fluxstyle 0.1;` is the default.
         if(self.word(utf8("fluxstyle"))){self.next();
-            if(self.token!=2 || self.literal_type!=2 || (self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
-            else{self.v2=self.literal==13107;self.next();self.expect(59);}}
+            if(self.token!=2 || self.literal_type!=2 || (self.literal!=19661 && self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
+            else{self.v2=self.literal!=6554;self.v3=self.literal==19661;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){
             if(self.word(utf8("flow"))){self.flow_declaration();}
             else if(self.word(utf8("bind"))){self.binding();}
@@ -834,7 +837,9 @@ public final class Program{
                     if(self.pending[32+property-1]!=0){self.fail(302,start,end);break;}self.pending[32+property-1]=i+1;
                     val value:int=self.evaluate_node(expression,input,0);
                     if(((property>=1 && property<=3) || property==9 || (property>=16 && property<=20) || property==22) && value<0){self.fail(404,start,end);}
-                    if(property==10 && (value<0 || value>65536)){self.fail(404,start,end);}
+                    if((property==10 || property==29) && (value<0 || value>65536)){self.fail(404,start,end);}
+                    if(property==27 && (value<0 || value>16*65536)){self.fail(404,start,end);}
+                    if(property==28 && (value< -3600*65536 || value>3600*65536)){self.fail(404,start,end);}
                     if((property==11 || property==24) && value<=0){self.fail(404,start,end);}
                     if(property==21 && value<0){self.fail(404,start,end);}
                     if(property==12 && (value<100*65536 || value>900*65536 || value%65536!=0)){self.fail(404,start,end);}
@@ -844,7 +849,7 @@ public final class Program{
                 chain|=produced;flow=self.base(flow);
             }
         }
-        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,26))){self.fail(204,0,0);}
+        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,29))){self.fail(204,0,0);}
         return self.diagnostic();
     }
 }

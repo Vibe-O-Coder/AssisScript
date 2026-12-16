@@ -99,7 +99,7 @@ class PageCompiler(unittest.TestCase):
     def test_import_paths_never_resolve_project_config_environment_or_aliases(self):
         for path in ['../secret.assis','std/../secret.assis','std\\page.assis','pkg:secret','/etc/passwd','C:/Windows/win.ini']:
             r=self.stream('import '+json.dumps(path)+';safe fn main():int{return 0;}')
-            self.assertNotEqual(r.returncode,0);self.assertEqual(r.stdout,b'');self.assertIn(b'somente std/page.assis',r.stderr)
+            self.assertNotEqual(r.returncode,0);self.assertEqual(r.stdout,b'');self.assertIn(b'somente o SDK embutido',r.stderr)
     def test_source_and_protocol_hostile_bounds(self):
         cases=[b'BAD!'+struct.pack('<II',1,0)+b'x',b'ASC1'+struct.pack('<II',65537,0),b'ASC1'+struct.pack('<II',1,2)+b'x',
             request(b'\0'),request(b'\xff'),request(b'fn main('),request(b'safe fn main():int{return '+b'('*600+b'0'+b')'*600+b';}')]

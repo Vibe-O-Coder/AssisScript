@@ -1,0 +1,22 @@
+# std/webpage — host do AssisWeb API v1
+
+Biblioteca opcional, namespace `webpage`. Roda uma página ASV3
+([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)) sobre um documento HTDL
+validado. Não é sandbox de processo; nunca executa código nativo da página.
+Depende de `pagevm` e `htdl`.
+
+| Método de `Page` | O que faz |
+|---|---|
+| `init(instance, origin)` | Abre a página vazia. |
+| `load(document, code, frames, fuel, calls)` | Copia uma projeção limitada do documento (tipo, hidden/disabled/checked, id, on:click) e enfileira o Load. 0 ok, -1 inválido, -4 memória, -9 fechada, -15 não é ASV3, -16 on:click sem handler. |
+| `click(index)` | Enfileira um clique: 0 ok, 1 fila cheia, 2 nó sem handler ou desabilitado. |
+| `tick(max_work)` / `settle(max_ticks)` | Roda a fila em fatias limitadas. |
+| `find(id)`, `kind`, `is_hidden`, `is_disabled`, `is_checked` | Leitura do estado projetado. |
+| `text_size(index)`, `text_byte(index, at)` | Texto definido pela página (-1 = original do documento). |
+| `state(key)` | Valor de estado para o FluxStyle. |
+| `console_count`, `console_level`, `console_size`, `console_byte` | Console da aba. |
+| `failure()`, `focused()`, `default_prevented()`, `close()` | Falha de contrato, foco e encerramento. |
+
+O documento do chamador só é lido durante `load`; toda mudança fica nas
+tabelas da própria `Page`. Recarregar aumenta a geração e invalida nós antigos.
+O teste de referência é `tests/test-assisweb.py`.

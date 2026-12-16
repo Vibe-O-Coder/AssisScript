@@ -164,7 +164,9 @@ logarítmica. Não é um buffer contíguo `Array<own T>`. `OwnedList` conserva s
 contrato anterior, inclusive o limite de 1024 nós.
 
 `struct` cria registros no heap. `value struct` e enums sem campos own são
-Copy inline. Enums com payload own são Move. `match` exige todas as variantes;
+Copy inline. Um `value struct` pode ter métodos com `self` ou `borrow self`;
+`mut self` é recusado porque o valor é copiado. Esses métodos são chamadas
+diretas. Enums com payload own são Move. `match` exige todas as variantes;
 `match(move(valor))` transfere payloads.
 
 `pure fn` não permite IO nem recursos; `safe fn` usa contratos verificados.

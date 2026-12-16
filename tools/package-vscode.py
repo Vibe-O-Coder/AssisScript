@@ -63,9 +63,12 @@ with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
         info.external_attr = 0o100755 << 16
         info.compress_type = zipfile.ZIP_DEFLATED
         archive.writestr(info, source.read_bytes())
-    for file in sorted((root / "stdlib").glob("*")):
-        if file.is_file():
-            archive.write(file, "extension/stdlib/" + file.name)
+    # Recursive: AssisWeb API v1 keeps its modules in stdlib/web/*.assis,
+    # imported as "std/web/<name>.assis" by stdlib/web.assis.
+    stdlib = root / "stdlib"
+    for file in sorted(stdlib.rglob("*")):
+        if package_file(file, stdlib):
+            archive.write(file, "extension/stdlib/" + file.relative_to(stdlib).as_posix())
     docs = root / "docs"
     for file in sorted(docs.rglob("*")):
         if package_file(file, docs):
