@@ -76,6 +76,46 @@ public final class Buffer {
     fn push_u32_le(borrow mut self, value: int): void { for (k in 0..4) { self.push(byte((value >> (8 * k)) & 255)); } }
     fn push_u64_le(borrow mut self, value: u64): void { for (k in 0..8) { self.push(byte(int((value >> u64(8 * k)) & u64(255)))); } }
 
+    /// Inteiro em decimal ASCII (`-42`, `0`, `-9223372036854775808`), sem
+    /// texto intermediário: serve para cabeçalhos como o do PPM (`P6\n640 480\n`).
+    fn append_int(borrow mut self, value: int): void {
+        if (value < 0) { self.push('-'); self.append_uint(u64(0) - u64(value)); return; }
+        self.append_uint(u64(value));
+    }
+    /// Inteiro sem sinal em decimal ASCII.
+    fn append_uint(borrow mut self, value: u64): void {
+        let divisor: u64 = u64(1);
+        while (value / divisor >= u64(10)) { divisor = divisor * u64(10); }
+        while (divisor > u64(0)) {
+            self.push(byte(48 + int((value / divisor) % u64(10))));
+            divisor = divisor / u64(10);
+        }
+    }
+    /// Inteiro com pelo menos `width` bytes, completado à esquerda com `fill`;
+    /// com `'0'` o sinal vem antes dos zeros (`-0042`), como fmt::append_padded.
+    fn append_padded(borrow mut self, value: int, width: int, fill: byte): void {
+        let magnitude: u64 = if (value < 0) u64(0) - u64(value) else u64(value);
+        let digits = 1;
+        let rest = magnitude;
+        while (rest >= u64(10)) { rest = rest / u64(10); digits++; }
+        let size = if (value < 0) digits + 1 else digits;
+        if (value < 0 && fill == '0') { self.push('-'); }
+        for (k in size..width) { self.push(fill); }
+        if (value < 0 && fill != '0') { self.push('-'); }
+        self.append_uint(magnitude);
+    }
+    /// `value` em hexadecimal minúsculo com pelo menos `digits` dígitos (`ff`, `00ff`).
+    fn append_hex(borrow mut self, value: u64, digits: int): void {
+        let count = 1;
+        let rest = value >> u64(4);
+        while (rest != u64(0)) { rest = rest >> u64(4); count++; }
+        if (digits > count) { count = digits; }
+        for (k in 0..count) {
+            let nibble = int((value >> u64(4 * (count - 1 - k))) & u64(15));
+            self.push(byte(if (nibble < 10) 48 + nibble else 87 + nibble));
+        }
+    }
+
     /// Visão emprestada de todos os bytes; vale até a próxima alteração.
     fn as_slice(borrow self): borrow(self) slice<byte> { return slice_of(self.data, 0, self.count); }
     /// Visão de [start, start + count).

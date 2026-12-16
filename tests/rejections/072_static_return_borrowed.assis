@@ -1,0 +1,2 @@
+fn eco(borrow s: slice<byte>): borrow(static) slice<byte> { return s; }
+fn main() { print(eco("x")); }

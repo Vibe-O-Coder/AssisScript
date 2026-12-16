@@ -106,6 +106,8 @@ static void apply_implicit_modes(Function *f){
         Var *v=f->params.v[i];if(v->implicit_mode!=-1||!readability_resource(v->ty))continue;
         v->ownership=modes[i]?modes[i]:2;v->implicit_mode=v->ownership;
     }
+    /* pure fn reads its slices: an unmarked slice parameter is a shared borrow. */
+    if(f->pure)for(int i=0;i<n;i++){Var *v=f->params.v[i];if(v->implicit_mode==-1&&slice_type(v->ty)){v->ownership=2;v->implicit_mode=2;}}
     if(managed&&!f->result_mode&&readability_resource(f->result)){
         int from=returns_other?-2:returns_from==-3?-2:returns_from;
         int mode=from==-1?f->receiver_mode:from>=0?((Var*)f->params.v[from])->ownership:0;

@@ -6,6 +6,17 @@
       "include": "#comments"
     },
     {
+      "name": "string.quoted.double.bytes.assis",
+      "begin": "\\bb\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.assis",
+          "match": "\\\\(?:[nrt0\"\\\\$]|x[0-9a-fA-F]{2})"
+        }
+      ]
+    },
+    {
       "name": "string.quoted.double.assis",
       "begin": "\"",
       "end": "\"",

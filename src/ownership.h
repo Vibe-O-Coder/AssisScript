@@ -41,10 +41,23 @@ static Var *memory_place(Node *n){
 static Var *managed_origin(Node *n){
     if(n&&n->kind==N_BUILTIN&&n->op==T_UTF8)return n->place;
     if(!n)return NULL;Var *v=memory_place(n);if(v)return v;
-    if(n->kind==N_CALL){TypeRef *r=call_contract(n);return r->result_mode>=2?managed_origin(r->result_from==-1?(r->closure?n->a:n->a->a):n->items.v[r->result_from]):NULL;}
+    if(n->kind==N_CALL){TypeRef *r=call_contract(n);
+        /* borrow(static) results borrow the program image, like utf8("..."). */
+        if(r->result_mode>=2&&r->result_from==ORIGIN_STATIC){if(!n->place){n->place=mem(sizeof(*n->place));n->place->t=n->t;n->place->ty=n->ty;n->place->ownership=2;n->place->static_text=true;}return n->place;}
+        return r->result_mode>=2?managed_origin(r->result_from==-1?(r->closure?n->a:n->a->a):n->items.v[r->result_from]):NULL;}
     if(n->kind==N_NEW||n->kind==N_ARRAY)return NULL;
     v=managed_origin(n->a);if(v)return v;v=managed_origin(n->b);if(v)return v;
     for(int i=0;i<n->items.n;i++){v=managed_origin(n->items.v[i]);if(v)return v;}return NULL;
+}
+/* Text whose bytes live in the program image for its whole run. */
+static bool static_text(Node *n){
+    if(!n)return false;
+    if(n->kind==N_STR)return true;
+    if(n->kind==N_NAME&&n->var&&n->var->literal)return true;
+    if(n->kind==N_BUILTIN&&n->op==T_UTF8)return n->items.n==1&&((Node*)n->items.v[0])->kind==N_STR;
+    if(n->kind==N_CALL){TypeRef *r=call_contract(n);return r->result_mode==2&&r->result_from==ORIGIN_STATIC;}
+    if(n->kind==N_COND)return static_text(n->b)&&static_text(n->c);
+    return false;
 }
 static void collect_places(Node *n){
     if(!n)return;collect_places(n->a);collect_places(n->b);collect_places(n->c);collect_places(n->step);
@@ -336,6 +349,9 @@ static int memory_stmt(Node *n){
             Node *m=node(N_BUILTIN,n->a->t);m->op=T_MOVE;push(&m->items,n->a);m->ty=n->a->ty;n->a=m;
         }
         if(n->a&&checking->result_mode==1)memory_take(n->a);
+        else if(n->a&&checking->result_mode>=2&&checking->result_from==ORIGIN_STATIC){
+            memory_expr(n->a);if(!static_text(n->a))error(n->t,"retorno borrow(static) exige texto literal, utf8(\"...\"), b\"...\" ou outra função borrow(static)");
+        }
         else if(n->a&&checking->result_mode>=2){
             Var *v=borrow_reference(n->a,checking->result_mode);loans_end(0);Var *expected=checking->result_from==-1?checking->receiver:checking->params.v[checking->result_from];
             if(!v||memory_root(v)!=expected)error(n->t,"retorno borrow deve derivar do parâmetro declarado; referência local não pode escapar");
