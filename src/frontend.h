@@ -1506,7 +1506,7 @@ static int check_statement(Node *n,bool scoped){
         }
         Type value=inferred&&n->a->kind!=N_ARRAY?n->decl:expected_expr(n->decl,n->a);require_assign(n->decl,value,n->t);
         bool inferred_ownership=false;
-        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||(slice_type(n->decl)&&n->immutable))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
+        if((n->inferred_type||string_type(n->decl)||owned_array_type(n->decl)||trait_class(n->decl)||(slice_type(n->decl)&&n->immutable))&&!n->ownership&&n->op!=T_CONST&&(pointer_like(n->decl)||slice_type(n->decl))){
             /* `let xs = [1, 2]` owns a new allocation, an own result or a move;
              * `let r = dono` borrows it (shared). */
             Node *init=n->a;
