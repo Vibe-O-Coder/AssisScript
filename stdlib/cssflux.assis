@@ -1,0 +1,676 @@
+namespace cssflux;
+
+// Converts a practical subset of CSS into FluxStyle 0.3 values. CSS has a
+// cascade and FS has none: each FS property of a node must have exactly one
+// producer. This module therefore only parses rules, selectors and
+// declarations; the HTML importer (std/htmlstatic.assis) matches the
+// selectors against its own tree, resolves specificity, order, !important
+// and inheritance there, and then writes one `style` block per distinct
+// result with `Output`.
+
+/// Cascade slots: 1..29 are FS 0.3 output properties (same numbers as
+/// fluxstyle::Style); 40..44 are CSS inputs that the importer composes after
+/// the cascade (display, flex-direction, gap, grid columns, display:none).
+public pure fn slot_count():int{return 48;}
+public pure fn display_slot():int{return 40;}
+public pure fn direction_slot():int{return 41;}
+public pure fn gap_slot():int{return 42;}
+public pure fn columns_slot():int{return 43;}
+/// Properties that CSS inherits and the importer copies to descendants.
+public pure fn inherited(slot:int):bool{return slot==8 || slot==11 || slot==12 || slot==13 || slot==24;}
+/// Q16.16 scale used by FluxStyle numbers and lengths.
+pure fn one():int{return 65536;}
+pure fn limit_px():int{return 30000*65536;}
+
+pure fn lower(c:int):int{if(c>=65 && c<=90){return c+32;}return c;}
+pure fn space(c:int):bool{return c==32 || c==9 || c==10 || c==13 || c==12;}
+pure fn digit(c:int):bool{return c>=48 && c<=57;}
+pure fn ident_char(c:int):bool{
+    return (c>=65 && c<=90) || (c>=97 && c<=122) || digit(c) || c==45 || c==95 || c>=128;
+}
+pure fn hex(c:int):int{
+    if(digit(c)){return c-48;}if(c>=65 && c<=70){return c-55;}if(c>=97 && c<=102){return c-87;}return -1;
+}
+/// Case-insensitive comparison of s[a..b) with an ASCII lowercase word.
+safe fn same(borrow s:slice<byte>,a:int,b:int,borrow word:slice<byte>):bool{
+    if(a<0 || b>len(s) || b-a!=len(word)){return false;}
+    for(let i:int=0;i<len(word);i++){if(lower(int(s[a+i]))!=int(word[i])){return false;}}
+    return true;
+}
+/// 1-based position of s[a..b) in a space-separated lowercase list, 0 when absent.
+safe fn listed(borrow s:slice<byte>,a:int,b:int,borrow names:slice<byte>):int{
+    let at:int=0;let index:int=1;
+    while(at<len(names)){
+        let stop:int=at;while(stop<len(names) && names[stop]!=32){stop++;}
+        if(stop-at==b-a){
+            let equal:bool=true;
+            for(let i:int=0;i<b-a;i++){if(lower(int(s[a+i]))!=int(names[at+i])){equal=false;break;}}
+            if(equal){return index;}
+        }
+        at=stop+1;index++;
+    }
+    return 0;
+}
+
+/// Unsigned decimal at s[a..b) as Q16.16 (sign handled by callers), or -1.
+safe fn decimal(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a;let whole:int=0;let digits:int=0;
+    while(i<b && digit(int(s[i]))){if(whole>1000000){return -1;}whole=whole*10+int(s[i])-48;i++;digits++;}
+    let fraction:int=0;let scale:int=1;
+    if(i<b && s[i]==46){i++;val first:int=i;
+        while(i<b && digit(int(s[i]))){if(scale<1000000){fraction=fraction*10+int(s[i])-48;scale*=10;}i++;}
+        digits+=i-first;if(i==first){return -1;}}
+    if(digits==0 || i!=b){return -1;}
+    return whole*65536+(fraction*65536+scale/2)/scale;
+}
+/// Number with an optional unit: returns the Q16.16 magnitude, sets nothing on failure (-1).
+/// unit_start receives where the unit begins through the return of unit_at.
+safe fn number_end(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a;if(i<b && (s[i]==43 || s[i]==45)){i++;}
+    while(i<b && (digit(int(s[i])) || s[i]==46)){i++;}
+    return i;
+}
+
+/// Length in Q16.16 pixels, or the sentinel -2^62 when the token is not a
+/// supported length. Accepts px, em/rem (16px), pt (4/3 px) and a bare 0.
+public safe fn length(borrow s:slice<byte>,a:int,b:int):int{
+    val bad:int= -4611686018427387904;
+    if(a>=b){return bad;}
+    let negative:bool=false;let i:int=a;
+    if(s[i]==45){negative=true;i++;}else if(s[i]==43){i++;}
+    val stop:int=number_end(s,i,b);
+    val magnitude:int=decimal(s,i,stop);if(magnitude<0){return bad;}
+    let value:int=magnitude;
+    if(stop==b){if(magnitude!=0){return bad;}}
+    else if(same(s,stop,b,utf8("px"))){}
+    else if(same(s,stop,b,utf8("em")) || same(s,stop,b,utf8("rem"))){value=magnitude*16;}
+    else if(same(s,stop,b,utf8("pt"))){value=(magnitude*4+1)/3;}
+    else{return bad;}
+    if(value>limit_px()){return bad;}
+    if(negative){value= -value;}
+    return value;
+}
+public pure fn is_length(value:int):bool{return value!= -4611686018427387904;}
+/// Unitless number in Q16.16 or -2^62.
+safe fn plain_number(borrow s:slice<byte>,a:int,b:int):int{
+    val bad:int= -4611686018427387904;
+    if(a>=b){return bad;}
+    let negative:bool=false;let i:int=a;if(s[i]==45){negative=true;i++;}else if(s[i]==43){i++;}
+    val value:int=decimal(s,i,b);if(value<0 || value>limit_px()){return bad;}
+    if(negative){return -value;}return value;
+}
+safe fn byte_value(borrow s:slice<byte>,a:int,b:int):int{
+    // 0..255 integer, or a percentage of 255.
+    if(a<b && s[b-1]==37){val p:int=decimal(s,a,b-1);if(p<0 || p>100*65536){return -1;}return (p*255+50*65536)/(100*65536);}
+    val v:int=decimal(s,a,b);if(v<0 || v>255*65536){return -1;}return (v+32768)/65536;
+}
+safe fn alpha_value(borrow s:slice<byte>,a:int,b:int):int{
+    if(a<b && s[b-1]==37){val p:int=decimal(s,a,b-1);if(p<0 || p>100*65536){return -1;}return (p*255+50*65536)/(100*65536);}
+    val v:int=decimal(s,a,b);if(v<0 || v>65536){return -1;}return (v*255+32768)/65536;
+}
+/// Color as 0xRRGGBBAA, or -1. #rgb/#rgba/#rrggbb/#rrggbbaa, rgb()/rgba()
+/// with commas or spaces, and the CSS basic named colors plus transparent.
+public safe fn color(borrow s:slice<byte>,a:int,b:int):int{
+    if(a>=b){return -1;}
+    if(s[a]==35){
+        val n:int=b-a-1;let v:int=0;
+        for(let i:int=a+1;i<b;i++){val h:int=hex(int(s[i]));if(h<0){return -1;}v=v*16+h;}
+        if(n==3){return (((v>>8)&15)*17<<24)+(((v>>4)&15)*17<<16)+((v&15)*17<<8)+255;}
+        if(n==4){return (((v>>12)&15)*17<<24)+(((v>>8)&15)*17<<16)+(((v>>4)&15)*17<<8)+(v&15)*17;}
+        if(n==6){return v*256+255;}
+        if(n==8){return v;}
+        return -1;
+    }
+    if((same(s,a,a+4,utf8("rgb(")) || same(s,a,a+5,utf8("rgba("))) && s[b-1]==41){
+        let i:int=a+4;if(s[a+3]==97 || s[a+3]==65){i=a+5;}
+        let parts:int=0;let channel:int=0;let result:int=0;let alpha:int=255;
+        while(i<b-1){
+            while(i<b-1 && (space(int(s[i])) || s[i]==44 || s[i]==47)){i++;}
+            if(i>=b-1){break;}
+            val start:int=i;while(i<b-1 && !space(int(s[i])) && s[i]!=44 && s[i]!=47){i++;}
+            if(parts<3){channel=byte_value(s,start,i);if(channel<0){return -1;}result=result*256+channel;}
+            else if(parts==3){alpha=alpha_value(s,start,i);if(alpha<0){return -1;}}
+            else{return -1;}
+            parts++;
+        }
+        if(parts<3){return -1;}
+        return result*256+alpha;
+    }
+    val n:int=listed(s,a,b,utf8("black white red green blue yellow gray grey silver maroon purple fuchsia lime olive navy teal aqua orange transparent cyan magenta pink brown gold indigo violet darkgray lightgray darkgrey lightgrey whitesmoke"));
+    if(n==0){return -1;}
+    if(n==1){return 255;}if(n==2){return 4294967295;}if(n==3){return 4278190335;}if(n==4){return 8388863;}
+    if(n==5){return 65535;}if(n==6){return 4294902015;}if(n==7 || n==8){return 2155905279;}if(n==9){return 3233857791;}
+    if(n==10){return 2147483903;}if(n==11){return 2147516671;}if(n==12){return 4278255615;}if(n==13){return 16711935;}
+    if(n==14){return 2155872511;}if(n==15){return 33023;}if(n==16){return 8421631;}if(n==17){return 16777215;}
+    if(n==18){return 4289003775;}if(n==19){return 0;}if(n==20){return 16777215;}if(n==21){return 4278255615;}
+    if(n==22){return 4290825215;}if(n==23){return 2771462655;}if(n==24){return 4292280575;}if(n==25){return 1258324735;}
+    if(n==26){return 4001558271;}if(n==27 || n==29){return 2846468607;}if(n==28 || n==30){return 3553874943;}
+    return 4126537215;
+}
+
+/// Parsed rules. Comma-separated selectors become separate rules that share
+/// one declaration range. Inline `style` attributes become rules that match a
+/// single importer node and outrank every selector.
+public final class Sheet{
+    private own chars:*byte;private let text_used:int;private let text_size:int;
+    private own rules:*int;private let rule_total:int;private let rule_limit:int;
+    private own simples:*int;private let simple_total:int;private let simple_limit:int;
+    private own decls:*int;private let decl_total:int;private let decl_limit:int;
+    private let order:int;private let skipped_rules:int;private let skipped_decls:int;private let full:bool;
+
+    fn init(borrow mut self,max_rules:int,max_text:int):void{
+        if(max_rules<1 || max_rules>65536 || max_text<1 || max_text>4194304){return;}
+        self.rule_limit=max_rules;self.simple_limit=max_rules*8;self.decl_limit=max_rules*8;self.text_size=max_text;
+        self.chars=try_alloc<byte>(max_text);self.rules=try_alloc<int>(max_rules*8);
+        self.simples=try_alloc<int>(self.simple_limit*5);self.decls=try_alloc<int>(self.decl_limit*3);
+    }
+    fn is_ready(borrow self):bool{
+        return self.chars!=null && self.rules!=null && self.simples!=null && self.decls!=null;
+    }
+    /// True when a limit stopped the sheet from taking every rule.
+    fn truncated(borrow self):bool{return self.full;}
+    fn rule_count(borrow self):int{return self.rule_total;}
+    /// Rules and at-rules left out (unsupported selector, @media, limits).
+    fn dropped_rules(borrow self):int{return self.skipped_rules;}
+    /// Declarations without an FS equivalent (unsupported property or value).
+    fn dropped_declarations(borrow self):int{return self.skipped_decls;}
+    /// Rule record (8 ints): simple start/end, specificity, order, declaration start/end, inline node (-1).
+    fn simple_start(borrow self,rule:int):int{return self.rules[rule*8];}
+    fn simple_end(borrow self,rule:int):int{return self.rules[rule*8+1];}
+    /// Priority without !important: specificity (inline 2^24) shifted over the source order.
+    fn priority(borrow self,rule:int):int{return (self.rules[rule*8+2]<<20)+self.rules[rule*8+3];}
+    fn declaration_start(borrow self,rule:int):int{return self.rules[rule*8+4];}
+    fn declaration_end(borrow self,rule:int):int{return self.rules[rule*8+5];}
+    fn inline_node(borrow self,rule:int):int{return self.rules[rule*8+6];}
+    /// Simple record (5 ints): kind, a, b, c, d. Kinds: 1 type, 2 class, 3 id,
+    /// 4 attribute present, 5 attribute equals, 6 :first-child, 7 :last-child,
+    /// 8 :not (a = inner record count), 9 universal, 10 attribute word (~=),
+    /// 20 descendant combinator, 21 child combinator. Spans index text_byte.
+    fn simple_kind(borrow self,index:int):int{return self.simples[index*5];}
+    fn simple_a(borrow self,index:int):int{return self.simples[index*5+1];}
+    fn simple_b(borrow self,index:int):int{return self.simples[index*5+2];}
+    fn simple_c(borrow self,index:int):int{return self.simples[index*5+3];}
+    fn simple_d(borrow self,index:int):int{return self.simples[index*5+4];}
+    fn text_byte(borrow self,index:int):byte{return self.chars[index];}
+    fn declaration_slot(borrow self,index:int):int{return self.decls[index*3];}
+    fn declaration_value(borrow self,index:int):int{return self.decls[index*3+1];}
+    fn declaration_important(borrow self,index:int):bool{return self.decls[index*3+2]!=0;}
+
+    /// Adds a style sheet. Returns false only when the sheet was not allocated.
+    fn add(borrow mut self,borrow css:slice<byte>):bool{
+        if(!self.is_ready()){return false;}
+        own clean:*byte=try_alloc<byte>(len(css)+1);if(clean==null){self.full=true;return false;}
+        val n:int=strip_comments(css,slice_of(clean,0,len(css)+1));
+        borrow s:slice<byte>=slice_of(clean,0,n);
+        let i:int=0;
+        while(i<n){
+            while(i<n && space(int(s[i]))){i++;}
+            if(i>=n){break;}
+            if(s[i]==125 || s[i]==59){i++;continue;}
+            if(s[i]==64){
+                // At-rules (@media, @font-face, @keyframes, @import...) are left out.
+                val stop:int=scan(s,i,n,true);
+                if(stop<n && s[stop]==123){i=block_end(s,stop,n);}else{i=stop+1;}
+                self.skipped_rules++;continue;
+            }
+            val open:int=scan(s,i,n,false);
+            if(open>=n){self.skipped_rules++;break;}
+            val close:int=block_end(s,open,n);
+            val first:int=self.decl_total;
+            self.declarations(s,open+1,close-1);
+            val last:int=self.decl_total;
+            // Split the prelude on top-level commas.
+            let at:int=i;
+            while(at<open){
+                let stop:int=at;let depth:int=0;
+                while(stop<open){val c:int=int(s[stop]);
+                    if(c==40 || c==91){depth++;}else if((c==41 || c==93) && depth>0){depth--;}
+                    else if(c==44 && depth==0){break;}
+                    stop++;}
+                self.selector(s,at,stop,first,last);
+                at=stop+1;
+            }
+            i=close;
+        }
+        return true;
+    }
+    /// Adds an inline style attribute for importer node `node`.
+    fn add_inline(borrow mut self,borrow css:slice<byte>,node:int):bool{
+        if(!self.is_ready()){return false;}
+        own clean:*byte=try_alloc<byte>(len(css)+1);if(clean==null){self.full=true;return false;}
+        val n:int=strip_comments(css,slice_of(clean,0,len(css)+1));
+        borrow s:slice<byte>=slice_of(clean,0,n);
+        val first:int=self.decl_total;self.declarations(s,0,n);val last:int=self.decl_total;
+        if(first==last){return true;}
+        if(self.rule_total==self.rule_limit){self.full=true;self.skipped_rules++;return true;}
+        val r:int=self.rule_total*8;
+        self.rules[r]=self.simple_total;self.rules[r+1]=self.simple_total;self.rules[r+2]=16777216;self.rules[r+3]=self.order;
+        self.rules[r+4]=first;self.rules[r+5]=last;self.rules[r+6]=node;self.rules[r+7]=0;
+        self.order++;self.rule_total++;return true;
+    }
+
+    private fn store(borrow mut self,borrow s:slice<byte>,a:int,b:int,fold:bool):int{
+        if(b-a>self.text_size-self.text_used){self.full=true;return -1;}
+        val start:int=self.text_used;
+        for(let i:int=a;i<b;i++){let c:int=int(s[i]);if(fold){c=lower(c);}self.chars[self.text_used]=byte(c);self.text_used++;}
+        return start;
+    }
+    private fn push(borrow mut self,kind:int,a:int,b:int,c:int,d:int):bool{
+        if(self.simple_total==self.simple_limit){self.full=true;return false;}
+        val p:int=self.simple_total*5;self.simples[p]=kind;self.simples[p+1]=a;self.simples[p+2]=b;
+        self.simples[p+3]=c;self.simples[p+4]=d;self.simple_total++;return true;
+    }
+    /// Compiles s[a..b) into simple records. Unsupported syntax drops the rule.
+    private fn selector(borrow mut self,borrow s:slice<byte>,a:int,b:int,first:int,last:int):void{
+        let i:int=a;let end:int=b;
+        while(i<end && space(int(s[i]))){i++;}while(end>i && space(int(s[end-1]))){end--;}
+        val mark:int=self.simple_total;val text_mark:int=self.text_used;
+        if(i==end || first==last){self.skipped_rules++;return;}
+        let specificity:int=0;let compounds:int=0;
+        while(i<end){
+            val result:int=self.compound(s,i,end,false);
+            if(result<0){self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+            specificity+=self.weight;i=result;compounds++;
+            if(i>=end){break;}
+            let spaced:bool=false;while(i<end && space(int(s[i]))){i++;spaced=true;}
+            if(i<end && s[i]==62){i++;while(i<end && space(int(s[i]))){i++;}if(!self.push(21,0,0,0,0)){break;}}
+            else if(i<end && (s[i]==43 || s[i]==126)){self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+            else if(spaced){if(!self.push(20,0,0,0,0)){break;}}
+            else{self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+            if(compounds>=16){self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+        }
+        if(self.full || self.rule_total==self.rule_limit){self.full=true;self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+        val r:int=self.rule_total*8;
+        if(specificity>16777215){specificity=16777215;}
+        self.rules[r]=mark;self.rules[r+1]=self.simple_total;self.rules[r+2]=specificity;self.rules[r+3]=self.order;
+        self.rules[r+4]=first;self.rules[r+5]=last;self.rules[r+6]= -1;self.rules[r+7]=0;
+        self.order++;self.rule_total++;
+    }
+    private let weight:int;
+    /// One compound selector starting at i; returns its end or -1. Sets weight
+    /// to its specificity (ids 65536, classes/attributes/pseudo-classes 256, types 1).
+    private fn compound(borrow mut self,borrow s:slice<byte>,start:int,end:int,negated:bool):int{
+        let i:int=start;let weight:int=0;let any:bool=false;
+        if(i<end && s[i]==42){i++;if(!self.push(9,0,0,0,0)){return -1;}any=true;}
+        else if(i<end && ident_char(int(s[i])) && !digit(int(s[i])) && s[i]!=45){
+            val a:int=i;while(i<end && ident_char(int(s[i]))){i++;}
+            val t:int=self.store(s,a,i,true);if(t<0 || !self.push(1,t,t+i-a,0,0)){return -1;}weight+=1;any=true;
+        }
+        while(i<end){
+            val c:int=int(s[i]);
+            if(c==46 || c==35){
+                i++;val a:int=i;while(i<end && ident_char(int(s[i]))){i++;}
+                if(i==a){return -1;}
+                val t:int=self.store(s,a,i,false);let kind:int=2;let w:int=256;if(c==35){kind=3;w=65536;}
+                if(t<0 || !self.push(kind,t,t+i-a,0,0)){return -1;}weight+=w;
+            }else if(c==91){
+                i++;while(i<end && space(int(s[i]))){i++;}
+                val a:int=i;while(i<end && ident_char(int(s[i]))){i++;}
+                if(i==a){return -1;}val name_end:int=i;
+                while(i<end && space(int(s[i]))){i++;}
+                if(i<end && s[i]==93){val t:int=self.store(s,a,name_end,true);if(t<0 || !self.push(4,t,t+name_end-a,0,0)){return -1;}i++;}
+                else{
+                    let kind:int=5;if(i<end && s[i]==126){kind=10;i++;}
+                    if(i>=end || s[i]!=61){return -1;}i++;while(i<end && space(int(s[i]))){i++;}
+                    let v:int=i;let stop:int=i;
+                    if(i<end && (s[i]==34 || s[i]==39)){val q:byte=s[i];i++;v=i;while(i<end && s[i]!=q){i++;}if(i>=end){return -1;}stop=i;i++;}
+                    else{while(i<end && ident_char(int(s[i]))){i++;}stop=i;if(stop==v){return -1;}}
+                    while(i<end && space(int(s[i]))){i++;}
+                    if(i<end && (s[i]==105 || s[i]==73 || s[i]==115 || s[i]==83)){return -1;}
+                    if(i>=end || s[i]!=93){return -1;}i++;
+                    val t:int=self.store(s,a,name_end,true);val u:int=self.store(s,v,stop,false);
+                    if(t<0 || u<0 || !self.push(kind,t,t+name_end-a,u,u+stop-v)){return -1;}
+                }
+                weight+=256;
+            }else if(c==58){
+                i++;if(i<end && s[i]==58){return -1;}
+                val a:int=i;while(i<end && ident_char(int(s[i]))){i++;}
+                if(same(s,a,i,utf8("first-child"))){if(!self.push(6,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("last-child"))){if(!self.push(7,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("not")) && !negated && i<end && s[i]==40){
+                    i++;val record:int=self.simple_total;if(!self.push(8,0,0,0,0)){return -1;}
+                    while(i<end && space(int(s[i]))){i++;}
+                    val inner:int=self.compound(s,i,end,true);if(inner<0){return -1;}
+                    i=inner;while(i<end && space(int(s[i]))){i++;}
+                    if(i>=end || s[i]!=41){return -1;}i++;
+                    self.simples[record*5+1]=self.simple_total-record-1;weight+=self.weight;
+                }else{return -1;}
+            }else{break;}
+            any=true;
+        }
+        if(!any){return -1;}
+        self.weight=weight;return i;
+    }
+    private fn emit(borrow mut self,slot:int,value:int,important:bool):void{
+        if(self.decl_total==self.decl_limit){self.full=true;return;}
+        val p:int=self.decl_total*3;self.decls[p]=slot;self.decls[p+1]=value;self.decls[p+2]=0;if(important){self.decls[p+2]=1;}
+        self.decl_total++;
+    }
+    /// Parses `name: value [!important]; ...` in s[a..b).
+    private fn declarations(borrow mut self,borrow s:slice<byte>,a:int,b:int):void{
+        let i:int=a;
+        while(i<b){
+            while(i<b && (space(int(s[i])) || s[i]==59)){i++;}
+            if(i>=b){break;}
+            // Each declaration ends at a top-level ';'. A nested block is skipped.
+            let stop:int=i;let depth:int=0;let nested:bool=false;
+            while(stop<b){val c:int=int(s[stop]);
+                if(c==34 || c==39){stop=quoted_end(s,stop,b);continue;}
+                if(c==40){depth++;}else if(c==41 && depth>0){depth--;}
+                else if(c==123 && depth==0){nested=true;stop=block_end(s,stop,b);break;}
+                else if(c==59 && depth==0){break;}
+                stop++;}
+            if(nested){self.skipped_decls++;i=stop;continue;}
+            let colon:int=i;while(colon<stop && s[colon]!=58){colon++;}
+            if(colon==stop){self.skipped_decls++;i=stop+1;continue;}
+            let name_end:int=colon;while(name_end>i && space(int(s[name_end-1]))){name_end--;}
+            let v:int=colon+1;while(v<stop && space(int(s[v]))){v++;}
+            let ve:int=stop;while(ve>v && space(int(s[ve-1]))){ve--;}
+            let important:bool=false;
+            let bang:int=ve-1;while(bang>v && s[bang]!=33){bang--;}
+            if(bang>=v && s[bang]==33){
+                let word:int=bang+1;while(word<ve && space(int(s[word]))){word++;}
+                if(same(s,word,ve,utf8("important"))){important=true;ve=bang;while(ve>v && space(int(s[ve-1]))){ve--;}}
+            }
+            if(!self.property(s,i,name_end,v,ve,important)){self.skipped_decls++;}
+            i=stop+1;
+        }
+    }
+    /// Maps one CSS declaration to cascade slots. Returns false when nothing maps.
+    private fn property(borrow mut self,borrow s:slice<byte>,a:int,b:int,v:int,ve:int,important:bool):bool{
+        if(v>=ve){return false;}
+        if(listed(s,v,ve,utf8("inherit initial unset revert revert-layer"))!=0){return false;}
+        val p:int=listed(s,a,b,utf8("width height min-width max-width min-height max-height padding margin background-color background color opacity border-radius border border-width border-color font-size font-weight text-align line-height display flex-direction gap row-gap column-gap flex-wrap justify-content align-items flex-grow flex overflow transform grid-template-columns font"));
+        if(p==0){return false;}
+        val first_end:int=token_end(s,v,ve);
+        if(p<=6){
+            if(same(s,v,ve,utf8("auto")) || same(s,v,ve,utf8("none"))){return false;}
+            val n:int=length(s,v,ve);if(!is_length(n) || n<0){return false;}
+            let slot:int=1;if(p==2){slot=2;}if(p==3){slot=16;}if(p==4){slot=17;}if(p==5){slot=18;}if(p==6){slot=19;}
+            self.emit(slot,n,important);return true;
+        }
+        if(p==7 || p==8){
+            // FS has one padding/margin value: the first CSS value (the top side).
+            val n:int=length(s,v,first_end);if(!is_length(n) || n<0){return false;}
+            let slot:int=3;if(p==8){slot=20;}self.emit(slot,n,important);return true;
+        }
+        if(p==9 || p==10 || p==11){
+            let c:int= -1;
+            if(p==10){
+                // background shorthand: the first token that is a color.
+                let t:int=v;while(t<ve && c<0){val e:int=token_end(s,t,ve);c=color(s,t,e);t=e;while(t<ve && space(int(s[t]))){t++;}}
+                if(c<0 && same(s,v,ve,utf8("none"))){c=0;}
+            }else{c=color(s,v,ve);}
+            if(c<0){return false;}let slot:int=7;if(p==11){slot=8;}self.emit(slot,c,important);return true;
+        }
+        if(p==12){
+            let n:int=plain_number(s,v,ve);
+            if(!is_length(n) && ve>v && s[ve-1]==37){n=plain_number(s,v,ve-1);if(is_length(n)){n=n/100;}}
+            if(!is_length(n)){return false;}if(n<0){n=0;}if(n>65536){n=65536;}self.emit(10,n,important);return true;
+        }
+        if(p==13){val n:int=length(s,v,first_end);if(!is_length(n) || n<0){return false;}self.emit(9,n,important);return true;}
+        if(p==14 || p==15 || p==16){
+            let any:bool=false;let t:int=v;
+            while(t<ve){val e:int=token_end(s,t,ve);
+                if(p!=16){val n:int=length(s,t,e);if(is_length(n) && n>=0){self.emit(22,n,important);any=true;}
+                    else if(p==14 && (same(s,t,e,utf8("none")) || same(s,t,e,utf8("hidden")))){self.emit(22,0,important);any=true;}
+                    else if(same(s,t,e,utf8("thin"))){self.emit(22,65536,important);any=true;}
+                    else if(same(s,t,e,utf8("medium"))){self.emit(22,3*65536,important);any=true;}
+                    else if(same(s,t,e,utf8("thick"))){self.emit(22,5*65536,important);any=true;}}
+                if(p!=15){val c:int=color(s,t,e);if(c>=0){self.emit(23,c,important);any=true;}}
+                if(p!=14){break;}
+                t=e;while(t<ve && space(int(s[t]))){t++;}}
+            return any;
+        }
+        if(p==17){
+            let n:int=length(s,v,ve);
+            if(!is_length(n)){val k:int=listed(s,v,ve,utf8("xx-small x-small small medium large x-large xx-large"));
+                if(k==0){return false;}n=(9+k*2)*65536;if(k==4){n=16*65536;}if(k==5){n=18*65536;}if(k==6){n=24*65536;}if(k==7){n=32*65536;}}
+            if(n<=0){return false;}self.emit(11,n,important);return true;
+        }
+        if(p==18){
+            let n:int=0;
+            if(same(s,v,ve,utf8("normal"))){n=400;}else if(same(s,v,ve,utf8("bold")) || same(s,v,ve,utf8("bolder"))){n=700;}
+            else if(same(s,v,ve,utf8("lighter"))){n=300;}
+            else{val x:int=plain_number(s,v,ve);if(!is_length(x) || x<65536 || x>1000*65536){return false;}n=x/65536;}
+            self.emit(12,n*65536,important);return true;
+        }
+        if(p==19){
+            val k:int=listed(s,v,ve,utf8("left start center right end justify"));if(k==0){return false;}
+            // FS textAlign has no justify: justified text keeps the start edge.
+            let a2:int=0;if(k==3){a2=1;}if(k==4 || k==5){a2=2;}self.emit(13,a2,important);return true;
+        }
+        if(p==20){
+            val n:int=plain_number(s,v,ve);if(!is_length(n) || n<=0){return false;}self.emit(24,n,important);return true;
+        }
+        if(p==21){
+            val k:int=listed(s,v,ve,utf8("block flex grid none inline-flex inline-grid inline inline-block flow-root table list-item contents"));
+            if(k==0){return false;}let d:int=1;if(k==2 || k==5){d=2;}if(k==3 || k==6){d=3;}if(k==4){d=4;}
+            self.emit(40,d,important);return true;
+        }
+        if(p==22){
+            val k:int=listed(s,v,ve,utf8("row row-reverse column column-reverse"));if(k==0){return false;}
+            let d:int=1;if(k>=3){d=2;}self.emit(41,d,important);return true;
+        }
+        if(p==23 || p==24 || p==25){
+            val n:int=length(s,v,first_end);if(!is_length(n) || n<0){return false;}self.emit(42,n,important);return true;
+        }
+        if(p==26){
+            if(same(s,v,ve,utf8("wrap")) || same(s,v,ve,utf8("wrap-reverse"))){self.emit(26,1,important);return true;}
+            if(same(s,v,ve,utf8("nowrap"))){self.emit(26,0,important);return true;}return false;
+        }
+        if(p==27 || p==28){
+            val k:int=listed(s,v,ve,utf8("flex-start start left normal center flex-end end right space-between space-around space-evenly stretch baseline"));
+            if(k==0){return false;}let a2:int=0;
+            if(k==5){a2=1;}if(k>=6 && k<=8){a2=2;}if(k==9){a2=4;}if(k==10){a2=5;}if(k==11){a2=6;}if(k==12){a2=3;}
+            if(p==28 && a2>=4){return false;}if(p==27 && k==12){return false;}
+            if(p==27 && k==4){a2=0;}if(p==28 && k==4){a2=3;}
+            let slot:int=25;if(p==28){slot=5;}self.emit(slot,a2,important);return true;
+        }
+        if(p==29 || p==30){
+            if(p==30 && same(s,v,ve,utf8("none"))){self.emit(21,0,important);return true;}
+            if(p==30 && same(s,v,ve,utf8("auto"))){self.emit(21,65536,important);return true;}
+            val n:int=plain_number(s,v,first_end);if(!is_length(n) || n<0){return false;}self.emit(21,n,important);return true;
+        }
+        if(p==31){
+            val k:int=listed(s,v,first_end,utf8("visible hidden clip scroll auto"));if(k==0){return false;}
+            let o:int=0;if(k==2 || k==3){o=1;}if(k>=4){o=2;}self.emit(6,o,important);return true;
+        }
+        if(p==32){return self.transform(s,v,ve,important);}
+        if(p==33){
+            // repeat(N, ...) or one track per top-level token.
+            let columns:int=0;
+            if(same(s,v,v+7,utf8("repeat("))){let e:int=v+7;while(e<ve && digit(int(s[e]))){e++;}
+                val n:int=decimal(s,v+7,e);if(n<=0){return false;}columns=n/65536;}
+            else{let t:int=v;while(t<ve){val e:int=token_end(s,t,ve);columns++;t=e;while(t<ve && space(int(s[t]))){t++;}}}
+            if(columns<1 || columns>64){return false;}self.emit(43,columns,important);return true;
+        }
+        if(p==34){
+            // font: [style] [weight] size[/line-height] family
+            let any:bool=false;let t:int=v;
+            while(t<ve){val e:int=token_end(s,t,ve);
+                let slash:int=t;while(slash<e && s[slash]!=47){slash++;}
+                val n:int=length(s,t,slash);
+                if(is_length(n) && n>0){self.emit(11,n,important);any=true;
+                    if(slash<e){val lh:int=plain_number(s,slash+1,e);if(is_length(lh) && lh>0){self.emit(24,lh,important);}}
+                    break;}
+                if(same(s,t,e,utf8("bold"))){self.emit(12,700*65536,important);any=true;}
+                else{val w:int=plain_number(s,t,e);if(is_length(w) && w>=100*65536 && w<=900*65536){self.emit(12,(w/65536)*65536,important);any=true;}}
+                t=e;while(t<ve && space(int(s[t]))){t++;}}
+            return any;
+        }
+        return false;
+    }
+    private fn transform(borrow mut self,borrow s:slice<byte>,v:int,ve:int,important:bool):bool{
+        if(same(s,v,ve,utf8("none"))){return false;}
+        let any:bool=false;let t:int=v;
+        while(t<ve){
+            val e:int=token_end(s,t,ve);
+            let open:int=t;while(open<e && s[open]!=40){open++;}
+            if(open>=e || s[e-1]!=41){return any;}
+            val name:int=listed(s,t,open,utf8("translate translatex translatey scale rotate"));
+            let first:int=open+1;while(first<e-1 && space(int(s[first]))){first++;}
+            let comma:int=first;while(comma<e-1 && s[comma]!=44 && !space(int(s[comma]))){comma++;}
+            if(name==1 || name==2){val x:int=length(s,first,comma);if(is_length(x)){self.emit(14,x,important);any=true;}}
+            if(name==1){let second:int=comma;while(second<e-1 && (s[second]==44 || space(int(s[second])))){second++;}
+                let stop:int=second;while(stop<e-1 && !space(int(s[stop]))){stop++;}
+                if(second<stop){val y:int=length(s,second,stop);if(is_length(y)){self.emit(15,y,important);}}}
+            if(name==3){val y:int=length(s,first,comma);if(is_length(y)){self.emit(15,y,important);any=true;}}
+            if(name==4){val k:int=plain_number(s,first,comma);if(is_length(k) && k>0 && k<=16*65536){self.emit(27,k,important);any=true;}}
+            if(name==5){
+                let unit:int=first;if(unit<comma && (s[unit]==45 || s[unit]==43)){unit++;}
+                while(unit<comma && (digit(int(s[unit])) || s[unit]==46)){unit++;}
+                let n:int=plain_number(s,first,unit);
+                if(is_length(n)){
+                    if(same(s,unit,comma,utf8("deg"))){}
+                    else if(same(s,unit,comma,utf8("turn"))){n=n*360;}
+                    else if(same(s,unit,comma,utf8("rad"))){n=(n*180*1000)/3142;}
+                    else if(!(unit==comma && n==0)){n= -4611686018427387904;}
+                    if(is_length(n)){n=n%(360*65536);self.emit(28,n,important);any=true;}
+                }
+            }
+            t=e;while(t<ve && space(int(s[t]))){t++;}
+        }
+        return any;
+    }
+}
+
+/// End of a whitespace-delimited token that keeps parentheses together.
+safe fn token_end(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a;let depth:int=0;
+    while(i<b){val c:int=int(s[i]);
+        if(c==40){depth++;}else if(c==41 && depth>0){depth--;}
+        else if(space(c) && depth==0){break;}
+        i++;}
+    return i;
+}
+safe fn quoted_end(borrow s:slice<byte>,a:int,b:int):int{
+    val q:byte=s[a];let i:int=a+1;
+    while(i<b && s[i]!=q){if(s[i]==92){i++;}i++;}
+    if(i<b){i++;}return i;
+}
+/// First top-level '{' (or ';' for at-rules) from a, skipping strings and brackets.
+safe fn scan(borrow s:slice<byte>,a:int,b:int,semicolon:bool):int{
+    let i:int=a;let depth:int=0;
+    while(i<b){val c:int=int(s[i]);
+        if(c==34 || c==39){i=quoted_end(s,i,b);continue;}
+        if(c==40 || c==91){depth++;}else if((c==41 || c==93) && depth>0){depth--;}
+        else if(depth==0 && c==123){return i;}
+        else if(depth==0 && semicolon && c==59){return i;}
+        i++;}
+    return b;
+}
+/// Position just after the '}' matching the '{' at a (or b when unbalanced).
+safe fn block_end(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a+1;let depth:int=1;
+    while(i<b && depth>0){val c:int=int(s[i]);
+        if(c==34 || c==39){i=quoted_end(s,i,b);continue;}
+        if(c==123){depth++;}else if(c==125){depth--;}
+        i++;}
+    return i;
+}
+/// Copies css without /* comments */ into out; returns the copied length.
+safe fn strip_comments(borrow css:slice<byte>,borrow mut out:slice<byte>):int{
+    let i:int=0;let used:int=0;
+    while(i<len(css)){
+        if(i+1<len(css) && css[i]==47 && css[i+1]==42){
+            i+=2;while(i+1<len(css) && !(css[i]==42 && css[i+1]==47)){i++;}
+            i+=2;if(used<len(out)){out[used]=byte(32);used++;}continue;
+        }
+        if(used<len(out)){out[used]=css[i];used++;}i++;
+    }
+    return used;
+}
+
+/// Writes FluxStyle 0.3 source: a header and `style .name { ... }` blocks.
+public final class Output{
+    private own data:*byte;private let used:int;private let size:int;private let broken:bool;private let blocks:int;
+    fn init(borrow mut self,capacity:int):void{
+        if(capacity<32 || capacity>65536){return;}
+        self.data=try_alloc<byte>(capacity);if(self.data!=null){self.size=capacity;}
+    }
+    fn is_ready(borrow self):bool{return self.data!=null;}
+    fn failed(borrow self):bool{return self.broken;}
+    fn block_count(borrow self):int{return self.blocks;}
+    fn content(borrow self):borrow(self) slice<byte>{return slice_of(self.data,0,self.used);}
+    fn append(borrow mut self,borrow value:slice<byte>):void{
+        if(self.broken || self.data==null){self.broken=true;return;}
+        if(len(value)>self.size-self.used){self.broken=true;return;}
+        for(let i:int=0;i<len(value);i++){self.data[self.used+i]=value[i];}self.used+=len(value);
+    }
+    private fn put(borrow mut self,c:int):void{
+        if(self.broken || self.data==null || self.used==self.size){self.broken=true;return;}
+        self.data[self.used]=byte(c);self.used++;
+    }
+    private fn integer(borrow mut self,value:int):void{
+        if(value>=10){self.integer(value/10);}self.put(48+value%10);
+    }
+    /// Q16.16 as a decimal with up to four fraction digits.
+    fn number(borrow mut self,value:int):void{
+        let v:int=value;if(v<0){self.put(45);v= -v;}
+        let whole:int=v/65536;let fraction:int=((v%65536)*10000+32768)/65536;
+        if(fraction>=10000){whole++;fraction-=10000;}
+        self.integer(whole);
+        if(fraction!=0){
+            self.put(46);let scale:int=1000;
+            while(fraction!=0){self.put(48+fraction/scale);fraction=fraction%scale;scale=scale/10;}
+        }
+    }
+    private fn hex_byte(borrow mut self,value:int):void{
+        val h:int=(value>>4)&15;val l:int=value&15;
+        if(h<10){self.put(48+h);}else{self.put(87+h);}
+        if(l<10){self.put(48+l);}else{self.put(87+l);}
+    }
+    fn header(borrow mut self):void{self.append(utf8("fluxstyle 0.3;\n"));}
+    /// Starts `style .name {`.
+    fn open(borrow mut self,borrow name:slice<byte>):void{
+        self.append(utf8("style ."));self.append(name);self.append(utf8(" {"));
+    }
+    /// Starts `style .fsN {` for generated class number N.
+    fn open_class(borrow mut self,number:int):void{
+        self.append(utf8("style .fs"));self.integer(number);self.append(utf8(" {"));
+    }
+    fn close(borrow mut self):void{self.append(utf8(" }\n"));self.blocks++;}
+    /// Writes ` name: value;` for an FS output slot 1..29.
+    fn property(borrow mut self,slot:int,value:int):void{
+        if(slot==1){self.append(utf8(" width: "));}if(slot==2){self.append(utf8(" height: "));}
+        if(slot==3){self.append(utf8(" padding: "));}if(slot==5){self.append(utf8(" align: "));}
+        if(slot==6){self.append(utf8(" overflow: "));}if(slot==7){self.append(utf8(" background: "));}
+        if(slot==8){self.append(utf8(" color: "));}if(slot==9){self.append(utf8(" radius: "));}
+        if(slot==10){self.append(utf8(" opacity: "));}if(slot==11){self.append(utf8(" fontSize: "));}
+        if(slot==12){self.append(utf8(" fontWeight: "));}if(slot==13){self.append(utf8(" textAlign: "));}
+        if(slot==14){self.append(utf8(" offsetX: "));}if(slot==15){self.append(utf8(" offsetY: "));}
+        if(slot==16){self.append(utf8(" minWidth: "));}if(slot==17){self.append(utf8(" maxWidth: "));}
+        if(slot==18){self.append(utf8(" minHeight: "));}if(slot==19){self.append(utf8(" maxHeight: "));}
+        if(slot==20){self.append(utf8(" margin: "));}if(slot==21){self.append(utf8(" grow: "));}
+        if(slot==22){self.append(utf8(" borderWidth: "));}if(slot==23){self.append(utf8(" borderColor: "));}
+        if(slot==24){self.append(utf8(" lineHeight: "));}if(slot==25){self.append(utf8(" justify: "));}
+        if(slot==26){self.append(utf8(" wrap: "));}if(slot==27){self.append(utf8(" scale: "));}
+        if(slot==28){self.append(utf8(" rotate: "));}
+        if(slot==7 || slot==8 || slot==23){self.put(35);self.hex_byte((value>>24)&255);self.hex_byte((value>>16)&255);self.hex_byte((value>>8)&255);self.hex_byte(value&255);}
+        else if(slot==5 || slot==13 || slot==25){
+            if(value==0){self.append(utf8("start"));}if(value==1){self.append(utf8("center"));}if(value==2){self.append(utf8("end"));}
+            if(value==3){self.append(utf8("stretch"));}if(value==4){self.append(utf8("spaceBetween"));}
+            if(value==5){self.append(utf8("spaceAround"));}if(value==6){self.append(utf8("spaceEvenly"));}
+        }
+        else if(slot==6){if(value==0){self.append(utf8("visible"));}if(value==1){self.append(utf8("clip"));}if(value==2){self.append(utf8("scroll"));}}
+        else if(slot==26){if(value!=0){self.append(utf8("true"));}else{self.append(utf8("false"));}}
+        else if(slot==10 || slot==12 || slot==21 || slot==24 || slot==27 || slot==28){self.number(value);}
+        else{self.number(value);self.append(utf8("px"));}
+        self.put(59);
+    }
+    /// Writes ` children: ...;` from display (2 flex, 3 grid), direction (2 column),
+    /// gap (Q16.16 px) and grid columns.
+    fn children(borrow mut self,display:int,direction:int,gap:int,columns:int):void{
+        if(display==3 && columns>=1){
+            self.append(utf8(" children: grid(columns: "));self.integer(columns);
+            if(gap>0){self.append(utf8(", gap: "));self.number(gap);self.append(utf8("px"));}
+            self.append(utf8(");"));return;
+        }
+        if(display==2){
+            if(direction==2){self.append(utf8(" children: column("));}else{self.append(utf8(" children: row("));}
+            if(gap>0){self.append(utf8("gap: "));self.number(gap);self.append(utf8("px"));}
+            self.append(utf8(");"));
+        }
+    }
+}
