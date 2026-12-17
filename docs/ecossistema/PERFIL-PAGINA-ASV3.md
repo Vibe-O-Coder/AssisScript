@@ -158,15 +158,16 @@ pedidos e entrega as respostas; ele nunca abre conexão nem arquivo.
 |---|---|---|---|
 | 61 | net_get | texto (URL) | pedido (> 0) |
 | 62 | net_post | texto (URL), Text (corpo) | pedido |
-| 63 | net_cancel | pedido | 0 |
-| 64 | event_request | evento | pedido do NetDone (0 em outros eventos) |
-| 65 | event_status | evento | status HTTP; -1 NotAllowed, -2 erro de rede, -3 cancelado |
-| 66 | event_body_to | evento, Text | bytes acrescentados ao Text (até 4096) |
-| 67 | storage_set_text | texto (chave), Text | 0 |
-| 68 | storage_get_text | texto (chave), Text | 1 se achou (o valor é acrescentado), 0 se não |
-| 69 | storage_set_int | texto (chave), int | 0 |
-| 70 | storage_get_int | texto (chave) | int (0 se não existe) |
-| 71 | storage_remove | texto (chave) | 0 |
+| 63 | net_on_done | pedido, handler | 0 |
+| 64 | net_cancel | pedido | 0 |
+| 65 | event_request | evento | pedido do NetDone (0 em outros eventos) |
+| 66 | event_status | evento | status HTTP; -1 NotAllowed, -2 erro de rede, -3 cancelado |
+| 67 | event_body_to | evento, Text | bytes acrescentados ao Text (até 4096) |
+| 68 | storage_set_text | texto (chave), Text | 0 |
+| 69 | storage_get_text | texto (chave), Text | 1 se achou (o valor é acrescentado), 0 se não |
+| 70 | storage_set_int | texto (chave), int | 0 |
+| 71 | storage_get_int | texto (chave) | int (0 se não existe) |
+| 72 | storage_remove | texto (chave) | 0 |
 
 URL: até 2048 bytes, UTF-8, sem espaços; relativa resolve contra o documento.
 Chaves de armazenamento seguem a regra das chaves de `state`. Até 8 pedidos
@@ -175,8 +176,8 @@ abertos por página (QuotaExceeded além disso).
 ### Evento NetDone
 
 `EventKind.NetDone` (tag 10) chega pela mesma fila dos cliques e roda o handler
-passado no pedido: `net::get(url, on_done)` guarda o índice do handler
-(`fn(Event): void`, fase 4) junto com o pedido. Dentro dele,
+passado no pedido: `net::get(url, on_done)` chama `net_get` e depois `net_on_done`, que guarda o
+índice do handler (`fn(Event): void`, fase 4) junto com o pedido. Dentro dele,
 `event.request()`, `event.status()` e `event.body_to(t)` leem a resposta. O
 corpo só é lido dentro desse evento.
 
