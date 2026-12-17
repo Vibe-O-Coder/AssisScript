@@ -83,7 +83,7 @@ nome/valor; os de texto cobrem a sequência original antes da decodificação.
 Comentários e BOM permanecem na fonte; não criam nós.
 
 O teto de documents inclui fonte, árvore, atributos, spans e metadados.
-`begin_reserved` reserva também Parser (96 bytes de corpo nativo v1), scratch
+`begin_reserved` reserva também Parser (104 bytes de corpo nativo v1), scratch
 de `source_size+16` bytes e vetor de `min(20000, source_size/11+1)` int64s.
 `workspace_bytes` expõe essa reserva. Ela é conservadora e permanece retirada
 do teto do documento depois da liberação do parser. Um ID exige mais de onze
