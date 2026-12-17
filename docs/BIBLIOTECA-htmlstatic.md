@@ -105,5 +105,19 @@ na ordem do documento, saem na folha e os demais contam em
 `dropped_styles()`. A tradução
 de cada propriedade está em [cssflux](BIBLIOTECA-cssflux.md).
 
+### Linha de comando
+
+`exemplos/76_html_para_htdl.assis` usa `Page` para converter um
+arquivo:
+
+```sh
+assis build exemplos/76_html_para_htdl.assis -o html-para-htdl
+./html-para-htdl pagina.html saida --css estilo.css --base https://site.org
+```
+
+Grava `saida.htdl` e, quando há estilo aproveitável, `saida.fs`, já
+ligada no head. Nada é baixado: folhas externas entram com `--css`
+(pode repetir).
+
 Os testes `tests/test-htmlpage.py` carregam o HTDL no catálogo e
 avaliam a folha em cada elemento, com HTML quebrado de propósito.
