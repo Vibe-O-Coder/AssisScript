@@ -478,7 +478,11 @@ public final class Page{
                 if(self.find_attr(n,utf8("src"))>=0 && self.script_type(n)){self.script_lost++;continue;}
                 if(!self.script_type(n)){continue;}
                 val c:int=self.node_field(n,2);
-                if(c>=0 && !self.js.add_script(slice_of(self.chars,self.node_field(c,8),self.node_field(c,9)))){self.script_lost++;}
+                if(c>=0){
+                    val size:int=self.node_field(c,9);own code:*byte=self.copy_chars(self.node_field(c,8),size);
+                    if(code==null){self.code=2;return;}
+                    if(!self.js.add_script(slice_of(code,0,size))){self.script_lost++;}
+                }
                 continue;
             }
             val first:int=self.node_field(n,6);val count:int=self.node_field(n,7);
@@ -486,7 +490,9 @@ public final class Page{
                 val a:int=self.attrs[k*4];val size:int=self.attrs[k*4+1];
                 if(size<3 || self.chars[a]!=111 || self.chars[a+1]!=110){continue;}
                 if(size==7 && word_index(slice_of(self.chars,a,size),0,size,utf8("onclick"))==1 && ((self.node_field(n,10)&4)==0 || t==77)){
-                    val piece:int=self.js.add_onclick(slice_of(self.chars,self.attrs[k*4+2],self.attrs[k*4+3]));
+                    val size:int=self.attrs[k*4+3];own code:*byte=self.copy_chars(self.attrs[k*4+2],size);
+                    if(code==null){self.code=2;return;}
+                    val piece:int=self.js.add_onclick(slice_of(code,0,size));
                     if(piece>=0){self.set_field(n,11,piece+1);}else{self.script_lost++;}
                 }else if(word_index(slice_of(self.chars,a,size),0,size,utf8("onload"))==0){self.script_lost++;}
             }
@@ -495,6 +501,12 @@ public final class Page{
         if(self.js.status()!=0){self.script_lost++;return;}
         self.script_ok=true;
         // onclick attributes whose element cannot hold on:click are counted at the end.
+    }
+    /// A copy of chars[start..start+size) (the script reads it while the page is borrowed).
+    private fn copy_chars(borrow self,start:int,size:int):own *byte{
+        own out:*byte=try_alloc<byte>(size+1);
+        if(out!=null){for(let i:int=0;i<size;i++){out[i]=self.chars[start+i];}}
+        return out;
     }
     /// <div type=button> for a clickable element in flow content.
     private fn button(borrow mut self,c:int,d:int):void{
