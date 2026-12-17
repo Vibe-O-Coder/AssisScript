@@ -1,0 +1,59 @@
+// Converte uma página HTML (com CSS) para HTDL 0.3 + FluxStyle 0.3,
+// usando htmlstatic::Page (std/htmlstatic.assis) e cssflux.
+//
+//   assis build exemplos/76_html_para_htdl.assis -o html-para-htdl
+//   ./html-para-htdl pagina.html saida [--css estilo.css]... [--base https://site.org]
+//
+// Grava saida.htdl e, se a página tiver estilo aproveitável, saida.fs
+// (ligada no head do HTDL). Nada é baixado: folhas externas entram com --css.
+import "std/htmlstatic.assis";
+import "std/binary.assis";
+import "std/fs.assis";
+import "std/io.assis";
+import "std/path.assis";
+
+fn main(): int {
+    let entrada = new String();
+    let saida = new String();
+    if (!io::argv(1, entrada) || !io::argv(2, saida)) {
+        print("uso: html-para-htdl <pagina.html> <saida> [--css arquivo.css]... [--base https://origem]");
+        return 2;
+    }
+    own folhas = new binary::Buffer();
+    let base = new String();
+    let i = 3;
+    let opcao = new String();
+    let valor = new String();
+    while (io::argv(i, opcao)) {
+        if (!io::argv(i + 1, valor)) { print("falta o valor de", opcao); return 2; }
+        if (opcao == "--css") {
+            own folha = new binary::Buffer();
+            if (!fs::read_binary(valor, folha)) { print("não consegui ler", valor); return 1; }
+            folhas.append(folha.as_slice());
+            folhas.push(byte(10));
+        } else if (opcao == "--base") {
+            base += valor;
+        } else { print("opção desconhecida:", opcao); return 2; }
+        i += 2;
+    }
+    own html = new binary::Buffer();
+    if (!fs::read_binary(entrada, html)) { print("não consegui ler", entrada); return 1; }
+    let nome_fs = new String();
+    nome_fs += path::base_name(saida);
+    nome_fs += ".fs";
+    own pagina = new htmlstatic::Page(html.as_slice(), folhas.as_slice(), base, nome_fs, htmlstatic::page_output_limit());
+    if (pagina.status() != 0) { print("não deu para converter (página ou CSS grandes demais?)"); return 1; }
+    let arquivo = new String();
+    arquivo += saida;
+    arquivo += ".htdl";
+    if (!fs::write_binary(arquivo, pagina.content())) { print("não consegui gravar", arquivo); return 1; }
+    if (len(pagina.style()) > 0) {
+        let folha = new String();
+        folha += saida;
+        folha += ".fs";
+        if (!fs::write_binary(folha, pagina.style())) { print("não consegui gravar", folha); return 1; }
+    }
+    print("texto visível", pagina.source_text(), "mantido", pagina.kept_text(), "elementos descartados", pagina.dropped_elements());
+    print("blocos style", pagina.style_blocks(), "regras CSS sem uso", pagina.dropped_rules(), "declarações sem equivalente", pagina.dropped_declarations());
+    return 0;
+}

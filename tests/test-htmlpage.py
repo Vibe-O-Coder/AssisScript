@@ -42,7 +42,10 @@ TEXTS = ('hello', '  ', '\n', '&amp;', '&lt;', '&#0;', '&#x110000;', '&#55296;',
 CSS = ('p{color:blue}', '.c{background:#fff;border:1px solid red}', 'div > span:first-child{font-weight:bold}',
        '#a{width:10px !important}', 'a:hover{color:red}', '@media screen{p{color:red}}', '*{margin:0}',
        'ul li:not(.x){padding:2px 3px}', '[id]{opacity:.5}', 'x{font:12px/1.2 a}', 'td{text-align:justify}',
-       '.d{display:grid;grid-template-columns:repeat(3,1fr)}', '}}}{{{', 'p{color:rgb(1,2,3,0.5)}')
+       '.d{display:grid;grid-template-columns:repeat(3,1fr)}', '}}}{{{', 'p{color:rgb(1,2,3,0.5)}',
+       ':root{--c:red;--p:var(--p)}p{color:var(--c);padding:var(--p,2px)}', 'h1+p~div{color:hsl(200 50% 40%)}',
+       '@media (min-width:500px) and (max-width:2000px){a[href^=http]{color:navy}}', 'li:only-child{color:var(--x)}',
+       '@supports (gap:1px){@media screen{p:first-of-type{color:coral}}}', '[lang|=en]{color:#abc}')
 
 
 def soup(seed):
@@ -156,6 +159,82 @@ class HTMLPage(unittest.TestCase):
         self.assertIn("#050505ff", colour("four"))
         self.assertIn("#070707ff", colour("five"))
 
+    def style_of(self, css, html, word):
+        """Every FS declaration that reaches the element whose text is `word`."""
+        _, document, style = self.valid(css, html)
+        classes = {}
+        for line in style.splitlines()[1:]:
+            name, _, body = line.partition(" { ")
+            classes[name.split(".")[1]] = body
+        start = document.index(">" + word + "<")
+        tag = document.rindex("<div type=", 0, start)
+        head = document[tag:start]
+        if 'class="' not in head:
+            return ""
+        return " ".join(classes[n] for n in head.split('class="')[1].split('"')[0].split())
+
+    def test_variables_colors_and_media(self):
+        css = (b":root{--accent:#7454d8;--pad:var(--base);--base:12px;--soft:hsl(120 100% 25%)}"
+               b"html{--ink:rebeccapurple}"
+               b".a{color:var(--accent);padding:var(--pad)}"
+               b".b{color:var(--missing,  tomato)}"
+               b".c{color:var(--missing)}"
+               b".d{color:var(--soft);background:hsla(0,100%,50%,.5)}"
+               b".e{color:var(--ink)}"
+               b"@media (min-width:768px){.f{color:#111111}}"
+               b"@media (max-width:600px){.f{color:#222222}}"
+               b"@media screen and (width >= 1000px){.g{color:#333333}}"
+               b"@media print, (prefers-color-scheme:dark){.g{padding:9px}}"
+               b"@media not print{.h{color:#444444}}"
+               b"@supports (display:grid){.i{color:#555555}}"
+               b"@supports not (display:grid){.i{padding:7px}}"
+               b"@layer base{.j{color:#666666}}")
+        html = b"".join(b"<p class=%s>%s</p>" % (c, c.upper()) for c in (b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"j"))
+        cases = {"A": ("color: #7454d8ff;", "padding: 12px;"), "B": ("color: #ff6347ff;",),
+                 "D": ("color: #008000ff;", "background: #ff000080;"), "E": ("color: #663399ff;",),
+                 "F": ("color: #111111ff;",), "G": ("color: #333333ff;",), "H": ("color: #444444ff;",),
+                 "I": ("color: #555555ff;",), "J": ("color: #666666ff;",)}
+        for word, parts in cases.items():
+            body = self.style_of(css, html, word)
+            for part in parts:
+                self.assertIn(part, body, word)
+        self.assertNotIn("color", self.style_of(css, html, "C"))
+        self.assertNotIn("padding", self.style_of(css, html, "G"))
+        self.assertNotIn("padding", self.style_of(css, html, "I"))
+
+    def test_sibling_combinators_attributes_and_structure(self):
+        css = (b"h2 + p{color:#010101} h2 ~ p{padding:3px} a[href^='https']{color:#020202}"
+               b"a[href$='.pdf']{padding:5px} a[href*=wiki]{radius:1px} a[href*=wiki]{border-radius:2px}"
+               b"[lang|=pt]{color:#030303} :root{background:#040404} li:only-child{color:#050505}"
+               b"p:first-of-type{opacity:.5} p:last-of-type{color:#060606} em:only-of-type{color:#070707}"
+               b":root div > p{background:#040404}")
+        html = (b"<html lang=en><body><p>ZERO</p><h2>T</h2><p>ONE</p><p>TWO</p><div><p>LAST</p></div>"
+                b"<a href='https://x.org/doc.pdf'>PDF</a><a href='http://wiki.org/'>WIKI</a>"
+                b"<div lang=pt-BR>PT</div><div lang=ptx>PTX</div><ul><li>SOLO</li></ul><ul><li>X1</li><li>X2</li></ul>"
+                b"<div><em>EM</em></div></body></html>")
+        self.assertIn("color: #010101ff;", self.style_of(css, html, "ONE"))
+        self.assertIn("padding: 3px;", self.style_of(css, html, "TWO"))
+        self.assertNotIn("#010101", self.style_of(css, html, "TWO"))
+        self.assertNotIn("padding", self.style_of(css, html, "ZERO"))
+        self.assertIn("opacity: 0.5;", self.style_of(css, html, "ZERO"))
+        self.assertIn("color: #060606ff;", self.style_of(css, html, "TWO"))
+        pdf = self.style_of(css, html, "PDF")
+        self.assertIn("color: #020202ff;", pdf)
+        self.assertIn("padding: 5px;", pdf)
+        self.assertIn("radius: 2px;", self.style_of(css, html, "WIKI"))
+        self.assertIn("color: #030303ff;", self.style_of(css, html, "PT"))
+        self.assertNotIn("#030303", self.style_of(css, html, "PTX"))
+        self.assertIn("color: #050505ff;", self.style_of(css, html, "SOLO"))
+        self.assertNotIn("#050505", self.style_of(css, html, "X1"))
+        self.assertIn("color: #070707ff;", self.style_of(css, html, "EM"))
+        self.assertIn("background: #040404ff;", self.style_of(css, html, "LAST"))
+        self.assertNotIn("#040404", self.style_of(css, html, "TWO"))
+
+    def test_table_without_cells_is_written_once(self):
+        _, document, _ = self.valid(b"", b'<table><sub id="a">x</sub></table><table><caption>c</caption><tr><td hidden>h</table><p>end')
+        self.assertEqual(document.count('id="a"'), 1)
+        self.assertEqual(document.count(">x<"), 1)
+
     def test_broken_markup_is_repaired_like_a_browser(self):
         html = (b"<title>x</title><p>one<p>two<ul><li>a<li>b</ul><table>stray<tr><td>c<td>d"
                 b"</tr><form><tr><td>e</td></tr></form></table><b><i>mixed</b> end</i>"
@@ -192,6 +271,23 @@ class HTMLPage(unittest.TestCase):
             self.assertIn(part, document)
         self.assertNotIn("mailto", document)
         self.assertIn("href=\"#nowhere\">f", document)
+
+    def test_command_line_example(self):
+        work = Path(self.temp.name)
+        tool = work / ("html-para-htdl" + SUFFIX)
+        result = subprocess.run([COMPILER, "build", ROOT / "exemplos" / "76_html_para_htdl.assis", "-o", tool],
+                                cwd=ROOT, capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
+        (work / "p.html").write_bytes(b"<title>Oi</title><p class=x>texto</p><a href='/a'>a</a>")
+        (work / "s.css").write_bytes(b":root{--c:#123456}.x{color:var(--c)}")
+        result = subprocess.run([tool, work / "p.html", work / "saida", "--css", work / "s.css",
+                                 "--base", "https://site.org"], capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        document = (work / "saida.htdl").read_text(encoding="utf-8")
+        self.assertIn('src="saida.fs" language=fluxstyle', document)
+        self.assertIn('href="https://site.org/a"', document)
+        self.assertIn("color: #123456ff;", (work / "saida.fs").read_text(encoding="utf-8"))
+        self.assertEqual(subprocess.run([tool], capture_output=True, timeout=60).returncode, 2)
 
     def test_capacity(self):
         self.assertEqual(self.run_page(b"", b"<p>" + b"text " * 100, cap=64), b"conversion 2\n")

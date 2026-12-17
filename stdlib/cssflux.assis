@@ -136,8 +136,12 @@ public safe fn color(borrow s:slice<byte>,a:int,b:int):int{
         if(parts<3){return -1;}
         return result*256+alpha;
     }
+    if((same(s,a,a+4,utf8("hsl(")) || same(s,a,a+5,utf8("hsla("))) && s[b-1]==41){
+        let i:int=a+4;if(s[a+3]==97 || s[a+3]==65){i=a+5;}
+        return hsl(s,i,b-1);
+    }
     val n:int=listed(s,a,b,utf8("black white red green blue yellow gray grey silver maroon purple fuchsia lime olive navy teal aqua orange transparent cyan magenta pink brown gold indigo violet darkgray lightgray darkgrey lightgrey whitesmoke"));
-    if(n==0){return -1;}
+    if(n==0){return extended_color(s,a,b);}
     if(n==1){return 255;}if(n==2){return 4294967295;}if(n==3){return 4278190335;}if(n==4){return 8388863;}
     if(n==5){return 65535;}if(n==6){return 4294902015;}if(n==7 || n==8){return 2155905279;}if(n==9){return 3233857791;}
     if(n==10){return 2147483903;}if(n==11){return 2147516671;}if(n==12){return 4278255615;}if(n==13){return 16711935;}
@@ -148,6 +152,54 @@ public safe fn color(borrow s:slice<byte>,a:int,b:int):int{
     return 4126537215;
 }
 
+/// The remaining CSS named colors (extended keywords), or -1.
+safe fn extended_color(borrow s:slice<byte>,a:int,b:int):int{
+    val n:int=listed(s,a,b,utf8("darkblue darkred darkgreen lightblue lightgreen coral crimson salmon tomato khaki beige ivory tan chocolate steelblue slategray slategrey skyblue royalblue dodgerblue deepskyblue midnightblue darkslategray darkslategrey dimgray dimgrey gainsboro lavender linen seagreen forestgreen limegreen darkorange orangered hotpink deeppink plum orchid turquoise aliceblue ghostwhite honeydew mintcream snow seashell floralwhite oldlace wheat firebrick darkviolet rebeccapurple cornflowerblue cadetblue darkcyan lightyellow lightcoral mediumseagreen palegreen peachpuff mistyrose lemonchiffon sienna peru goldenrod darkgoldenrod olivedrab yellowgreen springgreen aquamarine lightseagreen powderblue lightsteelblue slateblue mediumpurple thistle darkmagenta mediumvioletred palevioletred rosybrown indianred saddlebrown burlywood navajowhite antiquewhite blanchedalmond bisque moccasin papayawhip cornsilk lightcyan paleturquoise darkturquoise mediumturquoise lightskyblue lightslategray lightslategrey darkslateblue darkolivegreen darkseagreen lawngreen chartreuse greenyellow lightpink lightsalmon darksalmon darkkhaki palegoldenrod mediumblue mediumorchid blueviolet darkorchid lavenderblush azure mediumslateblue mediumspringgreen mediumaquamarine"));
+    if(n==0){return -1;}
+    borrow table:slice<byte>=utf8("00008b8b0000006400add8e690ee90ff7f50dc143cfa8072ff6347f0e68cf5f5dcfffff0d2b48cd2691e4682b470809070809087ceeb4169e11e90ff00bfff1919702f4f4f2f4f4f696969696969dcdcdce6e6fafaf0e62e8b57228b2232cd32ff8c00ff4500ff69b4ff1493dda0ddda70d640e0d0f0f8fff8f8fff0fff0f5fffafffafafff5eefffaf0fdf5e6f5deb3b222229400d36633996495ed5f9ea0008b8bffffe0f080803cb37198fb98ffdab9ffe4e1fffacda0522dcd853fdaa520b8860b6b8e239acd3200ff7f7fffd420b2aab0e0e6b0c4de6a5acd9370dbd8bfd88b008bc71585db7093bc8f8fcd5c5c8b4513deb887ffdeadfaebd7ffebcdffe4c4ffe4b5ffefd5fff8dce0ffffafeeee00ced148d1cc87cefa778899778899483d8b556b2f8fbc8f7cfc007fff00adff2fffb6c1ffa07ae9967abdb76beee8aa0000cdba55d38a2be29932ccfff0f5f0ffff7b68ee00fa9a66cdaa");
+    let v:int=0;for(let i:int=(n-1)*6;i<n*6;i++){v=v*16+hex(int(table[i]));}
+    return v*256+255;
+}
+/// hsl()/hsla() arguments in s[a..b): hue (deg, turn, rad or bare), saturation
+/// and lightness (percent or bare 0..100) and an optional alpha.
+safe fn hsl(borrow s:slice<byte>,a:int,b:int):int{
+    let i:int=a;let parts:int=0;let hue:int=0;let sat:int=0;let light:int=0;let alpha:int=255;
+    while(i<b){
+        while(i<b && (space(int(s[i])) || s[i]==44 || s[i]==47)){i++;}
+        if(i>=b){break;}
+        val start:int=i;while(i<b && !space(int(s[i])) && s[i]!=44 && s[i]!=47){i++;}
+        if(parts==0){
+            let unit:int=start;if(unit<i && (s[unit]==45 || s[unit]==43)){unit++;}
+            while(unit<i && (digit(int(s[unit])) || s[unit]==46)){unit++;}
+            let h:int=plain_number(s,start,unit);if(!is_length(h)){return -1;}
+            if(same(s,unit,i,utf8("turn"))){h=h*360;}
+            else if(same(s,unit,i,utf8("rad"))){h=(h*180*1000)/3142;}
+            else if(unit!=i && !same(s,unit,i,utf8("deg"))){return -1;}
+            h=h%(360*65536);if(h<0){h+=360*65536;}hue=h;
+        }else if(parts==1 || parts==2){
+            let stop:int=i;if(stop>start && s[stop-1]==37){stop--;}
+            val p:int=decimal(s,start,stop);if(p<0){return -1;}
+            let f:int=p/100;if(f>65536){f=65536;}
+            if(parts==1){sat=f;}else{light=f;}
+        }else if(parts==3){alpha=alpha_value(s,start,i);if(alpha<0){return -1;}}
+        else{return -1;}
+        parts++;
+    }
+    if(parts<3){return -1;}
+    let half:int=2*light-65536;if(half<0){half= -half;}
+    val chroma:int=((65536-half)*sat)/65536;
+    val sector:int=hue/60;
+    let wave:int=sector%(2*65536)-65536;if(wave<0){wave= -wave;}
+    val x:int=(chroma*(65536-wave))/65536;
+    val m:int=light-chroma/2;
+    let r:int=0;let g:int=0;let bl:int=0;val k:int=sector/65536;
+    if(k==0){r=chroma;g=x;}else if(k==1){r=x;g=chroma;}else if(k==2){g=chroma;bl=x;}
+    else if(k==3){g=x;bl=chroma;}else if(k==4){r=x;bl=chroma;}else{r=chroma;bl=x;}
+    r=((r+m)*255+32768)/65536;g=((g+m)*255+32768)/65536;bl=((bl+m)*255+32768)/65536;
+    if(r>255){r=255;}if(g>255){g=255;}if(bl>255){bl=255;}if(r<0){r=0;}if(g<0){g=0;}if(bl<0){bl=0;}
+    return ((r*256+g)*256+bl)*256+alpha;
+}
+
 /// Parsed rules. Comma-separated selectors become separate rules that share
 /// one declaration range. Inline `style` attributes become rules that match a
 /// single importer node and outrank every selector.
@@ -156,6 +208,7 @@ public final class Sheet{
     private own rules:*int;private let rule_total:int;private let rule_limit:int;
     private own simples:*int;private let simple_total:int;private let simple_limit:int;
     private own decls:*int;private let decl_total:int;private let decl_limit:int;
+    private own variables:*int;private let variable_total:int;
     private let order:int;private let skipped_rules:int;private let skipped_decls:int;private let full:bool;
 
     fn init(borrow mut self,max_rules:int,max_text:int):void{
@@ -185,7 +238,10 @@ public final class Sheet{
     /// Simple record (5 ints): kind, a, b, c, d. Kinds: 1 type, 2 class, 3 id,
     /// 4 attribute present, 5 attribute equals, 6 :first-child, 7 :last-child,
     /// 8 :not (a = inner record count), 9 universal, 10 attribute word (~=),
-    /// 20 descendant combinator, 21 child combinator. Spans index text_byte.
+    /// 11 attribute prefix (^=), 12 suffix ($=), 13 substring (*=), 14 language
+    /// (|=), 15 :root, 16 :only-child, 17 :first-of-type, 18 :last-of-type,
+    /// 19 :only-of-type, 20 descendant, 21 child, 22 next sibling (+) and
+    /// 23 later sibling (~) combinators. Spans index text_byte.
     fn simple_kind(borrow self,index:int):int{return self.simples[index*5];}
     fn simple_a(borrow self,index:int):int{return self.simples[index*5+1];}
     fn simple_b(borrow self,index:int):int{return self.simples[index*5+2];}
@@ -197,25 +253,50 @@ public final class Sheet{
     fn declaration_important(borrow self,index:int):bool{return self.decls[index*3+2]!=0;}
 
     /// Adds a style sheet. Returns false only when the sheet was not allocated.
+    /// Custom properties set on :root, html or body are collected first, so
+    /// var() works whatever the order; @media is evaluated for a 1024x768
+    /// light screen and @supports blocks are kept unless they start with `not`.
     fn add(borrow mut self,borrow css:slice<byte>):bool{
         if(!self.is_ready()){return false;}
         own clean:*byte=try_alloc<byte>(len(css)+1);if(clean==null){self.full=true;return false;}
         val n:int=strip_comments(css,slice_of(clean,0,len(css)+1));
         borrow s:slice<byte>=slice_of(clean,0,n);
-        let i:int=0;
-        while(i<n){
-            while(i<n && space(int(s[i]))){i++;}
-            if(i>=n){break;}
+        self.block(s,0,n,0,true);
+        self.block(s,0,n,0,false);
+        return true;
+    }
+    /// Rules in s[a..b). With collect, only custom properties of root rules are read.
+    private fn block(borrow mut self,borrow s:slice<byte>,a:int,b:int,nesting:int,collect:bool):void{
+        let i:int=a;
+        while(i<b){
+            while(i<b && space(int(s[i]))){i++;}
+            if(i>=b){break;}
             if(s[i]==125 || s[i]==59){i++;continue;}
             if(s[i]==64){
-                // At-rules (@media, @font-face, @keyframes, @import...) are left out.
-                val stop:int=scan(s,i,n,true);
-                if(stop<n && s[stop]==123){i=block_end(s,stop,n);}else{i=stop+1;}
-                self.skipped_rules++;continue;
+                val stop:int=scan(s,i,b,true);
+                if(stop<b && s[stop]==123){
+                    val close:int=block_end(s,stop,b);
+                    let w:int=i+1;while(w<stop && ident_char(int(s[w]))){w++;}
+                    let enter:bool=false;
+                    if(same(s,i+1,w,utf8("media"))){enter=media_matches(s,w,stop);}
+                    else if(same(s,i+1,w,utf8("supports"))){enter=supports_matches(s,w,stop);}
+                    else if(same(s,i+1,w,utf8("layer"))){enter=true;}
+                    if(enter && nesting<8){self.block(s,stop+1,close-1,nesting+1,collect);}
+                    else if(!collect){self.skipped_rules++;}
+                    i=close;
+                }else{
+                    // @import, @charset, @layer a, b; ...
+                    if(!collect){self.skipped_rules++;}i=stop+1;
+                }
+                continue;
             }
-            val open:int=scan(s,i,n,false);
-            if(open>=n){self.skipped_rules++;break;}
-            val close:int=block_end(s,open,n);
+            val open:int=scan(s,i,b,false);
+            if(open>=b){if(!collect){self.skipped_rules++;}break;}
+            val close:int=block_end(s,open,b);
+            if(collect){
+                if(root_selector(s,i,open)){self.collect_variables(s,open+1,close-1);}
+                i=close;continue;
+            }
             val first:int=self.decl_total;
             self.declarations(s,open+1,close-1);
             val last:int=self.decl_total;
@@ -232,7 +313,81 @@ public final class Sheet{
             }
             i=close;
         }
-        return true;
+    }
+    /// Stores every `--name: value` of s[a..b); a later value replaces an earlier one.
+    private fn collect_variables(borrow mut self,borrow s:slice<byte>,a:int,b:int):void{
+        let i:int=a;
+        while(i<b){
+            while(i<b && (space(int(s[i])) || s[i]==59)){i++;}
+            if(i>=b){break;}
+            let stop:int=i;let depth:int=0;
+            while(stop<b){val c:int=int(s[stop]);
+                if(c==34 || c==39){stop=quoted_end(s,stop,b);continue;}
+                if(c==40 || c==123 || c==91){depth++;}else if((c==41 || c==125 || c==93) && depth>0){depth--;}
+                else if(c==59 && depth==0){break;}
+                stop++;}
+            if(stop>i+2 && s[i]==45 && s[i+1]==45){
+                let colon:int=i;while(colon<stop && s[colon]!=58){colon++;}
+                let name_end:int=colon;while(name_end>i && space(int(s[name_end-1]))){name_end--;}
+                let v:int=colon+1;while(v<stop && space(int(s[v]))){v++;}
+                let ve:int=stop;while(ve>v && space(int(s[ve-1]))){ve--;}
+                let bang:int=ve-1;while(bang>v && s[bang]!=33){bang--;}
+                if(bang>=v && s[bang]==33){ve=bang;while(ve>v && space(int(s[ve-1]))){ve--;}}
+                if(colon<stop && name_end>i+2){self.set_variable(s,i,name_end,v,ve);}
+            }
+            i=stop+1;
+        }
+    }
+    private fn set_variable(borrow mut self,borrow s:slice<byte>,a:int,b:int,v:int,ve:int):void{
+        if(self.variables==null){self.variables=try_alloc<int>(variable_limit()*4);if(self.variables==null){self.full=true;return;}}
+        let slot:int=self.find_variable(s,a,b);
+        if(slot<0){
+            if(self.variable_total==variable_limit()){self.full=true;return;}
+            val name:int=self.store(s,a,b,false);if(name<0){return;}
+            slot=self.variable_total;self.variable_total++;
+            self.variables[slot*4]=name;self.variables[slot*4+1]=b-a;
+        }
+        val value:int=self.store(s,v,ve,false);if(value<0){return;}
+        self.variables[slot*4+2]=value;self.variables[slot*4+3]=ve-v;
+    }
+    private fn find_variable(borrow self,borrow s:slice<byte>,a:int,b:int):int{
+        if(self.variables==null){return -1;}
+        for(let k:int=0;k<self.variable_total;k++){
+            val start:int=self.variables[k*4];
+            if(self.variables[k*4+1]!=b-a){continue;}
+            let equal:bool=true;
+            for(let i:int=0;i<b-a;i++){if(self.chars[start+i]!=s[a+i]){equal=false;break;}}
+            if(equal){return k;}
+        }
+        return -1;
+    }
+    /// Copies s[a..b) into out from `at` with every var() replaced; returns the
+    /// new length, or -1 when a variable is missing (no fallback) or out is full.
+    private fn expand(borrow self,borrow s:slice<byte>,a:int,b:int,borrow mut out:slice<byte>,at:int,nesting:int):int{
+        let used:int=at;let i:int=a;
+        while(i<b){
+            if(i+4<=b && same(s,i,i+4,utf8("var("))){
+                let close:int=i+4;let depth:int=1;
+                while(close<b){val c:int=int(s[close]);if(c==40){depth++;}else if(c==41){depth--;if(depth==0){break;}}close++;}
+                if(close>=b || nesting>=8){return -1;}
+                let na:int=i+4;while(na<close && space(int(s[na]))){na++;}
+                let nb:int=na;while(nb<close && s[nb]!=44 && !space(int(s[nb]))){nb++;}
+                let comma:int=nb;while(comma<close && s[comma]!=44){comma++;}
+                val k:int=self.find_variable(s,na,nb);
+                if(k>=0){
+                    val start:int=self.variables[k*4+2];val size:int=self.variables[k*4+3];
+                    used=self.expand(slice_of(self.chars,start,size),0,size,out,used,nesting+1);
+                }else if(comma<close){
+                    let fa:int=comma+1;while(fa<close && space(int(s[fa]))){fa++;}
+                    used=self.expand(s,fa,close,out,used,nesting+1);
+                }else{return -1;}
+                if(used<0){return -1;}
+                i=close+1;continue;
+            }
+            if(used>=len(out)){return -1;}
+            out[used]=s[i];used++;i++;
+        }
+        return used;
     }
     /// Adds an inline style attribute for importer node `node`.
     fn add_inline(borrow mut self,borrow css:slice<byte>,node:int):bool{
@@ -274,7 +429,10 @@ public final class Sheet{
             if(i>=end){break;}
             let spaced:bool=false;while(i<end && space(int(s[i]))){i++;spaced=true;}
             if(i<end && s[i]==62){i++;while(i<end && space(int(s[i]))){i++;}if(!self.push(21,0,0,0,0)){break;}}
-            else if(i<end && (s[i]==43 || s[i]==126)){self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
+            else if(i<end && (s[i]==43 || s[i]==126)){
+                let kind:int=22;if(s[i]==126){kind=23;}
+                i++;while(i<end && space(int(s[i]))){i++;}if(!self.push(kind,0,0,0,0)){break;}
+            }
             else if(spaced){if(!self.push(20,0,0,0,0)){break;}}
             else{self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
             if(compounds>=16){self.simple_total=mark;self.text_used=text_mark;self.skipped_rules++;return;}
@@ -310,7 +468,10 @@ public final class Sheet{
                 while(i<end && space(int(s[i]))){i++;}
                 if(i<end && s[i]==93){val t:int=self.store(s,a,name_end,true);if(t<0 || !self.push(4,t,t+name_end-a,0,0)){return -1;}i++;}
                 else{
-                    let kind:int=5;if(i<end && s[i]==126){kind=10;i++;}
+                    let kind:int=5;
+                    if(i<end){val op:int=int(s[i]);
+                        if(op==126){kind=10;i++;}else if(op==94){kind=11;i++;}else if(op==36){kind=12;i++;}
+                        else if(op==42){kind=13;i++;}else if(op==124){kind=14;i++;}}
                     if(i>=end || s[i]!=61){return -1;}i++;while(i<end && space(int(s[i]))){i++;}
                     let v:int=i;let stop:int=i;
                     if(i<end && (s[i]==34 || s[i]==39)){val q:byte=s[i];i++;v=i;while(i<end && s[i]!=q){i++;}if(i>=end){return -1;}stop=i;i++;}
@@ -327,6 +488,11 @@ public final class Sheet{
                 val a:int=i;while(i<end && ident_char(int(s[i]))){i++;}
                 if(same(s,a,i,utf8("first-child"))){if(!self.push(6,0,0,0,0)){return -1;}weight+=256;}
                 else if(same(s,a,i,utf8("last-child"))){if(!self.push(7,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("root"))){if(!self.push(15,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("only-child"))){if(!self.push(16,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("first-of-type"))){if(!self.push(17,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("last-of-type"))){if(!self.push(18,0,0,0,0)){return -1;}weight+=256;}
+                else if(same(s,a,i,utf8("only-of-type"))){if(!self.push(19,0,0,0,0)){return -1;}weight+=256;}
                 else if(same(s,a,i,utf8("not")) && !negated && i<end && s[i]==40){
                     i++;val record:int=self.simple_total;if(!self.push(8,0,0,0,0)){return -1;}
                     while(i<end && space(int(s[i]))){i++;}
@@ -371,6 +537,22 @@ public final class Sheet{
             if(bang>=v && s[bang]==33){
                 let word:int=bang+1;while(word<ve && space(int(s[word]))){word++;}
                 if(same(s,word,ve,utf8("important"))){important=true;ve=bang;while(ve>v && space(int(s[ve-1]))){ve--;}}
+            }
+            if(name_end-i>=2 && s[i]==45 && s[i+1]==45){i=stop+1;continue;}
+            if(has_var(s,v,ve)){
+                // Name, a space, then the value with var() replaced.
+                own buffer:*byte=try_alloc<byte>(4096);
+                if(buffer==null){self.full=true;self.skipped_decls++;i=stop+1;continue;}
+                let used:int= -1;let vs:int=name_end-i+1;let vend:int=0;
+                if(name_end-i<64){
+                    borrow mut room:slice<byte>=slice_of(buffer,0,4096);
+                    for(let k:int=i;k<name_end;k++){room[k-i]=s[k];}room[name_end-i]=byte(32);
+                    used=self.expand(s,v,ve,room,name_end-i+1,0);
+                    if(used>=0){while(vs<used && space(int(room[vs]))){vs++;}vend=used;while(vend>vs && space(int(room[vend-1]))){vend--;}}
+                }
+                if(used<0){self.skipped_decls++;i=stop+1;continue;}
+                if(!self.property(slice_of(buffer,0,used),0,name_end-i,vs,vend,important)){self.skipped_decls++;}
+                i=stop+1;continue;
             }
             if(!self.property(s,i,name_end,v,ve,important)){self.skipped_decls++;}
             i=stop+1;
@@ -535,6 +717,101 @@ public final class Sheet{
     }
 }
 
+/// True when s[a..b) uses var().
+safe fn has_var(borrow s:slice<byte>,a:int,b:int):bool{
+    for(let i:int=a;i+4<=b;i++){if(same(s,i,i+4,utf8("var("))){return true;}}
+    return false;
+}
+pure fn variable_limit():int{return 1024;}
+/// True when every selector of the comma list s[a..b) is :root, html or body.
+safe fn root_selector(borrow s:slice<byte>,a:int,b:int):bool{
+    let at:int=a;let any:bool=false;
+    while(at<b){
+        let stop:int=at;while(stop<b && s[stop]!=44){stop++;}
+        let x:int=at;let y:int=stop;while(x<y && space(int(s[x]))){x++;}while(y>x && space(int(s[y-1]))){y--;}
+        if(!(same(s,x,y,utf8(":root")) || same(s,x,y,utf8("html")) || same(s,x,y,utf8("body")))){return false;}
+        any=true;at=stop+1;
+    }
+    return any;
+}
+/// Viewport used to evaluate @media: a 1024x768 light screen with a fine pointer.
+pure fn view_width():int{return 1024*65536;}
+pure fn view_height():int{return 768*65536;}
+/// @media prelude s[a..b): true when any comma-separated query matches.
+public safe fn media_matches(borrow s:slice<byte>,a:int,b:int):bool{
+    let at:int=a;
+    while(at<=b){
+        let stop:int=at;let depth:int=0;
+        while(stop<b){val c:int=int(s[stop]);if(c==40){depth++;}else if(c==41 && depth>0){depth--;}else if(c==44 && depth==0){break;}stop++;}
+        if(query_matches(s,at,stop)){return true;}
+        at=stop+1;
+    }
+    return false;
+}
+safe fn query_matches(borrow s:slice<byte>,a:int,b:int):bool{
+    let i:int=a;let negate:bool=false;let ok:bool=true;let first:bool=true;
+    while(i<b){
+        while(i<b && space(int(s[i]))){i++;}
+        if(i>=b){break;}
+        if(s[i]==40){
+            let close:int=i+1;let depth:int=1;
+            while(close<b){val c:int=int(s[close]);if(c==40){depth++;}else if(c==41){depth--;if(depth==0){break;}}close++;}
+            if(close>=b){return false;}
+            if(!feature_matches(s,i+1,close)){ok=false;}
+            i=close+1;first=false;continue;
+        }
+        val w:int=i;while(i<b && ident_char(int(s[i]))){i++;}
+        if(i==w){return false;}
+        if(first && same(s,w,i,utf8("not"))){negate=true;}
+        else if(first && same(s,w,i,utf8("only"))){}
+        else if(same(s,w,i,utf8("and"))){}
+        else if(same(s,w,i,utf8("screen")) || same(s,w,i,utf8("all"))){}
+        else{ok=false;}
+        first=false;
+    }
+    return ok!=negate;
+}
+safe fn feature_matches(borrow s:slice<byte>,a:int,b:int):bool{
+    let x:int=a;let y:int=b;while(x<y && space(int(s[x]))){x++;}while(y>x && space(int(s[y-1]))){y--;}
+    let colon:int=x;while(colon<y && s[colon]!=58){colon++;}
+    if(colon<y){
+        let ne:int=colon;while(ne>x && space(int(s[ne-1]))){ne--;}
+        let v:int=colon+1;while(v<y && space(int(s[v]))){v++;}
+        val n:int=listed(s,x,ne,utf8("min-width max-width width min-height max-height height prefers-color-scheme prefers-reduced-motion orientation hover any-hover pointer any-pointer"));
+        if(n>=1 && n<=6){
+            val size:int=length(s,v,y);if(!is_length(size)){return false;}
+            let view:int=view_width();if(n>=4){view=view_height();}
+            if(n==1 || n==4){return view>=size;}if(n==2 || n==5){return view<=size;}return view==size;
+        }
+        if(n==7){return same(s,v,y,utf8("light"));}
+        if(n==8){return same(s,v,y,utf8("no-preference"));}
+        if(n==9){return same(s,v,y,utf8("landscape"));}
+        if(n==10 || n==11){return same(s,v,y,utf8("hover"));}
+        if(n==12 || n==13){return same(s,v,y,utf8("fine"));}
+        return false;
+    }
+    // Range syntax: (width >= 600px), (400px < width), or a bare feature.
+    let op:int=x;while(op<y && s[op]!=60 && s[op]!=62 && s[op]!=61){op++;}
+    if(op==y){return listed(s,x,y,utf8("color hover pointer"))!=0;}
+    let oe:int=op;while(oe<y && (s[oe]==60 || s[oe]==62 || s[oe]==61)){oe++;}
+    let le:int=op;while(le>x && space(int(s[le-1]))){le--;}
+    let r:int=oe;while(r<y && space(int(s[r]))){r++;}
+    let name_left:bool=true;let na:int=x;let nb:int=le;let va:int=r;let vb:int=y;
+    if(listed(s,x,le,utf8("width height"))==0){name_left=false;na=r;nb=y;va=x;vb=le;}
+    val which:int=listed(s,na,nb,utf8("width height"));if(which==0){return false;}
+    val size:int=length(s,va,vb);if(!is_length(size)){return false;}
+    let view:int=view_width();if(which==2){view=view_height();}
+    let left:int=view;let right:int=size;if(!name_left){left=size;right=view;}
+    val less:bool=s[op]==60;val greater:bool=s[op]==62;val equal:bool=s[oe-1]==61;
+    if(less){if(equal){return left<=right;}return left<right;}
+    if(greater){if(equal){return left>=right;}return left>right;}
+    return left==right;
+}
+/// @supports prelude: kept unless it is a negation.
+safe fn supports_matches(borrow s:slice<byte>,a:int,b:int):bool{
+    let i:int=a;while(i<b && space(int(s[i]))){i++;}
+    return !(same(s,i,i+3,utf8("not")) && (i+3>=b || !ident_char(int(s[i+3]))));
+}
 /// End of a whitespace-delimited token that keeps parentheses together.
 safe fn token_end(borrow s:slice<byte>,a:int,b:int):int{
     let i:int=a;let depth:int=0;
