@@ -1,0 +1,1 @@
+fn main() { val t = b"\u00e9"; }

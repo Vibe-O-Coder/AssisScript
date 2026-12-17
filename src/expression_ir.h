@@ -24,7 +24,7 @@ static IRExpr *ir_expression(Node *n){
     }
     else if(n->kind==N_CALL&&n->fn&&!n->fn->owner&&!n->fn->foreign){
         value.kind=IV_CALL;value.callee=n->fn;value.effects=IR_CALL|IR_TRAP;
-        if(!n->fn->pure)value.effects|=IR_READ|IR_WRITE|IR_ALLOC|IR_IO;else if(!pure_scalar_params(n->fn))value.effects|=IR_READ;
+        if(!n->fn->pure)value.effects|=IR_READ|IR_WRITE|IR_ALLOC|IR_IO;else if(pure_reads(n->fn))value.effects|=IR_READ;
         for(int i=0;i<n->items.n;i++){Node *arg=n->items.v[i];if(!arg->ir)return NULL;push(&value.arguments,arg->ir);value.effects|=arg->ir->effects;}
     }
     else return NULL;

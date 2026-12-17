@@ -1,8 +1,11 @@
-"""Language gaps found while writing the AssisBrowser (AssisBrowser
+"""Extra coverage for the language gaps found while writing the AssisBrowser (AssisBrowser
 docs/LACUNAS-ASSISSCRIPT.md, December 2026): disjoint borrows per field,
 borrow(static) results, joined text literals, b"..." byte literals, val
 slices and pure fn over slices, binary::Buffer.append_int, moving a field in a
-method of a class with drop, address_of and reassigning own locals.
+method of a class with drop, address_of and reassigning own locals. The
+per-gap cases live in tests/cases and tests/rejections; this file adds the
+combinations: assigning a field while the right side borrows a sibling,
+swapping own fields, borrow(static) deduced from literal returns.
 Runs in the default safe profile, without --legacy."""
 import importlib
 import json
@@ -83,7 +86,7 @@ class LanguageGaps(unittest.TestCase):
         self.rejected('fn ruim(borrow a:slice<byte>):borrow(static) slice<byte>{ return a; }\n'
                       'fn main():void{ print(ruim("x")); }\n', 'borrow(static)')
         self.rejected('fn ruim():borrow mut(static) slice<byte>{ return "a"; }\nfn main():void{}\n',
-                      'somente leitura')
+                      'só existe para leitura')
 
     # 3 and 4. Joined literals and byte literals
     def test_joined_and_byte_literals(self):

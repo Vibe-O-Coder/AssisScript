@@ -1,0 +1,7 @@
+class Pagina { let soma: int; fn init(mut self): void { self.soma = 0; } }
+class Aba {
+    own pagina: Pagina;
+    fn init(mut self): void { self.pagina = new Pagina(); }
+    fn errado(mut self): int { borrow mut p: Pagina = self.pagina; print(self.pagina.soma); p.soma = 1; return p.soma; }
+}
+fn main(){ own a = new Aba(); print(a.errado()); }

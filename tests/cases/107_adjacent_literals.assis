@@ -1,0 +1,12 @@
+// Literais vizinhos se juntam em tempo de compilação.
+fn ajuda(): borrow(static) slice<byte> {
+    return "uso: programa [opções]\n"
+           "  -h  ajuda\n"
+           "  -v  versão";
+}
+fn main() {
+    val s = "abc" "def";
+    print(len(s), s);
+    print(ajuda());
+    print("um" " " "dois");
+}

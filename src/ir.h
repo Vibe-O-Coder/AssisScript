@@ -23,7 +23,7 @@ static unsigned ir_effects(Node *n){
     case N_INDEX:e|=IR_READ|IR_TRAP;break;
     case N_NEW:if(!value_type(n->ty))e|=IR_ALLOC|IR_TRAP;if(n->op==T_TRY_NEW)e|=IR_DROP|IR_CALL|IR_WRITE;break;
     case N_ARRAY:e|=IR_ALLOC|IR_WRITE|IR_TRAP;break;
-    case N_CALL:e|=IR_CALL|IR_TRAP;if(!(n->fn?n->fn->pure:n->a->ty.ref->pure))e|=IR_READ|IR_WRITE|IR_ALLOC|IR_IO;else for(int i=0;i<n->items.n;i++)if(slice_type(((Node*)n->items.v[i])->ty))e|=IR_READ;break;
+    case N_CALL:e|=IR_CALL|IR_TRAP;if(!(n->fn?n->fn->pure:n->a->ty.ref->pure))e|=IR_READ|IR_WRITE|IR_ALLOC|IR_IO;else if(n->fn?pure_reads(n->fn):!pure_value(n->a->ty))e|=IR_READ;break;
     case N_ASSIGN:e|=IR_WRITE;if(n->replace_owned)e|=IR_DROP;break;
     case N_FREE:case N_DEFER:e|=IR_DROP|IR_WRITE;break;
     case N_UNSAFE:e|=IR_UNSAFE;break;
@@ -34,7 +34,7 @@ static unsigned ir_effects(Node *n){
         else if(n->op==T_GROW)e|=IR_ALLOC|IR_TRAP|IR_READ|IR_WRITE|IR_DROP;
         else if(n->op==T_MOVE)e|=IR_WRITE;
         else if(n->op==T_SLICE_MAKE||n->op==T_ASSERT||n->op==T_LEN)e|=IR_READ|IR_TRAP;
-        else if(n->op!=T_U8&&n->op!=T_I64&&n->op!=T_BOOL&&n->op!=T_NUMTYPE&&n->op!=T_BYTES&&n->op!=T_TEXT&&n->op!=T_ADDRESS_OF)e|=IR_IO|IR_READ|IR_WRITE|IR_TRAP;
+        else if(n->op!=T_U8&&n->op!=T_I64&&n->op!=T_BOOL&&n->op!=T_NUMTYPE&&n->op!=T_BYTES&&n->op!=T_TEXT)e|=IR_IO|IR_READ|IR_WRITE|IR_TRAP;
         break;
     default:break;
     }

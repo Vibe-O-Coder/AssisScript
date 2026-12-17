@@ -72,7 +72,7 @@ static void readability_scan(Function *f,Node *n,int *modes,bool *self_mut,int *
     }
     if(n->kind==N_RETURN&&n->a){
         Node *a=n->a;
-        if(a->kind==N_STR||(a->kind==N_BUILTIN&&a->op==T_UTF8)){if(*returns_from==-3)*returns_from=-4;else if(*returns_from!=-4)*returns_other=true;}
+        if(a->kind==N_STR||(a->kind==N_BUILTIN&&a->op==T_UTF8&&a->items.n==1&&((Node*)a->items.v[0])->kind==N_STR)){if(*returns_from==-3)*returns_from=-5;else if(*returns_from!=-5)*returns_other=true;}
         else if(a->kind==N_SELF){if(*returns_from==-3)*returns_from=-1;else if(*returns_from!=-1)*returns_other=true;}
         else if(a->kind==N_NAME){int i=readability_param_index(f,a);if(i>=0&&f->result_mode<=1)modes[i]=1;*returns_other=true;}
         else{
@@ -102,13 +102,16 @@ static void apply_implicit_modes(Function *f){
     readability_scan(f,f->body,modes,&self_mut,&returns_from,&returns_other);
     /* Methods without a receiver are legacy (collection templates included). */
     if(f->owner&&!f->receiver_mode)return;
-    /* A slice result whose every return is a text literal borrows static data. */
-    if(!returns_other&&returns_from==-4&&slice_type(f->result)&&(!f->result_mode||(f->result_mode==2&&f->result_from==-2))){f->result_mode=2;f->result_from=-3;}
+    /* A slice<byte> result whose every return is a text literal borrows the
+     * program image: same as writing borrow(static). */
+    if(!returns_other&&returns_from==-5&&slice_type(f->result)&&(!f->result_mode||(f->result_mode==2&&f->result_from==-2))){f->result_mode=2;f->result_from=ORIGIN_STATIC;}
     bool managed=f->safe||(safe_entry&&!f->explicit_unsafe&&!f->pure&&!readability_stdlib(f->t)&&!readability_legacy(f->body));
     if(managed)for(int i=0;i<n;i++){
         Var *v=f->params.v[i];if(v->implicit_mode!=-1||!readability_resource(v->ty))continue;
         v->ownership=modes[i]?modes[i]:2;v->implicit_mode=v->ownership;
     }
+    /* pure fn reads its slices: an unmarked slice parameter is a shared borrow. */
+    if(f->pure)for(int i=0;i<n;i++){Var *v=f->params.v[i];if(v->implicit_mode==-1&&slice_type(v->ty)){v->ownership=2;v->implicit_mode=2;}}
     if(managed&&!f->result_mode&&readability_resource(f->result)){
         int from=returns_other?-2:returns_from==-3?-2:returns_from;
         int mode=from==-1?f->receiver_mode:from>=0?((Var*)f->params.v[from])->ownership:0;

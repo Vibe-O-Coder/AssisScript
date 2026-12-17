@@ -126,6 +126,8 @@ fn main() {
 
 `String`: `+`, `+=`, `==`/`<`, `len(s)`, `s.contains(x)`, `s.find(x)`,
 `s.copy()`; campo `own nome: String`; entra onde se espera `slice<byte>`.
+Literais vizinhos se juntam (`"abc" "def"`); `b"\x89PNG"` é `slice<byte>` de
+bytes crus; `fn nome(): borrow(static) slice<byte>` devolve um literal.
 
 ## Traits
 

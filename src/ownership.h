@@ -23,9 +23,6 @@ static void owned_type(Type t,Token *where){
     for(int i=0;i<cls->fields.n;i++){Field *f=cls->fields.v[i];if(f->owned)owned_type(f->ty,f->t);else if(cls->closure&&f->borrowed){if(!resource_type(f->ty))error(f->t,"captura borrow exige referência gerenciada");}else if(cls->closure?!pure_value(f->ty):!plain_type(f->ty))error(where,"own struct exige campos escalares ou campos own explícitos; captura val exige Copy");}
     cls->owned_state=2;owned_shape_depth--;
 }
-/* Shared stand-in for program data: borrow(static) results derive from it. */
-static Token static_data_token={.text="static"};
-static Var static_data_place={.t=&static_data_token,.ownership=2,.static_text=true};
 static TypeRef *call_contract(Node *n){return n->fn?function_type(n->fn).ref:n->a->ty.ref;}
 static Var *memory_handle(Var *v){while(v&&v->parent)v=v->parent;return v;}
 static Var *memory_root(Var *v){v=memory_handle(v);while(v&&v->root)v=memory_handle(v->root);return v;}
@@ -41,13 +38,27 @@ static Var *memory_place(Node *n){
     }
     return NULL;
 }
+static bool owned_type_ok(Type t){return pointer_like(t)&&!slice_type(t)&&!equal_type(t,type_str);}
 static Var *managed_origin(Node *n){
     if(n&&n->kind==N_BUILTIN&&n->op==T_UTF8)return n->place;
     if(!n)return NULL;Var *v=memory_place(n);if(v)return v;
-    if(n->kind==N_CALL){TypeRef *r=call_contract(n);if(r->result_mode>=2&&r->result_from==-3)return &static_data_place;return r->result_mode>=2?managed_origin(r->result_from==-1?(r->closure?n->a:n->a->a):n->items.v[r->result_from]):NULL;}
+    if(n->kind==N_CALL){TypeRef *r=call_contract(n);
+        /* borrow(static) results borrow the program image, like utf8("..."). */
+        if(r->result_mode>=2&&r->result_from==ORIGIN_STATIC){if(!n->place){n->place=mem(sizeof(*n->place));n->place->t=n->t;n->place->ty=n->ty;n->place->ownership=2;n->place->static_text=true;}return n->place;}
+        return r->result_mode>=2?managed_origin(r->result_from==-1?(r->closure?n->a:n->a->a):n->items.v[r->result_from]):NULL;}
     if(n->kind==N_NEW||n->kind==N_ARRAY)return NULL;
     v=managed_origin(n->a);if(v)return v;v=managed_origin(n->b);if(v)return v;
     for(int i=0;i<n->items.n;i++){v=managed_origin(n->items.v[i]);if(v)return v;}return NULL;
+}
+/* Text whose bytes live in the program image for its whole run. */
+static bool static_text(Node *n){
+    if(!n)return false;
+    if(n->kind==N_STR)return true;
+    if(n->kind==N_NAME&&n->var&&n->var->literal)return true;
+    if(n->kind==N_BUILTIN&&n->op==T_UTF8)return n->items.n==1&&((Node*)n->items.v[0])->kind==N_STR;
+    if(n->kind==N_CALL){TypeRef *r=call_contract(n);return r->result_mode==2&&r->result_from==ORIGIN_STATIC;}
+    if(n->kind==N_COND)return static_text(n->b)&&static_text(n->c);
+    return false;
 }
 static void collect_places(Node *n){
     if(!n)return;collect_places(n->a);collect_places(n->b);collect_places(n->c);collect_places(n->step);
@@ -59,37 +70,36 @@ static void memory_alive(Var *v,Token *t,bool whole){
     for(Var *p=memory_handle(v);p&&p->root;p=memory_handle(p->root))if(p->root->moved)error(t,"uso de proprietário movido ou liberado");
     if(whole)for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p->moved&&descendant(p,v))error(t,"uso de proprietário parcialmente movido: %s",v->t->text);}
 }
-/* Loans live on the place they borrow (a field place or a root binding), so
- * `self.a` and `self.b` can be borrowed at the same time. A loan conflicts with
- * loans on the same place, on an enclosing place, or (for whole uses) on a
- * place inside it. The receiver mode of a non-mut borrow stays on the handle. */
-static bool loan_conflict(Var *v,bool whole,bool shared_too){
-    for(Var *p=v;p;p=p->parent)if(p->exclusive||(shared_too&&p->shared))return true;
-    if(whole)for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p!=v&&descendant(p,v)&&(p->exclusive||(shared_too&&p->shared)))return true;}
-    return false;
+/* Loans sit on the place that was borrowed: the owner itself or one of its own
+ * fields. Two places conflict when one contains the other, so `self.a` and
+ * `self.b` can be borrowed at the same time while `self` and `self.a` cannot.
+ * An intermediate step (whole=false) only checks the path above the place. */
+static Var *loan_conflict(Var *v,bool write,bool whole){
+    for(Var *p=v;p;p=p->parent)if(p->exclusive||(write&&p->shared))return p;
+    if(whole)for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p!=v&&descendant(p,v)&&(p->exclusive||(write&&p->shared)))return p;}
+    return NULL;
 }
-/* A pinned place holds the address an assignment is about to store into:
- * only replacing it (or something inside it) as a whole is a conflict. */
-static bool loan_pinned(Var *v){if(v->pinned)return true;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p->pinned&&descendant(p,v))return true;}return false;}
 static void memory_access(Var *v,Token *t,bool write,bool whole){
-    if(!v||v->deferred)return;memory_alive(v,t,whole);Var *h=memory_handle(v);
-    if(loan_conflict(v,whole,false))error(t,"borrow incompatível: proprietário possui borrow mut ativo: %s",h->t->text);
-    if(write&&(h->ownership==2||loan_conflict(v,whole,true)||(whole&&loan_pinned(v))))error(t,"mutação exige acesso exclusivo; há borrow ativo");
+    if(!v||v->deferred)return;memory_alive(v,t,whole);Var *h=memory_handle(v),*c=loan_conflict(v,false,whole);
+    if(c)error(t,"borrow incompatível: proprietário possui borrow mut ativo: %s",c->t->text);
+    if(write&&(h->ownership==2||loan_conflict(v,true,whole)))error(t,"mutação exige acesso exclusivo; há borrow ativo");
 }
+static bool memory_pinned(Var *v){if(v->pinned)return true;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p->pinned&&descendant(p,v))return true;}return false;}
 static void loan_add(Var *v,int mode,Token *t,bool temporary){
     if(!v||v->deferred)error(t,"borrow exige o nome de um own ou borrow gerenciado");
     Var *h=memory_handle(v);memory_alive(v,t,true);
-    if(loan_conflict(v,true,mode==3)||(mode==3&&(h->ownership==2||loan_pinned(v))))error(t,"borrow incompatível com empréstimo ativo");
+    if(loan_conflict(v,mode==3,true)||(mode==3&&(h->ownership==2||memory_pinned(v))))error(t,"borrow incompatível com empréstimo ativo");
     if(mode==2)v->shared++;else v->exclusive=true;
     if(temporary){push(&memory_temps,v);push(&memory_temps,(void*)(intptr_t)mode);}
 }
 static void loans_end(int from){
     while(memory_temps.n>from){int mode=(int)(intptr_t)memory_temps.v[--memory_temps.n];Var *v=memory_temps.v[--memory_temps.n];if(mode==2)v->shared--;else if(mode==4)v->pinned--;else v->exclusive=false;}
 }
-/* The saved address of an assignment target only needs its owner to stay
- * alive and unmoved: siblings may still be borrowed mut by the right side. */
+/* The address an assignment stores into only needs its holder to stay alive
+ * and in place: the right side may still borrow mut or move a sibling field
+ * (`self.n = self.b.usa(self.a)`, `self.a = move(self.b)`). */
 static void reserve_address(Var *v,Token *t){
-    memory_access(memory_handle(v),t,false,false);v->pinned++;
+    memory_access(v,t,false,false);v->pinned++;
     push(&memory_temps,v);push(&memory_temps,(void*)(intptr_t)4);
 }
 static void no_escape(Node *n){
@@ -118,25 +128,20 @@ static Var *borrow_reference(Node *n,int mode){
 static void memory_consume(Var *v,Token *t,bool whole){
     if(v&&whole&&v->capture_roots.n)error(t,"closure com captura borrow não pode escapar por move ou retorno; passe borrow");
     if(!v||v->ownership!=1||(memory_handle(v)->ownership!=1&&!(v->parent&&memory_handle(v)->ownership==3))||v->root)error(t,"somente own pode ser movido ou liberado");
-    /* A method of a class with drop may take a field of its own `borrow mut
-     * self` if it puts a value back before leaving (checked by memory_lent). */
-    for(Var *parent=v->parent;parent;parent=parent->parent){Class *c=object(parent->ty)?find_class(parent->ty.name):NULL;if(c&&(c->closure||find_method(c,"drop",NULL))&&!(checking->owner==c&&same(checking->t->text,"drop"))&&!(c->closure==false&&parent==checking->receiver&&parent->ownership==3))error(t,"campo de classe com drop ou captura de closure não pode ser consumido parcialmente");}
+    /* A method of a class with drop may take a field of its own receiver out,
+     * as long as it puts one back before every exit (see receiver_restored). */
+    for(Var *parent=v->parent;parent;parent=parent->parent){Class *c=object(parent->ty)?find_class(parent->ty.name):NULL;if(c&&(c->closure||find_method(c,"drop",NULL))&&!(checking->owner==c&&(same(checking->t->text,"drop")||(!c->closure&&parent==checking->receiver))))error(t,"campo de classe com drop ou captura de closure não pode ser consumido parcialmente");}
     memory_alive(v,t,whole);Var *h=memory_handle(v);
-    if(loan_conflict(v,true,true)||loan_pinned(v))error(t,"não é possível mover/liberar proprietário com borrow ativo");
+    if(loan_conflict(v,true,true)||memory_pinned(v))error(t,"não é possível mover/liberar proprietário com borrow ativo");
     if(h->loop<memory_loop)error(t,"não é possível consumir proprietário externo dentro de laço");
     v->moved=true;
 }
-/* Leaving a method of a class with drop: a field moved out of `borrow mut
- * self` must have been put back, or drop would see an empty owner. */
-static void memory_lent(Token *t){
-    for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];
-        if(!p->moved||!p->parent)continue;Var *h=memory_handle(p);
-        /* Only classes with drop: other classes keep the release idiom
-         * (`own antigo = move(self.campo)`), checked for null at run time. */
-        Class *c=object(p->parent->ty)?find_class(p->parent->ty.name):NULL;
-        if(h==checking->receiver&&h->ownership==3&&p->parent==h&&c&&find_method(c,"drop",NULL)&&!same(checking->t->text,"drop"))error(t,"campo own movido de borrow mut precisa receber um valor antes de sair da função: %s",p->t->text);}
-}
 static Node *borrow_capture_initializer;
+static void receiver_restored(Token *t){
+    Var *self=checking->receiver;Class *c=checking->owner;
+    if(!self||!c||same(checking->t->text,"drop")||!find_method(c,"drop",NULL))return;
+    for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p!=self&&p->moved&&descendant(p,self))error(t,"devolva o campo movido %s antes de sair: classe com drop precisa dele inteiro",p->t->text);}
+}
 static void memory_take(Node *n){
     if(slice_type(n->ty))error(n->t,"slice não possui os dados; use borrow com origem viva");
     owned_type(n->ty,n->t);
@@ -268,8 +273,7 @@ static bool memory_mentions(Node *n,Var *v){
 }
 static void memory_release(Var *v){
     if(v->loan_released)return;v->loan_released=true;
-    Var *at=v->loan?v->loan:v->root;
-    if(at){if(v->ownership==2)at->shared--;if(v->ownership==3)at->exclusive=false;}
+    if(v->root){if(v->ownership==2)v->root->shared--;if(v->ownership==3)v->root->exclusive=false;}
     for(int j=0;j<v->capture_roots.n;j++)((Var*)v->capture_roots.v[j])->shared--;
 }
 static void memory_release_unused(Node *block,int next,int scope_start){
@@ -277,7 +281,7 @@ static void memory_release_unused(Node *block,int next,int scope_start){
         Var *v=memory_scope.v[k];if(!v->last_use||v->loan_released||(!v->root&&!v->capture_roots.n))continue;
         bool used=false;
         for(int j=next;j<block->items.n&&!used;j++)used=memory_mentions(block->items.v[j],v);
-        for(int d=scope_start;d<memory_scope.n&&!used;d++){Var *w=memory_scope.v[d];if(w!=v&&!w->loan_released&&w->root==v)used=true;}
+        for(int d=scope_start;d<memory_scope.n&&!used;d++){Var *w=memory_scope.v[d];if(w!=v&&!w->loan_released&&w->root&&memory_handle(w->root)==v)used=true;}
         if(!used)memory_release(v);
     }
 }
@@ -307,41 +311,35 @@ static int memory_stmt(Node *n){
             /* for (x in xs) over a legacy (unmanaged) collection: no loan to track. */
             if((!source||!resource_type(v->ty))&&!strncmp(v->t->text,"$items",6)){v->ownership=0;memory_expr(n->a);push(&memory_scope,v);break;}
             if(!source||!resource_type(v->ty))error(n->t,"borrow exige o nome de um own ou borrow gerenciado");
-            loan_add(source,v->ownership,n->t,false);v->root=memory_handle(source);v->loan=source;
+            loan_add(source,v->ownership,n->t,false);v->root=source;
         }else{memory_expr(n->a);no_escape(n->a);}
         push(&memory_scope,v);break;
     }
     case N_ASSIGN:{
-        Var *v=managed_origin(n->a);bool owned_field=n->a->kind==N_MEMBER&&n->a->field->owned;
-        /* `dono = new T(...)` on an own local releases the previous value (if it
-         * was not moved) and takes the new one: same as an own field. */
-        bool owned_local=n->a->kind==N_NAME&&v&&v==n->a->var&&v->ownership==1&&!v->deferred&&!v->root&&!v->parent;
-        if(owned_local){
-            if(n->op!='=')error(n->t,"own aceita somente atribuição simples");
-            if(v->capture_roots.n)error(n->t,"closure com captura borrow não pode ser reatribuída");
-            if(loan_conflict(v,true,true)||v->pinned)error(n->t,"mutação exige acesso exclusivo; há borrow ativo");
-            if(v->moved&&v->loop<memory_loop)error(n->t,"reinicialize o own movido fora do laço ou antes de movê-lo");
-            memory_take(n->b);n->replace_owned=true;v->moved=false;
-            for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(descendant(p,v))p->moved=false;}
-            loans_end(0);break;
-        }
+        Var *v=managed_origin(n->a);bool owned_field=n->a->kind==N_MEMBER&&n->a->field->owned,own_name=false;
         if(owned_field){
             if(!v||!memory_place(n->a))error(n->t,"campo own exige posição em proprietário gerenciado");
             (void)memory_reference(n->a->a,false,false);memory_access(memory_handle(v),n->t,true,false);
-            if(loan_conflict(memory_place(n->a),true,true))error(n->t,"mutação de campo own exige acesso exclusivo; há borrow ativo");
+            if(loan_conflict(v,true,true))error(n->t,"mutação exige acesso exclusivo; há borrow ativo");
             if(n->op!='=')error(n->t,"campo own aceita somente atribuição simples");
         }else{
-            memory_expr(n->a);
-            if(n->a->ownership==2)error(n->t,"mutação exige acesso exclusivo");
-            if(v&&n->a->kind==N_NAME)error(n->t,"referência own/borrow/defer não pode ser reatribuída");
-            memory_access(v,n->t,true,false);
+            bool own_target=v&&n->a->kind==N_NAME&&v->ownership==1&&!v->deferred&&!v->parent&&!v->root;
+            if(!own_target)memory_expr(n->a);
+            if(!own_target&&n->a->ownership==2)error(n->t,"mutação exige acesso exclusivo");
+            /* `dono = new T(...)` releases the previous value (if not moved) and takes the new one. */
+            if(v&&n->a->kind==N_NAME&&!(own_target&&n->op=='='&&owned_type_ok(n->a->ty)))
+                error(n->t,v->ownership==1&&n->op!='='?"own aceita somente atribuição simples: dono = new T(...)":"referência borrow/defer não pode ser reatribuída");
+            if(v&&n->a->kind==N_NAME){
+                Var *h=memory_handle(v);if(loan_conflict(v,true,true))error(n->t,"não é possível reatribuir proprietário com borrow ativo: %s",v->t->text);
+                if(h->loop<memory_loop&&v->moved)error(n->t,"proprietário movido fora do laço não pode ser reatribuído dentro dele");
+                own_name=true;
+            }
+            else memory_access(v,n->t,true,false);
         }
         /* Reserve the saved address: reads are permitted while the RHS runs. */
-        /* An own field may be moved out by its own right side
-         * (`self.a = f(move(self.a))`): pin the object that holds it. */
-        Var *pin=owned_field&&memory_place(n->a)?memory_place(n->a)->parent:v;
-        int old=memory_temps.n;if(pin&&!pin->deferred)reserve_address(pin,n->t);
-        if(owned_field){memory_take(n->b);n->replace_owned=true;v->moved=false;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(descendant(p,v))p->moved=false;}}
+        int old=memory_temps.n;if(v&&!v->deferred&&!own_name)reserve_address(owned_field?v->parent:v,n->t);
+        if(own_name){memory_take(n->b);n->replace_owned=true;v->moved=false;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(descendant(p,v))p->moved=false;}}
+        else if(owned_field){memory_take(n->b);n->replace_owned=true;v->moved=false;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(descendant(p,v))p->moved=false;}}
         else{memory_expr(n->b);no_escape(n->b);}loans_end(old);break;
     }
     case N_FREE:case N_DEFER:{
@@ -366,7 +364,7 @@ static int memory_stmt(Node *n){
         bool *before=memory_snapshot(),*joined=mem((size_t)memory_places.n);flow=0;bool live=false;
         for(int i=0;i<n->items.n;i++){
             memory_restore(before);Node *arm=n->items.v[i];
-            for(int j=0;j<arm->items.n;j++){Var *v=((Node*)arm->items.v[j])->var;v->loop=memory_loop;if(v->ownership==2)v->root=memory_handle(source);}
+            for(int j=0;j<arm->items.n;j++){Var *v=((Node*)arm->items.v[j])->var;v->loop=memory_loop;if(v->ownership==2)v->root=source;}
             int f=memory_stmt(arm->a);flow|=f;
             if(f&FLOW_NORMAL){live=true;for(int j=0;j<memory_places.n;j++)joined[j]|=((Var*)memory_places.v[j])->moved;}
         }
@@ -382,13 +380,14 @@ static int memory_stmt(Node *n){
             Node *m=node(N_BUILTIN,n->a->t);m->op=T_MOVE;push(&m->items,n->a);m->ty=n->a->ty;n->a=m;
         }
         if(n->a&&checking->result_mode==1)memory_take(n->a);
+        else if(n->a&&checking->result_mode>=2&&checking->result_from==ORIGIN_STATIC){
+            memory_expr(n->a);if(!static_text(n->a))error(n->t,"retorno borrow(static) exige texto literal, utf8(\"...\"), b\"...\" ou outra função borrow(static)");
+        }
         else if(n->a&&checking->result_mode>=2){
-            Var *v=borrow_reference(n->a,checking->result_mode);loans_end(0);
-            if(checking->result_from==-3){if(!v||!memory_root(v)->static_text)error(n->t,"retorno borrow(static) aceita só dados estáticos: texto literal, b\"...\" ou outra função borrow(static)");loans_end(0);memory_lent(n->t);flow=FLOW_RETURN;break;}
-            Var *expected=checking->result_from==-1?checking->receiver:checking->params.v[checking->result_from];
+            Var *v=borrow_reference(n->a,checking->result_mode);loans_end(0);Var *expected=checking->result_from==-1?checking->receiver:checking->params.v[checking->result_from];
             if(!v||memory_root(v)!=expected)error(n->t,"retorno borrow deve derivar do parâmetro declarado; referência local não pode escapar");
             loan_add(v,checking->result_mode,n->t,true);
-        }else{memory_expr(n->a);no_escape(n->a);}loans_end(0);memory_lent(n->t);flow=FLOW_RETURN;break;
+        }else{memory_expr(n->a);no_escape(n->a);}receiver_restored(n->t);flow=FLOW_RETURN;break;
     case N_PRINT:for(int i=0;i<n->items.n;i++){Node *a=n->items.v[i];memory_expr(a);hold_value(a);}break;
     case N_EXPR:memory_expr(n->a);no_escape(n->a);break;
     case N_BREAK:flow=FLOW_BREAK;break;
@@ -407,7 +406,7 @@ static void check_ownership(void){
         if(checking->receiver)push(&memory_places,checking->receiver);
         if(checking->result_mode==1)owned_type(checking->result,checking->t);
         for(int j=0;j<checking->params.n;j++){Var *p=checking->params.v[j];if(p->ownership&&(!equal_type(p->ty,type_str)||p->ownership==1))owned_type(p->ty,p->t);}
-        if(memory_stmt(checking->body)&FLOW_NORMAL)memory_lent(checking->t);
+        if(memory_stmt(checking->body)&FLOW_NORMAL)receiver_restored(checking->t);
     }
     instantiation_site=NULL;
 }

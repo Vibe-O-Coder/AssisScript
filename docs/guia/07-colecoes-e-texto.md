@@ -248,6 +248,35 @@ fn main() {
 `len` e o índice contam **bytes**, não letras. Para caracteres acentuados ou
 emojis, use as funções de `std/unicode.assis` e `std/graphemes.assis`.
 
+### Texto longo, bytes crus e texto devolvido por função
+
+Literais vizinhos se juntam em tempo de compilação, como em C. Assim um texto
+longo pode ocupar várias linhas sem `+` e sem alocar:
+
+```assis
+fn ajuda(): borrow(static) slice<byte> {
+    return "uso: programa [opções]\n"
+           "  -h  ajuda\n"
+           "  -v  versão";
+}
+
+fn main() {
+    print(ajuda());
+    borrow png: slice<byte> = b"\x89PNG\r\n\x1a\n";
+    print(len(png), int(png[0]));
+}
+```
+
+- `borrow(static)` no retorno diz que a função devolve texto que vive o
+  programa inteiro: um literal, `utf8("...")`, `b"..."`, um `val` com literal
+  ou o resultado de outra função `borrow(static)`. Devolver um parâmetro ou um
+  texto montado é erro.
+- `b"..."` é um literal de **bytes**: `\xHH` grava o byte `HH` (em `"\x89"` o
+  escape é o ponto de código U+0089, que ocupa 2 bytes em UTF-8). Ele é um
+  `slice<byte>` e pode conter zeros; `\u` não é aceito.
+- Para escrever números como texto dentro de bytes, use
+  `binary::Buffer.append_int(n)` ([BIBLIOTECA-binary.md](../BIBLIOTECA-binary.md)).
+
 ### Buscar, comparar e dividir texto
 
 `std/str.assis` faz isso em código safe, sem alocar:

@@ -1,0 +1,14 @@
+// Classe com drop pode tirar um campo own e devolvê-lo no mesmo método.
+struct Caixa { let v: int; }
+final class Janela {
+    own caixa: Caixa;
+    fn init(mut self): void { self.caixa = new Caixa(1); }
+    fn trocar(mut self, n: int): void {
+        own t = move(self.caixa);
+        t.v += n;
+        if (n > 5) { self.caixa = new Caixa(100); return; }
+        self.caixa = move(t);
+    }
+    fn drop(mut self): void { print("fechou", self.caixa.v); }
+}
+fn main(){ own j = new Janela(); j.trocar(1); print(j.caixa.v); j.trocar(9); print(j.caixa.v); }

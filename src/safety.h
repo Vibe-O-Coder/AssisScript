@@ -51,7 +51,7 @@ static void safe_node(Node *n){
     if((n->kind==N_NEW&&!value_type(n->ty))||n->kind==N_ARRAY){if(!n->ownership)error(n->t,"alocação em safe exige destino own ou unsafe { ... }");safe_resource(n->cls&&n->cls->closure?class_type(n->cls):n->ty,n->t);}
     if(n->kind==N_BUILTIN){
         if(n->op==T_C_CALLBACK)error(n->t,"c_callback exige unsafe { ... }");
-        if(n->op==T_ADDRESS_OF)error(n->t,"address_of exige unsafe { ... }: o endereço não segue o dono");
+        if(n->address_of)error(n->t,"address_of exige unsafe { ... }");
         if(n->op==T_TEXT||n->op==T_BYTES)error(n->t,"conversão de text externo em safe exige unsafe { ... }");
         if((n->op==T_BUFFER||n->op==T_TRY_BUFFER||n->op==T_ALLOC)&&!n->ownership)error(n->t,"alocação em safe exige destino own");
         if(n->op==T_READ&&!((Node*)n->items.v[0])->ownership)error(n->t,"buffer legado em safe exige unsafe { ... }");

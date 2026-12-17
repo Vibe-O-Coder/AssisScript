@@ -68,7 +68,7 @@ test('ownership rejeita alias, fuga, free duplo e conflitos de empréstimo',()=>
         ['own p:P=new P(); borrow mut a:P=p; print(p.x);',/borrow mut ativo/],
         ['own p:P=new P(); borrow mut a:P=p; borrow b:P=p;',/incompatível/],
         ['own p:P=new P(); borrow a:P=p; free(a);',/somente own/],
-        ['own p:P=new P(); borrow a:P=p; p=new P(); print(a.x);',/borrow ativo/],
+        ['own p:P=new P(); borrow a:P=p; p=new P(); print(a.x);',/reatribuir/],
         ['own p:P=new P(); own q:P=p;',/alocação nova/],
         ['let p:P=new P(); borrow a:P=p;',/borrow exige/],
         ['own p:P=new P(); let a:*int=&p.x;',/ponteiro gerenciado/],
