@@ -7,6 +7,7 @@
     <div type="paragraph" id="count">0</div>
     <div type="button" id="add" on:click="increment">Add one</div>
     <div type="button" id="reset" on:click="reset">Reset</div>
+    <div type="paragraph" id="summary"></div>
     <div type="paragraph" id="status"></div>
   </div>
 </div>

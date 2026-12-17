@@ -31,9 +31,9 @@ static bool page_type(Type t){return page_one_type(t)||page_pair_type(t);}
 /* These names describe VM imports, never a native dynamic-library allowance. */
 static const char *page_web_imports[]={"document_find_by_id","node_set_text","node_set_number","node_set_hidden","node_set_disabled",
     "node_is_hidden","node_is_disabled","node_is_checked","node_focus","node_kind","event_kind","event_target","event_prevent_default",
-    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id"};
+    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id","text_new","text_append","text_append_number","text_append_text","text_length","text_clear","node_set_text_from","text_equals"};
 /* Parameter shapes: i int/handle, b bool, t borrowed text. */
-static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t"};
+static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t","","it","ii","ii","i","i","ii","it"};
 #define PAGE_WEB_FIRST 32
 static int page_web_count(void){return (int)(sizeof(page_web_imports)/sizeof(page_web_imports[0]));}
 static int page_import(Function *f){
