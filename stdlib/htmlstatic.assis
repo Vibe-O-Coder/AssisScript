@@ -313,6 +313,9 @@ public final class Page{
     private let main_used:bool;private let para_open:bool;private let para_start:int;private let para_text:int;
     private let source_bytes:int;private let dropped_count:int;private let style_drops:int;private let base_size:int;
     private own base_copy:*byte;
+    // Scripts: converted to an AssisWeb page when the HTML has JavaScript.
+    private own js:Script;private let script_ok:bool;private let script_written:bool;private let keep_hidden:int;private let script_lost:int;private let script_used:int;
+    private own script_file:*byte;private let script_file_size:int;
 
     fn init(borrow mut self,borrow html:slice<byte>,borrow css:slice<byte>,borrow base:slice<byte>,borrow style_name:slice<byte>,capacity:int):void{
         self.code=2;
@@ -341,6 +344,7 @@ public final class Page{
         self.build(html);
         if(self.code!=0){return;}
         self.inline_styles();
+        self.keep_hidden= -1;self.prepare_script(style_name);if(self.code!=0){return;}
         self.styled=self.sheet.rule_count()>0;self.cascade_open=true;
         self.emit_document(style_name);
         if(self.code==0 && self.used>capacity){self.code=2;}
@@ -361,6 +365,180 @@ public final class Page{
     fn dropped_rules(borrow self):int{return self.sheet.dropped_rules();}
     fn dropped_declarations(borrow self):int{return self.sheet.dropped_declarations();}
     fn dropped_styles(borrow self):int{return self.style_drops;}
+    /// AssisWeb page converted from the JavaScript of the HTML (empty when
+    /// there is none). Save it as script_name(), next to the HTDL.
+    fn script(borrow self):borrow(self) slice<byte>{
+        assert(self.code==0);
+        if(!self.script_written){return slice_of(self.base_copy,0,0);}
+        return self.js.content();
+    }
+    /// File name of the page script: the style name with .assis (script.assis without one).
+    fn script_name(borrow self):borrow(self) slice<byte>{return slice_of(self.script_file,0,self.script_file_size);}
+    /// JavaScript statements, external scripts and event handlers that did not
+    /// make it into the AssisWeb page.
+    fn script_dropped(borrow self):int{
+        let n:int=self.script_lost;
+        if(self.script_ok){n+=self.js.dropped();n+=self.js.handler_count()-self.script_used;}
+        if(n<0){return 0;}return n;
+    }
+    /// Places where the converted script may behave differently (see the comments at its top).
+    fn script_warnings(borrow self):int{if(!self.script_ok){return 0;}return self.js.warnings();}
+
+    // ---- scripts ---------------------------------------------------------
+    /// JavaScript type attribute: absent, empty, a JavaScript MIME type or module.
+    private fn script_type(borrow self,n:int):bool{
+        val k:int=self.find_attr(n,utf8("type"));if(k<0 || self.attrs[k*4+3]==0){return true;}
+        val a:int=self.attrs[k*4+2];val size:int=self.attrs[k*4+3];
+        for(let i:int=0;i+10<=size;i++){
+            let hit:bool=true;borrow word:slice<byte>=utf8("javascript");
+            for(let j:int=0;j<10;j++){if(ascii_lower(int(self.chars[a+i+j]))!=int(word[j])){hit=false;break;}}
+            if(hit){return true;}
+        }
+        return word_index(self.attr_value(k),0,size,utf8("module text/ecmascript application/ecmascript"))!=0;
+    }
+    /// Element that becomes an HTDL button: <button>, <input type=button|submit|reset>,
+    /// or an element with role=button (or an <a> that is not a link) that has a click handler.
+    private fn clickable(borrow self,c:int):bool{
+        val t:int=self.tag_of(c);
+        if(t==76){return true;}
+        if(t==77){
+            val k:int=self.find_attr(c,utf8("type"));val v:int=self.find_attr(c,utf8("value"));
+            if(k<0 || v<0 || !self.nonblank(self.attrs[v*4+2],self.attrs[v*4+3])){return false;}
+            return word_index(self.attr_value(k),0,self.attrs[k*4+3],utf8("button submit reset"))!=0;
+        }
+        if(t==0 || (self.node_field(c,10)&4)!=0 || !self.has_handler(c)){return false;}
+        if(t==13){return self.link_target(c)==0;}
+        val r:int=self.find_attr(c,utf8("role"));
+        return r>=0 && word_index(self.attr_value(r),0,self.attrs[r*4+3],utf8("button"))==1;
+    }
+    /// Handler name index for element c (onclick attribute first, then listeners on its id), or -1.
+    private fn handler_of(borrow self,c:int):int{
+        if(!self.script_ok){return -1;}
+        val piece:int=self.node_field(c,11)-1;
+        if(piece>=0){val n:int=self.js.inline_index(piece);if(n>=0){return n;}}
+        if((self.node_field(c,10)&2)!=0){val k:int=self.find_attr(c,utf8("id"));return self.js.handler_index(self.attr_value(k));}
+        return -1;
+    }
+    /// A hidden element that the script shows later is kept with hidden=true.
+    private fn keep(borrow mut self,c:int):bool{
+        if(!self.script_ok || (self.node_field(c,10)&2)==0){return false;}
+        val k:int=self.find_attr(c,utf8("id"));
+        if(!self.js.referenced(self.attr_value(k))){return false;}
+        self.keep_hidden=c;return true;
+    }
+    private fn any_inline(borrow self):bool{
+        for(let n:int=0;n<self.node_count;n++){if(self.node_field(n,11)>0 && self.js.inline_index(self.node_field(n,11)-1)>=0){return true;}}
+        return false;
+    }
+    private fn has_handler(borrow self,c:int):bool{return self.handler_of(c)>=0;}
+    /// Writes ` on:click="name"` when element c has a click handler.
+    private fn click_attribute(borrow mut self,c:int):void{
+        val n:int=self.handler_of(c);if(n<0){return;}
+        self.append(utf8(" on:click=\""));
+        val size:int=self.js.name_size(n);
+        for(let i:int=0;i<size;i++){val b:int=self.js.name_byte(n,i);self.put(b);}
+        self.put(34);
+        if((self.node_field(c,10)&2)!=0 && self.node_field(c,11)<=0){self.script_used++;}
+        else if((self.node_field(c,10)&2)!=0){
+            val k:int=self.find_attr(c,utf8("id"));if(self.js.handler_index(self.attr_value(k))>=0){self.script_used++;}
+        }
+        if(self.node_field(c,11)>0){self.set_field(c,11,-self.node_field(c,11));}
+    }
+    /// Converts the scripts and onclick attributes; other event attributes are counted as lost.
+    private fn prepare_script(borrow mut self,borrow style_name:slice<byte>):void{
+        // Name: style name with .assis instead of .fs, or script.assis.
+        self.script_file=try_alloc<byte>(1040);if(self.script_file==null){self.code=2;return;}
+        let base:int=0;
+        if(len(style_name)>0 && len(style_name)<=1024){
+            base=len(style_name);
+            for(let i:int=0;i<len(style_name);i++){val c:int=int(style_name[i]);
+                if(c<=32 || c==92 || c==127 || c==35 || c==34 || c==60 || c==38 || c==58 || c==39){base=0;}}
+            if(base>0 && style_name[0]==47){base=0;}
+            if(base>3 && style_name[base-3]==46 && style_name[base-2]==102 && style_name[base-1]==115){base-=3;}
+        }
+        if(base==0){borrow d:slice<byte>=utf8("script");for(let i:int=0;i<6;i++){self.script_file[i]=d[i];}base=6;}
+        else{for(let i:int=0;i<base;i++){self.script_file[i]=style_name[i];}}
+        borrow ext:slice<byte>=utf8(".assis");for(let i:int=0;i<6;i++){self.script_file[base+i]=ext[i];}
+        self.script_file_size=base+6;
+        let any:bool=false;
+        for(let n:int=0;n<self.node_count;n++){
+            val t:int=self.tag_of(n);
+            if(t==84 && self.node_field(n,2)>=0){any=true;}
+            val first:int=self.node_field(n,6);val count:int=self.node_field(n,7);
+            for(let k:int=first;k<first+count;k++){
+                val a:int=self.attrs[k*4];if(self.attrs[k*4+1]>2 && self.chars[a]==111 && self.chars[a+1]==110){any=true;}
+            }
+        }
+        if(!any){return;}
+        self.js=try_new Script(1048576);
+        if(self.js==null || self.js.status()!=0){self.script_lost++;return;}
+        for(let n:int=0;n<self.node_count;n++){
+            val t:int=self.tag_of(n);
+            if(t==84){
+                if(self.find_attr(n,utf8("src"))>=0 && self.script_type(n)){self.script_lost++;continue;}
+                if(!self.script_type(n)){continue;}
+                val c:int=self.node_field(n,2);
+                if(c>=0){
+                    val size:int=self.node_field(c,9);own code:*byte=self.copy_chars(self.node_field(c,8),size);
+                    if(code==null){self.code=2;return;}
+                    if(!self.js.add_script(slice_of(code,0,size))){self.script_lost++;}
+                }
+                continue;
+            }
+            val first:int=self.node_field(n,6);val count:int=self.node_field(n,7);
+            for(let k:int=first;k<first+count;k++){
+                val a:int=self.attrs[k*4];val size:int=self.attrs[k*4+1];
+                if(size<3 || self.chars[a]!=111 || self.chars[a+1]!=110){continue;}
+                if(size==7 && word_index(slice_of(self.chars,a,size),0,size,utf8("onclick"))==1 && ((self.node_field(n,10)&4)==0 || t==77)){
+                    val size:int=self.attrs[k*4+3];own code:*byte=self.copy_chars(self.attrs[k*4+2],size);
+                    if(code==null){self.code=2;return;}
+                    val piece:int=self.js.add_onclick(slice_of(code,0,size));
+                    if(piece>=0){self.set_field(n,11,piece+1);}else{self.script_lost++;}
+                }else if(word_index(slice_of(self.chars,a,size),0,size,utf8("onload"))==0){self.script_lost++;}
+            }
+        }
+        self.js.convert();
+        if(self.js.status()!=0){self.script_lost++;return;}
+        self.script_ok=true;
+        // onclick attributes whose element cannot hold on:click are counted at the end.
+    }
+    /// A copy of chars[start..start+size) (the script reads it while the page is borrowed).
+    private fn copy_chars(borrow self,start:int,size:int):own *byte{
+        own out:*byte=try_alloc<byte>(size+1);
+        if(out!=null){for(let i:int=0;i<size;i++){out[i]=self.chars[start+i];}}
+        return out;
+    }
+    /// <div type=button> for a clickable element in flow content.
+    private fn button(borrow mut self,c:int,d:int):void{
+        val start:int=self.used;val txt:int=self.total_text;
+        self.append(utf8("<div type=button"));
+        if((self.node_field(c,10)&2)!=0){
+            val k:int=self.find_attr(c,utf8("id"));self.put(32);self.attribute_text(utf8("id"),self.attrs[k*4+2],self.attrs[k*4+3]);
+        }
+        if(c==self.keep_hidden){self.append(utf8(" hidden=true"));self.keep_hidden= -1;}
+        val box:int=self.box_group(d);val tg:int=self.text_group(d);self.classes(tg,box);
+        if(self.find_attr(c,utf8("disabled"))>=0){self.append(utf8(" disabled=true"));}
+        self.click_attribute(c);
+        self.append(utf8(">"));val body:int=self.used;
+        self.at_start=true;self.pending_space=false;
+        if(self.tag_of(c)==77){
+            val v:int=self.find_attr(c,utf8("value"));self.text_bytes(self.attrs[v*4+2],self.attrs[v*4+3]);
+        }else{self.flatten(c,false);}
+        if(self.used==body){
+            // No visible text: the accessible name, or nothing.
+            val label:int=self.find_attr(c,utf8("aria-label"));
+            if(label>=0){self.text_bytes(self.attrs[label*4+2],self.attrs[label*4+3]);}
+        }
+        if(!self.finish(start,body,txt,true)){
+            val piece:int=self.node_field(c,11);if(piece<0){self.set_field(c,11,-piece);}
+        }
+        self.at_start=true;self.pending_space=false;
+    }
+    /// Lost onclick attributes: the ones whose element did not become a button or link.
+    private fn count_lost_clicks(borrow mut self):void{
+        if(!self.script_ok){return;}
+        for(let n:int=0;n<self.node_count;n++){if(self.node_field(n,11)>0){self.script_lost++;}}
+    }
 
     // ---- tree ------------------------------------------------------------
     private fn put_char(borrow mut self,c:int):void{
@@ -630,6 +808,7 @@ public final class Page{
             if(t==85){
                 if(self.style_media(n)){self.sheet.add(slice_of(s,j,end-j));}
             }else if(t==3 || t==81){self.add_text(s,j,end,n,true);}
+            else if(t==84){self.add_text(s,j,end,n,false);}
             else if(t==104 || t==127){self.add_text(s,j,end,n,false);}
             let k:int=end;while(k<len(s) && s[k]!=62){k++;}
             resume=k+1;if(resume>len(s)){resume=len(s);}
@@ -936,6 +1115,7 @@ public final class Page{
         if(n>=0 && (self.node_field(n,10)&2)!=0){
             val k:int=self.find_attr(n,utf8("id"));self.put(32);self.attribute_text(utf8("id"),self.attrs[k*4+2],self.attrs[k*4+3]);
         }
+        if(n>=0 && n==self.keep_hidden){self.append(utf8(" hidden=true"));self.keep_hidden= -1;}
         let box:int=-1;if(n>=0){box=self.box_group(d);}
         val txt:int=self.text_group(d);self.classes(txt,box);
     }
@@ -1093,9 +1273,14 @@ public final class Page{
             if(!self.para_open && !self.nonblank(self.node_field(c,8),self.node_field(c,9))){return;}
             self.ensure_para(d);self.text_bytes(self.node_field(c,8),self.node_field(c,9));return;
         }
+        if(self.clickable(c)){
+            self.cascade(c,d+1);
+            if(self.hidden(c,d+1) && !self.keep(c)){self.dropped_count++;return;}
+            self.close_para();self.button(c,d+1);return;
+        }
         if((self.node_field(c,10)&4)!=0){self.dropped_count++;return;}
         self.cascade(c,d+1);
-        if(self.hidden(c,d+1)){self.dropped_count++;return;}
+        if(self.hidden(c,d+1) && !self.keep(c)){self.dropped_count++;return;}
         if(t==42){self.image(c,d+1);return;}
         if(t==40){if(self.para_open){self.type_name(29);self.append(utf8("></div>"));self.at_start=true;self.pending_space=false;}return;}
         if(!block_tag(t)){
@@ -1120,7 +1305,7 @@ public final class Page{
         if(t==0){self.text_bytes(self.node_field(c,8),self.node_field(c,9));return;}
         if((self.node_field(c,10)&4)!=0){self.dropped_count++;return;}
         self.cascade(c,d+1);
-        if(self.hidden(c,d+1)){self.dropped_count++;return;}
+        if(self.hidden(c,d+1) && !self.keep(c)){self.dropped_count++;return;}
         self.phrase_element(c,d+1);
     }
     private fn image(borrow mut self,c:int,d:int):void{
@@ -1166,6 +1351,7 @@ public final class Page{
     }
     private fn block_element(borrow mut self,c:int,d:int):void{
         val t:int=self.tag_of(c);
+        if((t==6 || t==73) && self.button_child(c)){self.container(c,d,5);return;}
         if(t==6 || t==73 || t==70 || (t==58 && (self.node_field(c,10)&1)==0)){self.phrase_root(c,d,6,0,false);return;}
         if(heading_tag(t)){self.phrase_root(c,d,8,t-16,true);return;}
         if(t==43 || t==104 || t==126 || t==127){
@@ -1192,6 +1378,12 @@ public final class Page{
         if(t==74){if(self.form_depth==0){self.container(c,d,22);}else{self.container(c,d,5);}return;}
         self.container(c,d,5);
     }
+    /// A direct child that becomes a button (only flow content can hold one).
+    private fn button_child(borrow self,c:int):bool{
+        let k:int=self.node_field(c,2);
+        while(k>=0){if(self.tag_of(k)!=0 && self.clickable(k)){return true;}k=self.node_field(k,4);}
+        return false;
+    }
     /// A space before an inline element belongs to the text around it.
     private fn flush_space(borrow mut self):void{
         if(self.pending_space && !self.at_start){self.put(32);}self.pending_space=false;
@@ -1217,7 +1409,7 @@ public final class Page{
             if(kind!=0){
                 self.flush_space();
                 val start:int=self.used;val txt:int=self.total_text;
-                self.begin(17,c,d);self.address(utf8("href"),href,kind,true);
+                self.begin(17,c,d);self.address(utf8("href"),href,kind,true);self.click_attribute(c);
                 val label:int=self.find_attr(c,utf8("aria-label"));let labelled:bool=false;
                 if(label>=0 && self.nonblank(self.attrs[label*4+2],self.attrs[label*4+3])){
                     self.put(32);self.attribute_text(utf8("a11y-label"),self.attrs[label*4+2],self.attrs[label*4+3]);labelled=true;}
@@ -1436,11 +1628,18 @@ public final class Page{
                 self.append(utf8("\" language=fluxstyle></div>"));
             }
         }
+        if(self.script_ok && (self.js.statements()>0 || self.js.handler_count()>0 || self.any_inline())){
+            self.script_written=true;
+            self.append(utf8("<div type=script src=\"./"));
+            for(let i:int=0;i<self.script_file_size;i++){val b:int=int(self.script_file[i]);self.put(b);}
+            self.append(utf8("\" format=source></div>"));
+        }
         self.append(utf8("</div>"));
         self.cascade(2,1);
         self.begin(4,2,1);self.append(utf8(">"));
         self.emit_children(2,1,false);self.close_para();
         self.append(utf8("</div></div>"));
+        self.count_lost_clicks();
         self.write_style();
     }
     private fn write_style(borrow mut self):void{
@@ -1458,5 +1657,1818 @@ public final class Page{
             self.flux.close();
         }
         if(self.flux.failed()){self.code=2;}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JavaScript to AssisWeb.
+//
+// `Script` converts the scripts of a page into one AssisWeb page (AssisScript
+// with std/web.assis, compiled with --target page-asv2). It covers the subset
+// that the AssisWeb API v1 can express: integer and boolean globals (kept in
+// `state`, because the page VM keeps nothing between events), functions,
+// click handlers, text built from literals and numbers, hidden/disabled,
+// focus, preventDefault and the console. Click listeners on elements with a
+// literal id are bound statically: the HTML importer writes on:click in the
+// HTDL. Anything else becomes a `// js (linha N)` comment in the page and is
+// counted by dropped(); conversion itself never fails on odd code.
+
+pure fn js_record():int{return 5;}
+pure fn js_node():int{return 7;}
+pure fn js_symbol():int{return 6;}
+pure fn js_function():int{return 10;}
+// Expression kinds.
+pure fn ek_num():int{return 1;}
+pure fn ek_str():int{return 2;}
+pure fn ek_bool():int{return 3;}
+pure fn ek_ident():int{return 4;}
+pure fn ek_binary():int{return 5;}
+pure fn ek_unary():int{return 6;}
+pure fn ek_call():int{return 7;}
+pure fn ek_member():int{return 8;}
+pure fn ek_ternary():int{return 9;}
+pure fn ek_template():int{return 10;}
+pure fn ek_func():int{return 11;}
+pure fn ek_this():int{return 12;}
+pure fn ek_part():int{return 13;}
+pure fn ek_update():int{return 14;}
+pure fn ek_other():int{return 15;}
+// Value types.
+pure fn ty_int():int{return 1;}
+pure fn ty_bool():int{return 2;}
+pure fn ty_str():int{return 3;}
+pure fn ty_text():int{return 4;}
+pure fn ty_node():int{return 5;}
+pure fn ty_event():int{return 6;}
+pure fn ty_void():int{return 7;}
+pure fn ty_func():int{return 8;}
+// Symbol kinds.
+pure fn sk_local():int{return 1;}
+pure fn sk_param():int{return 2;}
+pure fn sk_alias():int{return 3;}
+pure fn sk_state():int{return 4;}
+
+pure fn js_ident_start(c:int):bool{return (c>=65 && c<=90) || (c>=97 && c<=122) || c==95 || c==36 || c>=128;}
+pure fn js_ident_char(c:int):bool{return js_ident_start(c) || (c>=48 && c<=57);}
+pure fn js_digit(c:int):bool{return c>=48 && c<=57;}
+pure fn js_hex(c:int):int{if(c>=48 && c<=57){return c-48;}if(c>=65 && c<=70){return c-55;}if(c>=97 && c<=102){return c-87;}return -1;}
+
+/// JavaScript of one page (script blocks and onclick attributes) to one AssisWeb page.
+public final class Script{
+    private own src:*byte;private let src_used:int;private let src_size:int;
+    // Tokens: kind, start, end, line, newline-before. Kinds: 1 identifier,
+    // 2 integer, 3 decimal, 4 string, 5 punctuation, 6 template text, 7 `,
+    // 8 closing `, 9 ${, 10 } of ${, 11 not understood, 12 end of a piece.
+    private own toks:*int;private let tok_count:int;private let tok_limit:int;
+    // Pieces: first token, end token (the EOF), 1 for an onclick attribute.
+    private own pieces:*int;private let piece_count:int;
+    private let line:int;private own marks:*int;private let mark_count:int;
+    // Expressions: kind, a, b, c, token, next (argument lists), flags.
+    private own ex:*int;private let ex_count:int;private let ex_limit:int;
+    // Symbols: name token, kind, type, aux, depth, reassigned.
+    private own syms:*int;private let sym_count:int;private let sym_limit:int;
+    // Functions: name token, first param token, param count, body start, body
+    // end, return type, flags (1 handler, 2 called, 4 has a wrapper), handler
+    // name, plus 8 parameter types in ptypes.
+    private own funcs:*int;private let func_count:int;private let func_limit:int;
+    private own ptypes:*int;
+    // Deferred handlers: kind (1 click, 2 load, 3 onclick code), body start,
+    // body end, expression body, parameter token, name.
+    private own later:*int;private let later_count:int;private let later_limit:int;
+    // Bindings: id name, handler name. Names: start, size in names_text.
+    private own binds:*int;private let bind_count:int;
+    private own names:*int;private let name_count:int;private own names_text:*byte;private let names_used:int;
+    private own loads:*int;private let load_count:int;
+    private own inline_names:*int;
+    private own result:*byte;private let used:int;private let capacity:int;
+    private own notes:*byte;private let notes_used:int;
+    private let code:int;private let pos:int;private let depth:int;private let indent:int;
+    private let top:bool;private let this_ok:bool;private let inline_handler:bool;private let in_handler:bool;
+    private let ret_index:int;private let event_sym:bool;
+    private let dropped_count:int;private let warning_count:int;private let helpers:int;
+    private let final_pass:bool;private let converted:bool;private let returned:int;private let skipped:int;private let kept:int;private own refs:*int;private let ref_count:int;
+
+    fn init(borrow mut self,capacity:int):void{
+        self.code=2;
+        if(capacity<1024 || capacity>16777216){return;}
+        self.capacity=capacity;self.src_size=131072;self.tok_limit=131072;self.ex_limit=131072;
+        self.sym_limit=1024;self.func_limit=512;self.later_limit=512;
+        self.src=try_alloc<byte>(self.src_size);self.toks=try_alloc<int>(self.tok_limit*js_record());
+        self.pieces=try_alloc<int>(3*1024);self.marks=try_alloc<int>(16);
+        self.ex=try_alloc<int>(self.ex_limit*js_node());self.syms=try_alloc<int>(self.sym_limit*js_symbol());
+        self.funcs=try_alloc<int>(self.func_limit*js_function());self.ptypes=try_alloc<int>(self.func_limit*8);
+        self.later=try_alloc<int>(self.later_limit*6);self.binds=try_alloc<int>(512*2);
+        self.names=try_alloc<int>(2048*2);self.names_text=try_alloc<byte>(65536);self.loads=try_alloc<int>(64);
+        self.inline_names=try_alloc<int>(1024);self.refs=try_alloc<int>(512);
+        self.result=try_alloc<byte>(capacity);self.notes=try_alloc<byte>(65536);
+        if(self.src==null || self.toks==null || self.pieces==null || self.marks==null || self.ex==null || self.syms==null ||
+           self.funcs==null || self.ptypes==null || self.later==null || self.binds==null || self.names==null ||
+           self.names_text==null || self.loads==null || self.inline_names==null || self.refs==null || self.result==null || self.notes==null){return;}
+        self.code=0;self.line=1;
+    }
+    fn status(borrow self):int{return self.code;}
+    /// True when at least one script block or onclick attribute was added.
+    fn has_code(borrow self):bool{return self.piece_count>0;}
+    /// The AssisWeb page (valid after convert(); empty without scripts).
+    fn content(borrow self):borrow(self) slice<byte>{assert(self.code==0);return slice_of(self.result,0,self.used);}
+    /// Statements and bindings left out (each one a comment in the page).
+    fn dropped(borrow self):int{return self.dropped_count+self.skipped;}
+    /// Places where the meaning may differ, such as '/' becoming integer division.
+    fn warnings(borrow self):int{return self.warning_count;}
+    fn handler_count(borrow self):int{return self.bind_count;}
+    /// Statements that reached the page (comments for dropped ones do not count).
+    fn statements(borrow self):int{return self.kept;}
+    /// Name index of the click handler bound to an element id, or -1.
+    fn handler_index(borrow self,borrow id:slice<byte>):int{
+        for(let b:int=0;b<self.bind_count;b++){
+            val n:int=self.binds[b*2];
+            if(n<0 || self.names[n*2+1]!=len(id)){continue;}
+            let equal:bool=true;
+            for(let i:int=0;i<len(id);i++){if(self.names_text[self.names[n*2]+i]!=id[i]){equal=false;break;}}
+            if(equal){return self.binds[b*2+1];}
+        }
+        return -1;
+    }
+    /// True when the script looks up the element with this id.
+    fn referenced(borrow self,borrow id:slice<byte>):bool{
+        for(let r:int=0;r<self.ref_count;r++){
+            val n:int=self.refs[r];if(self.names[n*2+1]!=len(id)){continue;}
+            let equal:bool=true;
+            for(let i:int=0;i<len(id);i++){if(self.names_text[self.names[n*2]+i]!=id[i]){equal=false;break;}}
+            if(equal){return true;}
+        }
+        return false;
+    }
+    /// Name index of the handler of an onclick piece, or -1.
+    fn inline_index(borrow self,piece:int):int{if(piece<0 || piece>=self.piece_count){return -1;}return self.inline_names[piece];}
+    fn name_size(borrow self,n:int):int{return self.names[n*2+1];}
+    fn name_byte(borrow self,n:int,i:int):int{return int(self.names_text[self.names[n*2]+i]);}
+
+    /// Adds a script block. Returns false when the limits are exceeded.
+    fn add_script(borrow mut self,borrow code:slice<byte>):bool{return self.add_piece(code,false)>=0;}
+    /// Adds the code of an onclick attribute; the result names its handler
+    /// through inline_name() after convert(), or -1.
+    fn add_onclick(borrow mut self,borrow code:slice<byte>):int{return self.add_piece(code,true);}
+    /// Handler name for an onclick piece, empty when it could not be bound.
+    fn inline_name(borrow self,piece:int):borrow(self) slice<byte>{
+        assert(piece>=0 && piece<self.piece_count);
+        val n:int=self.inline_names[piece];
+        if(n<0){return slice_of(self.names_text,0,0);}
+        return slice_of(self.names_text,self.names[n*2],self.names[n*2+1]);
+    }
+    /// Click handler bound to an element id by addEventListener/onclick, empty if none.
+    fn handler_for(borrow self,borrow id:slice<byte>):borrow(self) slice<byte>{
+        for(let b:int=0;b<self.bind_count;b++){
+            val n:int=self.binds[b*2];
+            if(n<0 || self.names[n*2+1]!=len(id)){continue;}
+            let equal:bool=true;
+            for(let i:int=0;i<len(id);i++){if(self.names_text[self.names[n*2]+i]!=id[i]){equal=false;break;}}
+            if(equal){val h:int=self.binds[b*2+1];return slice_of(self.names_text,self.names[h*2],self.names[h*2+1]);}
+        }
+        return slice_of(self.names_text,0,0);
+    }
+
+    // ---- lexer ------------------------------------------------------------
+    private fn add_piece(borrow mut self,borrow code:slice<byte>,inline:bool):int{
+        if(self.code!=0 || self.converted){return -1;}
+        if(self.piece_count>=1024 || len(code)>self.src_size-self.src_used-2 || self.tok_count+len(code)/2+64>self.tok_limit){self.skipped++;return -1;}
+        val start:int=self.src_used;
+        for(let i:int=0;i<len(code);i++){self.src[start+i]=code[i];}
+        self.src_used+=len(code);self.src[self.src_used]=byte(10);self.src_used++;
+        val p:int=self.piece_count;self.piece_count++;
+        self.pieces[p*3]=self.tok_count;self.pieces[p*3+2]=0;if(inline){self.pieces[p*3+2]=1;}
+        val saved:int=self.line;if(inline){self.line=0;}
+        self.lex(start,self.src_used);
+        if(inline){self.line=saved;}
+        self.pieces[p*3+1]=self.tok_count;
+        self.token(12,self.src_used,self.src_used,false);
+        self.inline_names[p]= -1;
+        if(self.code!=0){return -1;}
+        return p;
+    }
+    private fn token(borrow mut self,kind:int,a:int,b:int,nl:bool):void{
+        if(self.tok_count>=self.tok_limit-1){self.code=2;return;}
+        val t:int=self.tok_count*js_record();
+        self.toks[t]=kind;self.toks[t+1]=a;self.toks[t+2]=b;self.toks[t+3]=self.line;self.toks[t+4]=int(nl);
+        self.tok_count++;
+    }
+    private fn punct_size(borrow self,i:int,b:int):int{
+        borrow four:slice<byte>=utf8(">>>=");borrow three:slice<byte>=utf8("=== !== **= ... >>> <<= >>= &&= ||= ??=");
+        borrow two:slice<byte>=utf8("=> == != <= >= && || ?? ?. ++ -- += -= *= /= %= &= |= ^= ** << >>");
+        if(i+4<=b){let ok:bool=true;for(let k:int=0;k<4;k++){if(self.src[i+k]!=four[k]){ok=false;}}if(ok){return 4;}}
+        let at:int=0;
+        while(at<len(three)){
+            if(i+3<=b && self.src[i]==three[at] && self.src[i+1]==three[at+1] && self.src[i+2]==three[at+2]){return 3;}
+            at+=4;
+        }
+        at=0;
+        while(at<len(two)){
+            if(i+2<=b && self.src[i]==two[at] && self.src[i+1]==two[at+1]){
+                // ?. followed by a digit is ? and a number.
+                if(two[at]==63 && two[at+1]==46 && i+2<b && js_digit(int(self.src[i+2]))){return 1;}
+                return 2;
+            }
+            at+=3;
+        }
+        return 1;
+    }
+    /// Template text up to ` or ${; returns where lexing continues.
+    private fn template_part(borrow mut self,i:int,b:int):int{
+        let j:int=i;
+        while(j<b && self.src[j]!=96 && !(self.src[j]==36 && j+1<b && self.src[j+1]==123)){
+            if(self.src[j]==92){j++;}else if(self.src[j]==10){self.line++;}
+            j++;
+        }
+        if(j>i){self.token(6,i,j,false);}
+        if(j>=b){self.token(11,j,j,false);return b;}
+        if(self.src[j]==96){self.token(8,j,j+1,false);return j+1;}
+        if(self.mark_count>=16){self.token(11,j,j,false);return b;}
+        self.token(9,j,j+2,false);self.marks[self.mark_count]=0;self.mark_count++;
+        return j+2;
+    }
+    private fn lex(borrow mut self,a:int,b:int):void{
+        let i:int=a;let nl:bool=true;self.mark_count=0;
+        while(i<b && self.code==0){
+            val c:int=int(self.src[i]);
+            if(c==10){self.line++;nl=true;i++;continue;}
+            if(c==32 || c==9 || c==13 || c==12 || c==11){i++;continue;}
+            if(c==47 && i+1<b && self.src[i+1]==47){while(i<b && self.src[i]!=10){i++;}continue;}
+            if(c==47 && i+1<b && self.src[i+1]==42){
+                i+=2;while(i+1<b && !(self.src[i]==42 && self.src[i+1]==47)){if(self.src[i]==10){self.line++;nl=true;}i++;}
+                i+=2;continue;
+            }
+            // HTML comment markers that old pages put around scripts.
+            if(c==60 && i+3<b && self.src[i+1]==33 && self.src[i+2]==45 && self.src[i+3]==45){while(i<b && self.src[i]!=10){i++;}continue;}
+            if(c==45 && nl && i+2<b && self.src[i+1]==45 && self.src[i+2]==62){while(i<b && self.src[i]!=10){i++;}continue;}
+            val start:int=i;
+            if(js_ident_start(c)){
+                while(i<b && js_ident_char(int(self.src[i]))){i++;}
+                self.token(1,start,i,nl);nl=false;continue;
+            }
+            if(js_digit(c) || (c==46 && i+1<b && js_digit(int(self.src[i+1])))){
+                let kind:int=2;
+                if(c==48 && i+1<b && (self.src[i+1]==120 || self.src[i+1]==88)){
+                    i+=2;while(i<b && (js_ident_char(int(self.src[i])))){i++;}
+                }else{
+                    while(i<b && (js_digit(int(self.src[i])) || self.src[i]==95)){i++;}
+                    if(i<b && self.src[i]==46){kind=3;i++;while(i<b && js_digit(int(self.src[i]))){i++;}}
+                    if(i<b && (self.src[i]==101 || self.src[i]==69)){kind=3;i++;if(i<b && (self.src[i]==43 || self.src[i]==45)){i++;}
+                        while(i<b && js_digit(int(self.src[i]))){i++;}}
+                    if(i<b && js_ident_char(int(self.src[i]))){kind=11;while(i<b && js_ident_char(int(self.src[i]))){i++;}}
+                }
+                self.token(kind,start,i,nl);nl=false;continue;
+            }
+            if(c==34 || c==39){
+                i++;
+                while(i<b && int(self.src[i])!=c && self.src[i]!=10){if(self.src[i]==92 && i+1<b){i++;if(self.src[i]==10){self.line++;}}i++;}
+                if(i<b && int(self.src[i])==c){i++;self.token(4,start,i,nl);}else{self.token(11,start,i,nl);}
+                nl=false;continue;
+            }
+            if(c==96){self.token(7,i,i+1,nl);nl=false;i=self.template_part(i+1,b);continue;}
+            if(c==123 && self.mark_count>0){self.marks[self.mark_count-1]++;}
+            if(c==125 && self.mark_count>0){
+                if(self.marks[self.mark_count-1]==0){
+                    self.mark_count--;self.token(10,i,i+1,nl);nl=false;i=self.template_part(i+1,b);continue;
+                }
+                self.marks[self.mark_count-1]--;
+            }
+            if(c<33 || c>126 || c==35 || c==64 || c==92){self.token(11,i,i+1,nl);nl=false;i++;continue;}
+            val size:int=self.punct_size(i,b);
+            self.token(5,i,i+size,nl);nl=false;i+=size;
+        }
+    }
+
+    // ---- tokens -----------------------------------------------------------
+    private fn kind_at(borrow self,t:int):int{return self.toks[t*js_record()];}
+    private fn tstart(borrow self,t:int):int{return self.toks[t*js_record()+1];}
+    private fn tend(borrow self,t:int):int{return self.toks[t*js_record()+2];}
+    private fn line_at(borrow self,t:int):int{return self.toks[t*js_record()+3];}
+    private fn newline_at(borrow self,t:int):bool{return self.toks[t*js_record()+4]!=0;}
+    /// Identifier or punctuation token t spelled exactly as word.
+    private fn eq(borrow self,t:int,borrow word:slice<byte>):bool{
+        val k:int=self.kind_at(t);if(k!=1 && k!=5){return false;}
+        val a:int=self.tstart(t);val b:int=self.tend(t);
+        if(b-a!=len(word)){return false;}
+        for(let i:int=0;i<b-a;i++){if(self.src[a+i]!=word[i]){return false;}}
+        return true;
+    }
+    private fn at(borrow self,borrow word:slice<byte>):bool{return self.eq(self.pos,word);}
+    private fn accept(borrow mut self,borrow word:slice<byte>):bool{if(self.eq(self.pos,word)){self.pos++;return true;}return false;}
+    private fn same_name(borrow self,t:int,u:int):bool{
+        val a:int=self.tstart(t);val b:int=self.tend(t);val c:int=self.tstart(u);
+        if(b-a!=self.tend(u)-c){return false;}
+        for(let i:int=0;i<b-a;i++){if(self.src[a+i]!=self.src[c+i]){return false;}}
+        return true;
+    }
+    private fn opener(borrow self,t:int):bool{
+        val k:int=self.kind_at(t);return k==7 || k==9 || (k==5 && (self.eq(t,utf8("(")) || self.eq(t,utf8("[")) || self.eq(t,utf8("{"))));
+    }
+    private fn closer(borrow self,t:int):bool{
+        val k:int=self.kind_at(t);return k==8 || k==10 || (k==5 && (self.eq(t,utf8(")")) || self.eq(t,utf8("]")) || self.eq(t,utf8("}"))));
+    }
+    /// Index after the bracket that closes the one at t.
+    private fn skip_group(borrow self,t:int):int{
+        let d:int=0;let i:int=t;
+        while(self.kind_at(i)!=12){
+            if(self.opener(i)){d++;}else if(self.closer(i)){d--;if(d==0){return i+1;}}
+            i++;
+        }
+        return i;
+    }
+    private fn keyword(borrow self,t:int):bool{
+        if(self.kind_at(t)!=1){return false;}
+        val a:int=self.tstart(t);
+        return word_index(slice_of(self.src,0,self.src_used),a,self.tend(t),utf8("break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return super switch this throw try typeof var void while with yield async await of"))!=0;
+    }
+
+    // ---- expressions ------------------------------------------------------
+    private fn node(borrow mut self,kind:int,a:int,b:int,c:int,t:int):int{
+        if(self.ex_count>=self.ex_limit){self.code=2;return -1;}
+        val e:int=self.ex_count;self.ex_count++;
+        val p:int=e*js_node();
+        self.ex[p]=kind;self.ex[p+1]=a;self.ex[p+2]=b;self.ex[p+3]=c;self.ex[p+4]=t;self.ex[p+5]= -1;self.ex[p+6]=0;
+        return e;
+    }
+    private fn ek(borrow self,e:int):int{return self.ex[e*js_node()];}
+    private fn ea(borrow self,e:int):int{return self.ex[e*js_node()+1];}
+    private fn eb(borrow self,e:int):int{return self.ex[e*js_node()+2];}
+    private fn ec(borrow self,e:int):int{return self.ex[e*js_node()+3];}
+    private fn et(borrow self,e:int):int{return self.ex[e*js_node()+4];}
+    private fn enext(borrow self,e:int):int{return self.ex[e*js_node()+5];}
+    private fn eflags(borrow self,e:int):int{return self.ex[e*js_node()+6];}
+
+    private fn precedence(borrow self,t:int):int{
+        if(self.kind_at(t)!=5 && !(self.kind_at(t)==1 && (self.eq(t,utf8("instanceof")) || self.eq(t,utf8("in"))))){return 0;}
+        if(self.eq(t,utf8("||")) || self.eq(t,utf8("??"))){return 1;}
+        if(self.eq(t,utf8("&&"))){return 2;}
+        if(self.eq(t,utf8("|"))){return 3;}
+        if(self.eq(t,utf8("^"))){return 4;}
+        if(self.eq(t,utf8("&"))){return 5;}
+        if(self.eq(t,utf8("==")) || self.eq(t,utf8("!=")) || self.eq(t,utf8("===")) || self.eq(t,utf8("!=="))){return 6;}
+        if(self.eq(t,utf8("<")) || self.eq(t,utf8(">")) || self.eq(t,utf8("<=")) || self.eq(t,utf8(">=")) ||
+           self.eq(t,utf8("instanceof")) || self.eq(t,utf8("in"))){return 7;}
+        if(self.eq(t,utf8("<<")) || self.eq(t,utf8(">>")) || self.eq(t,utf8(">>>"))){return 8;}
+        if(self.eq(t,utf8("+")) || self.eq(t,utf8("-"))){return 9;}
+        if(self.eq(t,utf8("*")) || self.eq(t,utf8("/")) || self.eq(t,utf8("%"))){return 10;}
+        if(self.eq(t,utf8("**"))){return 11;}
+        return 0;
+    }
+    private fn expression(borrow mut self):int{
+        val c:int=self.binary(0);if(c<0){return -1;}
+        if(!self.at(utf8("?"))){return c;}
+        val q:int=self.pos;self.pos++;
+        val a:int=self.expression();if(a<0 || !self.accept(utf8(":"))){return -1;}
+        val b:int=self.expression();if(b<0){return -1;}
+        return self.node(ek_ternary(),c,a,b,q);
+    }
+    private fn binary(borrow mut self,minimum:int):int{
+        let left:int=self.unary();if(left<0){return -1;}
+        while(true){
+            val p:int=self.precedence(self.pos);
+            if(p==0 || p<=minimum){return left;}
+            val op:int=self.pos;self.pos++;
+            val right:int=self.binary(p);if(right<0){return -1;}
+            left=self.node(ek_binary(),left,right,0,op);if(left<0){return -1;}
+        }
+        return left;
+    }
+    private fn unary(borrow mut self):int{
+        val t:int=self.pos;
+        if(self.at(utf8("!")) || self.at(utf8("-")) || self.at(utf8("+")) || self.at(utf8("~")) || self.at(utf8("typeof")) ||
+           self.at(utf8("void")) || self.at(utf8("delete")) || self.at(utf8("await")) || self.at(utf8("++")) || self.at(utf8("--"))){
+            self.pos++;val a:int=self.unary();if(a<0){return -1;}
+            return self.node(ek_unary(),a,0,0,t);
+        }
+        if(self.at(utf8("new"))){
+            self.pos++;val a:int=self.postfix(false);if(a<0){return -1;}
+            return self.node(ek_other(),a,0,0,t);
+        }
+        return self.postfix(true);
+    }
+    private fn arguments(borrow mut self):int{
+        // At "(": returns the first argument, -2 for none, -1 on error.
+        self.pos++;let first:int= -2;let last:int= -1;
+        while(!self.at(utf8(")"))){
+            if(self.at(utf8("..."))){return -1;}
+            val a:int=self.expression();if(a<0){return -1;}
+            if(last<0){first=a;}else{self.ex[last*js_node()+5]=a;}
+            last=a;
+            if(!self.accept(utf8(","))){break;}
+        }
+        if(!self.accept(utf8(")"))){return -1;}
+        return first;
+    }
+    private fn postfix(borrow mut self,calls:bool):int{
+        let e:int=self.primary();if(e<0){return -1;}
+        while(true){
+            val t:int=self.pos;
+            if(self.at(utf8(".")) || self.at(utf8("?."))){
+                self.pos++;if(self.kind_at(self.pos)!=1){return -1;}
+                e=self.node(ek_member(),e,0,0,self.pos);if(e<0){return -1;}
+                if(self.eq(t,utf8("?."))){self.ex[e*js_node()+6]=1;}
+                self.pos++;continue;
+            }
+            if(self.at(utf8("["))){
+                self.pos++;val i:int=self.expression();if(i<0 || !self.accept(utf8("]"))){return -1;}
+                e=self.node(ek_other(),e,i,0,t);if(e<0){return -1;}continue;
+            }
+            if(self.at(utf8("(")) && calls){
+                val first:int=self.arguments();if(first== -1){return -1;}
+                let a:int=first;if(a== -2){a= -1;}
+                e=self.node(ek_call(),e,a,0,t);if(e<0){return -1;}continue;
+            }
+            if(self.at(utf8("(")) && !calls){
+                // new X(...): arguments are parsed and ignored.
+                if(self.arguments()== -1){return -1;}continue;
+            }
+            if((self.at(utf8("++")) || self.at(utf8("--"))) && !self.newline_at(self.pos)){
+                self.pos++;e=self.node(ek_update(),e,0,0,t);if(e<0){return -1;}continue;
+            }
+            if(self.kind_at(self.pos)==7){return -1;}
+            return e;
+        }
+        return e;
+    }
+    /// A function or arrow function: records its parameters and body range.
+    private fn function_value(borrow mut self,params:int,count:int,t:int):int{
+        // At the body: "{" or an expression (arrow functions only).
+        if(self.at(utf8("{"))){
+            val start:int=self.pos+1;val stop:int=self.skip_group(self.pos);
+            self.pos=stop;
+            return self.node(ek_func(),start,stop-1,count,params);
+        }
+        val start:int=self.pos;val body:int=self.expression();if(body<0){return -1;}
+        val e:int=self.node(ek_func(),start,self.pos,count,params);if(e<0){return -1;}
+        self.ex[e*js_node()+6]=1;
+        return e;
+    }
+    private fn parameters(borrow mut self):int{
+        // At "(": checks simple names; returns the count or -1.
+        self.pos++;let count:int=0;
+        while(!self.at(utf8(")"))){
+            if(self.kind_at(self.pos)!=1 || self.keyword(self.pos)){return -1;}
+            count++;self.pos++;
+            if(!self.accept(utf8(","))){break;}
+        }
+        if(!self.accept(utf8(")"))){return -1;}
+        return count;
+    }
+    private fn primary(borrow mut self):int{
+        val t:int=self.pos;val k:int=self.kind_at(t);
+        if(k==2){self.pos++;return self.node(ek_num(),0,0,0,t);}
+        if(k==3){self.pos++;return self.node(ek_other(),-1,0,0,t);}
+        if(k==4){self.pos++;return self.node(ek_str(),0,0,0,t);}
+        if(k==7){
+            self.pos++;let first:int= -1;let last:int= -1;
+            while(self.kind_at(self.pos)!=8){
+                let part:int= -1;
+                if(self.kind_at(self.pos)==6){part=self.node(ek_part(),0,0,0,self.pos);self.pos++;}
+                else if(self.kind_at(self.pos)==9){
+                    self.pos++;part=self.expression();if(part<0 || self.kind_at(self.pos)!=10){return -1;}self.pos++;
+                }else{return -1;}
+                if(part<0){return -1;}
+                if(last<0){first=part;}else{self.ex[last*js_node()+5]=part;}
+                last=part;
+            }
+            self.pos++;
+            return self.node(ek_template(),first,0,0,t);
+        }
+        if(k==1){
+            if(self.eq(t,utf8("true"))){self.pos++;return self.node(ek_bool(),1,0,0,t);}
+            if(self.eq(t,utf8("false"))){self.pos++;return self.node(ek_bool(),0,0,0,t);}
+            if(self.eq(t,utf8("this"))){self.pos++;return self.node(ek_this(),0,0,0,t);}
+            if(self.eq(t,utf8("function"))){
+                self.pos++;if(self.kind_at(self.pos)==1 && !self.at(utf8("("))){self.pos++;}
+                if(!self.at(utf8("("))){return -1;}
+                val params:int=self.pos+1;val count:int=self.parameters();if(count<0 || !self.at(utf8("{"))){return -1;}
+                return self.function_value(params,count,t);
+            }
+            if(self.eq(t+1,utf8("=>")) && !self.keyword(t)){self.pos+=2;return self.function_value(t,1,t);}
+            if(self.keyword(t) && !self.eq(t,utf8("undefined"))){return -1;}
+            self.pos++;return self.node(ek_ident(),0,0,0,t);
+        }
+        if(self.at(utf8("("))){
+            val close:int=self.skip_group(t);
+            if(self.eq(close,utf8("=>"))){
+                val params:int=t+1;val count:int=self.parameters();if(count<0){return -1;}
+                self.pos++;return self.function_value(params,count,t);
+            }
+            self.pos++;val e:int=self.expression();if(e<0 || !self.accept(utf8(")"))){return -1;}
+            return e;
+        }
+        if(self.at(utf8("[")) || self.at(utf8("{"))){self.pos=self.skip_group(t);return self.node(ek_other(),-1,0,0,t);}
+        return -1;
+    }
+
+    // ---- symbols ----------------------------------------------------------
+    private fn find_symbol(borrow self,t:int):int{
+        let s:int=self.sym_count-1;
+        while(s>=0){
+            val n:int=self.syms[s*js_symbol()];
+            if(n<0){if(self.eq(t,utf8("event"))){return s;}}else if(self.same_name(n,t)){return s;}
+            s--;
+        }
+        return -1;
+    }
+    private fn add_symbol(borrow mut self,t:int,kind:int,ty:int,aux:int):int{
+        if(self.sym_count>=self.sym_limit){self.code=2;return -1;}
+        val s:int=self.sym_count;self.sym_count++;val p:int=s*js_symbol();
+        self.syms[p]=t;self.syms[p+1]=kind;self.syms[p+2]=ty;self.syms[p+3]=aux;self.syms[p+4]=self.depth;self.syms[p+5]=0;
+        return s;
+    }
+    private fn sym_kind(borrow self,s:int):int{return self.syms[s*js_symbol()+1];}
+    private fn sym_type(borrow self,s:int):int{return self.syms[s*js_symbol()+2];}
+    private fn sym_aux(borrow self,s:int):int{return self.syms[s*js_symbol()+3];}
+    private fn find_function(borrow self,t:int):int{
+        for(let f:int=0;f<self.func_count;f++){if(self.same_name(self.funcs[f*js_function()],t)){return f;}}
+        return -1;
+    }
+    /// True when the name at t is assigned or updated anywhere in [a, b).
+    private fn assigned(borrow self,t:int,a:int,b:int):bool{
+        for(let i:int=a;i<b;i++){
+            if(self.kind_at(i)!=1 || !self.same_name(i,t) || i==t){continue;}
+            if(i>a && (self.eq(i-1,utf8(".")) || self.eq(i-1,utf8("?.")))){continue;}
+            val n:int=i+1;
+            if(self.eq(n,utf8("=")) || self.eq(n,utf8("+=")) || self.eq(n,utf8("-=")) || self.eq(n,utf8("*=")) || self.eq(n,utf8("/=")) ||
+               self.eq(n,utf8("%=")) || self.eq(n,utf8("++")) || self.eq(n,utf8("--")) || self.eq(n,utf8("||=")) || self.eq(n,utf8("&&=")) ||
+               self.eq(n,utf8("|=")) || self.eq(n,utf8("&=")) || self.eq(n,utf8("^=")) || self.eq(n,utf8("<<=")) || self.eq(n,utf8(">>="))){return true;}
+            if(i>a && (self.eq(i-1,utf8("++")) || self.eq(i-1,utf8("--")))){return true;}
+        }
+        return false;
+    }
+
+    // ---- output -----------------------------------------------------------
+    private fn put(borrow mut self,c:int):void{
+        if(self.used>=self.capacity){self.code=2;return;}
+        self.result[self.used]=byte(c);self.used++;
+    }
+    private fn w(borrow mut self,borrow s:slice<byte>):void{for(let i:int=0;i<len(s);i++){self.put(int(s[i]));}}
+    private fn wnum(borrow mut self,v:int):void{
+        if(v<0){self.put(45);if(v< -999999999999999999){self.w(utf8("999999999999999999"));return;}self.wnum(-v);return;}
+        if(v>=10){self.wnum(v/10);}
+        self.put(48+v%10);
+    }
+    private fn wtok(borrow mut self,t:int):void{for(let i:int=self.tstart(t);i<self.tend(t);i++){self.put(int(self.src[i]));}}
+    private fn wnamed(borrow mut self,n:int):void{for(let i:int=0;i<self.names[n*2+1];i++){self.put(int(self.names_text[self.names[n*2]+i]));}}
+    private fn newline(borrow mut self):void{self.put(10);for(let i:int=0;i<self.indent;i++){self.w(utf8("    "));}}
+    private fn note(borrow mut self,t:int,borrow message:slice<byte>):void{
+        borrow head:slice<byte>=utf8("// linha ");
+        if(self.notes_used+len(message)+40>65536){return;}
+        for(let i:int=0;i<len(head);i++){self.notes[self.notes_used]=head[i];self.notes_used++;}
+        let v:int=self.line_at(t);let digits:int=1;let p:int=10;while(p<=v){p*=10;digits++;}
+        if(v==0){borrow o:slice<byte>=utf8("onclick");for(let i:int=0;i<len(o);i++){self.notes[self.notes_used]=o[i];self.notes_used++;}}
+        else{for(let d:int=digits-1;d>=0;d--){let q:int=v;for(let k:int=0;k<d;k++){q/=10;}self.notes[self.notes_used]=byte(48+q%10);self.notes_used++;}}
+        self.notes[self.notes_used]=byte(58);self.notes[self.notes_used+1]=byte(32);self.notes_used+=2;
+        for(let i:int=0;i<len(message);i++){self.notes[self.notes_used]=message[i];self.notes_used++;}
+        self.notes[self.notes_used]=byte(10);self.notes_used++;
+    }
+    private fn warn(borrow mut self,t:int,borrow message:slice<byte>):void{if(self.final_pass){self.warning_count++;}self.note(t,message);}
+    /// An identifier, renamed when it clashes with AssisScript words or the SDK.
+    private fn wname(borrow mut self,t:int):void{
+        val a:int=self.tstart(t);val b:int=self.tend(t);
+        for(let i:int=a;i<b;i++){
+            val c:int=int(self.src[i]);
+            if(c==36){self.w(utf8("_S"));}
+            else if(c>=128){self.put(120);self.put(48+(c>>4)%10);self.put(48+(c&15)%10);}
+            else{self.put(c);}
+        }
+        if(word_index(slice_of(self.src,0,self.src_used),a,b,utf8("extern c_callback platform closure is as const super utf8 fn class import slice_of read_bytes monotonic_ms write_bytes sleep_ms civil_ms file_sync file_replace file_remove file file_open file_read file_write file_close io_error arg_count arg_size arg_copy slice let int byte bool text void if else while return print new try_new free self true false null break continue alloc try_alloc len extends struct assert bytes own borrow mut move safe unsafe defer for private val pure enum match namespace public i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 main make_text node text option result weberror eventkind nodekind document state console string array char"))!=0){
+            self.w(utf8("_js"));
+        }
+    }
+    /// State key for a global: camelCase becomes snake_case.
+    private fn wkey(borrow mut self,t:int):void{
+        val a:int=self.tstart(t);val b:int=self.tend(t);let count:int=0;
+        for(let i:int=a;i<b && count<60;i++){
+            val c:int=int(self.src[i]);
+            if(c>=65 && c<=90){
+                val before:int=int(self.src[i-1]);
+                if(count>0 && i>a && ((before>=97 && before<=122) || js_digit(before)) && self.result[self.used-1]!=95){self.put(95);count++;}
+                self.put(c+32);count++;
+            }
+            else if((c>=97 && c<=122) || (js_digit(c) && count>0)){self.put(c);count++;}
+            else if((c==95 || c==36) && count>0 && self.result[self.used-1]!=95){self.put(95);count++;}
+            else if(count==0 && js_digit(c)){self.put(118);self.put(c);count+=2;}
+        }
+        if(count==0){self.w(utf8("value"));}
+    }
+    private fn put_scalar(borrow mut self,v:int):void{
+        if(v<0 || v>1114111 || (v>=55296 && v<=57343)){self.put_scalar(65533);return;}
+        if(v==34){self.w(utf8("\\\""));return;}if(v==92){self.w(utf8("\\\\"));return;}
+        if(v==10){self.w(utf8("\\n"));return;}if(v==9){self.w(utf8("\\t"));return;}if(v==13){self.w(utf8("\\r"));return;}
+        if(v<32 || v==127){self.w(utf8("\\x"));self.put(48+(v>>4));val l:int=v&15;if(l<10){self.put(48+l);}else{self.put(87+l);}return;}
+        if(v<128){self.put(v);}
+        else if(v<2048){self.put(192+(v>>6));self.put(128+(v&63));}
+        else if(v<65536){self.put(224+(v>>12));self.put(128+((v>>6)&63));self.put(128+(v&63));}
+        else{self.put(240+(v>>18));self.put(128+((v>>12)&63));self.put(128+((v>>6)&63));self.put(128+(v&63));}
+    }
+    private fn hex_at(borrow self,i:int,count:int):int{
+        let v:int=0;
+        for(let k:int=0;k<count;k++){
+            if(i+k>=self.src_used){return -1;}
+            val h:int=js_hex(int(self.src[i+k]));if(h<0){return -1;}v=v*16+h;
+        }
+        return v;
+    }
+    /// Writes the contents of a JS string or template part (no quotes) as an AssisScript literal body.
+    private fn string_body(borrow mut self,a:int,b:int):void{
+        let i:int=a;
+        while(i<b){
+            val c:int=int(self.src[i]);
+            if(c==36 && i+1<b && self.src[i+1]==123){self.w(utf8("\\\${"));i+=2;continue;}
+            if(c!=92){
+                if(c<128){self.put_scalar(c);i++;continue;}
+                // Copy one UTF-8 sequence (the source is already valid UTF-8 from the importer).
+                self.put(c);i++;while(i<b && int(self.src[i])>=128 && int(self.src[i])<192){self.put(int(self.src[i]));i++;}
+                continue;
+            }
+            i++;if(i>=b){break;}
+            val e:int=int(self.src[i]);i++;
+            if(e==110){self.put_scalar(10);}else if(e==116){self.put_scalar(9);}else if(e==114){self.put_scalar(13);}
+            else if(e==98){self.put_scalar(8);}else if(e==102){self.put_scalar(12);}else if(e==118){self.put_scalar(11);}
+            else if(e==48 && !(i<b && js_digit(int(self.src[i])))){self.put_scalar(0);}
+            else if(e==10){}
+            else if(e==120){val v:int=self.hex_at(i,2);if(v>=0){self.put_scalar(v);i+=2;}else{self.put(120);}}
+            else if(e==117){
+                if(i<b && self.src[i]==123){
+                    let j:int=i+1;let v:int=0;while(j<b && self.src[j]!=125 && v<=1114111){val h:int=js_hex(int(self.src[j]));if(h<0){v=1114112;}else{v=v*16+h;}j++;}
+                    self.put_scalar(v);i=j+1;
+                }else{
+                    let v:int=self.hex_at(i,4);
+                    if(v<0){self.put(117);}
+                    else{
+                        i+=4;
+                        if(v>=55296 && v<=56319 && i+5<b && self.src[i]==92 && self.src[i+1]==117){
+                            val low:int=self.hex_at(i+2,4);
+                            if(low>=56320 && low<=57343){v=65536+((v-55296)<<10)+(low-56320);i+=6;}
+                        }
+                        self.put_scalar(v);
+                    }
+                }
+            }
+            else{self.put_scalar(e);}
+        }
+    }
+    private fn wstring(borrow mut self,t:int):void{self.put(34);self.string_body(self.tstart(t)+1,self.tend(t)-1);self.put(34);}
+    /// True when the literal (string token or template part) has no "<".
+    private fn plain_literal(borrow self,t:int):bool{
+        for(let i:int=self.tstart(t);i<self.tend(t);i++){if(self.src[i]==60){return false;}}
+        return true;
+    }
+    /// Compares the decoded string token t with word (simple strings only).
+    private fn string_is(borrow self,t:int,borrow word:slice<byte>):bool{
+        if(self.kind_at(t)!=4){return false;}
+        val a:int=self.tstart(t)+1;val b:int=self.tend(t)-1;
+        if(b-a!=len(word)){return false;}
+        for(let i:int=0;i<b-a;i++){if(self.src[a+i]!=word[i]){return false;}}
+        return true;
+    }
+
+    // ---- types ------------------------------------------------------------
+    private fn member_name(borrow self,e:int,borrow word:slice<byte>):bool{return self.ek(e)==ek_member() && self.eflags(e)==0 && self.eq(self.et(e),word);}
+    private fn ident_named(borrow self,e:int,borrow word:slice<byte>):bool{
+        if(self.ek(e)!=ek_ident() || !self.eq(self.et(e),word)){return false;}
+        return self.find_symbol(self.et(e))<0;
+    }
+    /// document.getElementById("id") or document.querySelector("#id"): the string token, or -1.
+    private fn id_lookup(borrow self,e:int):int{
+        if(self.ek(e)!=ek_call()){return -1;}
+        val callee:int=self.ea(e);val arg:int=self.eb(e);
+        if(arg<0 || self.enext(arg)>=0 || self.ek(arg)!=ek_str() || self.ek(callee)!=ek_member()){return -1;}
+        if(!self.ident_named(self.ea(callee),utf8("document"))){return -1;}
+        val t:int=self.et(arg);
+        if(self.member_name(callee,utf8("getElementById"))){
+            for(let i:int=self.tstart(t)+1;i<self.tend(t)-1;i++){val c:int=int(self.src[i]);if(c==92 || c==34 || c<=32 || c==36){return -1;}}
+            if(self.tend(t)-self.tstart(t)<3){return -1;}
+            return t;
+        }
+        if(self.member_name(callee,utf8("querySelector"))){
+            if(self.tend(t)-self.tstart(t)<4 || self.src[self.tstart(t)+1]!=35){return -1;}
+            for(let i:int=self.tstart(t)+2;i<self.tend(t)-1;i++){if(!ident_char(int(self.src[i]))){return -1;}}
+            return t;
+        }
+        return -1;
+    }
+    /// The string token naming the element that expression e always is, or -1.
+    private fn static_element(borrow self,e:int):int{
+        val direct:int=self.id_lookup(e);if(direct>=0){return direct;}
+        if(self.ek(e)==ek_ident()){
+            val s:int=self.find_symbol(self.et(e));
+            if(s>=0 && self.sym_kind(s)==sk_alias()){return self.static_element(self.sym_aux(s));}
+        }
+        return -1;
+    }
+    private fn math_call(borrow self,e:int):int{
+        // 1 floor/trunc/round/ceil, 2 abs, 3 min, 4 max, 0 other.
+        if(self.ek(e)!=ek_call() || self.ek(self.ea(e))!=ek_member() || !self.ident_named(self.ea(self.ea(e)),utf8("Math"))){return 0;}
+        val m:int=self.ea(e);
+        if(self.member_name(m,utf8("floor")) || self.member_name(m,utf8("trunc")) || self.member_name(m,utf8("round")) || self.member_name(m,utf8("ceil"))){return 1;}
+        if(self.member_name(m,utf8("abs"))){return 2;}
+        if(self.member_name(m,utf8("min"))){return 3;}
+        if(self.member_name(m,utf8("max"))){return 4;}
+        return 0;
+    }
+    private fn argument_count(borrow self,e:int):int{let n:int=0;let a:int=self.eb(e);while(a>=0){n++;a=self.enext(a);}return n;}
+    private fn type_of(borrow self,e:int):int{
+        val k:int=self.ek(e);
+        if(k==ek_num()){return ty_int();}
+        if(k==ek_str()){return ty_str();}
+        if(k==ek_bool()){return ty_bool();}
+        if(k==ek_this()){if(self.this_ok){return ty_node();}return 0;}
+        if(k==ek_template()){
+            let p:int=self.ea(e);
+            while(p>=0){
+                if(self.ek(p)!=ek_part()){val t:int=self.type_of(p);if(t!=ty_int() && t!=ty_str() && t!=ty_text()){return 0;}}
+                p=self.enext(p);
+            }
+            return ty_text();
+        }
+        if(k==ek_ident()){
+            val s:int=self.find_symbol(self.et(e));
+            if(s>=0){if(self.sym_kind(s)==sk_alias()){return self.type_of(self.sym_aux(s));}return self.sym_type(s);}
+            if(self.find_function(self.et(e))>=0){return ty_func();}
+            return 0;
+        }
+        if(k==ek_func()){return ty_func();}
+        if(k==ek_ternary()){
+            val c:int=self.type_of(self.ea(e));if(c!=ty_bool() && c!=ty_int()){return 0;}
+            val a:int=self.type_of(self.eb(e));val b:int=self.type_of(self.ec(e));
+            if(a==b && (a==ty_int() || a==ty_bool())){return a;}
+            if((a==ty_str() || a==ty_text()) && (b==ty_str() || b==ty_text())){return ty_text();}
+            return 0;
+        }
+        if(k==ek_unary()){
+            val t:int=self.type_of(self.ea(e));val op:int=self.et(e);
+            if(self.eq(op,utf8("!"))){if(t==ty_bool() || t==ty_int()){return ty_bool();}return 0;}
+            if(self.eq(op,utf8("-")) || self.eq(op,utf8("+")) || self.eq(op,utf8("~"))){if(t==ty_int()){return ty_int();}return 0;}
+            return 0;
+        }
+        if(k==ek_binary()){
+            val op:int=self.et(e);val l:int=self.type_of(self.ea(e));val r:int=self.type_of(self.eb(e));
+            if(l==0 || r==0){return 0;}
+            if(self.eq(op,utf8("+"))){
+                if(l==ty_int() && r==ty_int()){return ty_int();}
+                val ls:bool=l==ty_int() || l==ty_str() || l==ty_text();val rs:bool=r==ty_int() || r==ty_str() || r==ty_text();
+                if(ls && rs){return ty_text();}
+                return 0;
+            }
+            if(self.eq(op,utf8("&&")) || self.eq(op,utf8("||"))){if(l==ty_bool() && r==ty_bool()){return ty_bool();}return 0;}
+            if(self.eq(op,utf8("==")) || self.eq(op,utf8("===")) || self.eq(op,utf8("!=")) || self.eq(op,utf8("!=="))){
+                if(l==r && (l==ty_int() || l==ty_bool())){return ty_bool();}
+                if((l==ty_text() && r==ty_str()) || (l==ty_str() && r==ty_text())){return ty_bool();}
+                return 0;
+            }
+            if(l!=ty_int() || r!=ty_int()){return 0;}
+            if(self.eq(op,utf8("<")) || self.eq(op,utf8(">")) || self.eq(op,utf8("<=")) || self.eq(op,utf8(">="))){return ty_bool();}
+            if(self.eq(op,utf8("-")) || self.eq(op,utf8("*")) || self.eq(op,utf8("/")) || self.eq(op,utf8("%")) || self.eq(op,utf8("&")) ||
+               self.eq(op,utf8("|")) || self.eq(op,utf8("^")) || self.eq(op,utf8("<<")) || self.eq(op,utf8(">>"))){return ty_int();}
+            return 0;
+        }
+        if(k==ek_member()){
+            if(self.eflags(e)!=0){return 0;}
+            val o:int=self.type_of(self.ea(e));
+            if(o==ty_node() && (self.member_name(e,utf8("checked")) || self.member_name(e,utf8("hidden")) || self.member_name(e,utf8("disabled")))){return ty_bool();}
+            if(o==ty_event() && (self.member_name(e,utf8("target")) || self.member_name(e,utf8("currentTarget")))){return ty_node();}
+            if(o==ty_text() && self.member_name(e,utf8("length"))){return ty_int();}
+            return 0;
+        }
+        if(k==ek_call()){
+            if(self.id_lookup(e)>=0){return ty_node();}
+            val m:int=self.math_call(e);
+            if(m>0){
+                val n:int=self.argument_count(e);
+                if((m<=2 && n!=1) || (m>=3 && n!=2)){return 0;}
+                let a:int=self.eb(e);while(a>=0){if(self.type_of(a)!=ty_int()){return 0;}a=self.enext(a);}
+                return ty_int();
+            }
+            val callee:int=self.ea(e);
+            if(self.ek(callee)==ek_ident() && self.find_symbol(self.et(callee))<0){
+                val f:int=self.find_function(self.et(callee));
+                if(f>=0){val r:int=self.funcs[f*js_function()+5];if(r==0){return ty_void();}return r;}
+                if(self.eq(self.et(callee),utf8("String")) && self.argument_count(e)==1 && self.type_of(self.eb(e))==ty_int()){return ty_text();}
+            }
+            return 0;
+        }
+        return 0;
+    }
+
+    // ---- expression output ------------------------------------------------
+    private fn emit(borrow mut self,e:int):bool{
+        val k:int=self.ek(e);
+        if(k==ek_num()){
+            val t:int=self.tstart(self.et(e));val b:int=self.tend(self.et(e));
+            if(b-t>2 && (self.src[t+1]==120 || self.src[t+1]==88)){
+                let v:int=0;for(let i:int=t+2;i<b;i++){val h:int=js_hex(int(self.src[i]));if(h<0 || v>(1<<58)){return false;}v=v*16+h;}
+                self.wnum(v);return true;
+            }
+            let digits:int=0;
+            for(let i:int=t;i<b;i++){if(self.src[i]!=95){self.put(int(self.src[i]));digits++;}}
+            if(digits>18){return false;}
+            return true;
+        }
+        if(k==ek_str()){self.wstring(self.et(e));return true;}
+        if(k==ek_bool()){if(self.ea(e)!=0){self.w(utf8("true"));}else{self.w(utf8("false"));}return true;}
+        if(k==ek_this()){self.w(utf8("event.target()"));return true;}
+        if(k==ek_template()){return self.emit_text(e);}
+        if(k==ek_ternary()){
+            val t:int=self.type_of(e);
+            if(t==ty_int()){self.w(utf8("jsw_pick_int("));self.helpers|=8;}
+            else if(t==ty_bool()){self.w(utf8("jsw_pick_bool("));self.helpers|=16;}
+            else if(t==ty_text()){self.w(utf8("jsw_pick_text("));self.helpers|=32;}
+            else{return false;}
+            if(!self.emit_condition(self.ea(e))){return false;}self.w(utf8(", "));
+            if(t==ty_text()){
+                if(!self.emit_text(self.eb(e))){return false;}self.w(utf8(", "));if(!self.emit_text(self.ec(e))){return false;}
+            }else{
+                if(!self.emit(self.eb(e))){return false;}self.w(utf8(", "));if(!self.emit(self.ec(e))){return false;}
+            }
+            self.put(41);return true;
+        }
+        if(k==ek_ident()){
+            val s:int=self.find_symbol(self.et(e));if(s<0){return false;}
+            val sk:int=self.sym_kind(s);
+            if(sk==sk_alias()){return self.emit(self.sym_aux(s));}
+            if(sk==sk_state()){
+                if(self.sym_type(s)==ty_bool()){self.w(utf8("state::get_bool(\""));}else{self.w(utf8("state::get_int(\""));}
+                self.wkey(self.syms[s*js_symbol()]);self.w(utf8("\")"));return true;
+            }
+            if(self.sym_type(s)==ty_event() && self.syms[s*js_symbol()]<0){self.w(utf8("event"));return true;}
+            self.wname(self.et(e));return true;
+        }
+        if(k==ek_unary()){
+            val op:int=self.et(e);val a:int=self.ea(e);val t:int=self.type_of(a);
+            if(self.eq(op,utf8("!")) && t==ty_int()){self.put(40);if(!self.emit(a)){return false;}self.w(utf8(" == 0)"));return true;}
+            if(self.eq(op,utf8("+"))){return self.emit(a);}
+            if(self.eq(op,utf8("~"))){self.w(utf8("(-1 - "));if(!self.emit_group(a)){return false;}self.put(41);return true;}
+            self.wtok(op);
+            return self.emit_group(a);
+        }
+        if(k==ek_binary()){
+            val op:int=self.et(e);
+            if(self.type_of(e)==ty_text()){return self.emit_text(e);}
+            val l:int=self.type_of(self.ea(e));
+            if(l==ty_text() || self.type_of(self.eb(e))==ty_text()){
+                // Text compared with a literal.
+                let txt:int=self.ea(e);let lit:int=self.eb(e);if(l!=ty_text()){txt=self.eb(e);lit=self.ea(e);}
+                if(self.eq(op,utf8("!=")) || self.eq(op,utf8("!=="))){self.put(33);}
+                if(!self.emit_group(txt)){return false;}self.w(utf8(".equals("));if(!self.emit(lit)){return false;}self.put(41);
+                return true;
+            }
+            if(!self.emit_group(self.ea(e))){return false;}
+            self.put(32);
+            if(self.eq(op,utf8("==="))){self.w(utf8("=="));}else if(self.eq(op,utf8("!=="))){self.w(utf8("!="));}
+            else{self.wtok(op);}
+            if(self.eq(op,utf8("/"))){self.warn(op,utf8("'/' virou divisão inteira"));}
+            self.put(32);
+            return self.emit_group(self.eb(e));
+        }
+        if(k==ek_member()){
+            val o:int=self.ea(e);
+            if(self.type_of(o)==ty_event()){if(!self.emit(o)){return false;}self.w(utf8(".target()"));return true;}
+            if(self.type_of(o)==ty_text()){if(!self.emit_group(o)){return false;}self.w(utf8(".length()"));return true;}
+            if(!self.emit_group(o)){return false;}
+            if(self.member_name(e,utf8("checked"))){self.w(utf8(".is_checked()"));}
+            else if(self.member_name(e,utf8("hidden"))){self.w(utf8(".is_hidden()"));}
+            else{self.w(utf8(".is_disabled()"));}
+            return true;
+        }
+        if(k==ek_call()){
+            val element:int=self.id_lookup(e);
+            if(element>=0){
+                if(self.final_pass && self.ref_count<512){val r:int=self.id_name(element);if(r>=0){self.refs[self.ref_count]=r;self.ref_count++;}}
+                self.w(utf8("document::require_by_id(\""));
+                if(self.src[self.tstart(element)+1]==35){self.string_body(self.tstart(element)+2,self.tend(element)-1);}
+                else{self.string_body(self.tstart(element)+1,self.tend(element)-1);}
+                self.w(utf8("\")"));return true;
+            }
+            val m:int=self.math_call(e);val first:int=self.eb(e);
+            if(m==1){
+                if(self.ek(first)==ek_binary() && self.eq(self.et(first),utf8("/")) && (self.member_name(self.ea(e),utf8("floor")) || self.member_name(self.ea(e),utf8("trunc")))){
+                    if(!self.emit_group(self.ea(first))){return false;}self.w(utf8(" / "));return self.emit_group(self.eb(first));
+                }
+                if(self.member_name(self.ea(e),utf8("floor"))){self.warn(self.et(e),utf8("Math.floor de número negativo arredonda para zero"));}
+                return self.emit(first);
+            }
+            if(m>=2){
+                if(m==2){self.w(utf8("jsw_abs("));self.helpers|=1;}else if(m==3){self.w(utf8("jsw_min("));self.helpers|=2;}else{self.w(utf8("jsw_max("));self.helpers|=4;}
+                let a:int=first;let n:int=0;
+                while(a>=0){if(n>0){self.w(utf8(", "));}if(!self.emit(a)){return false;}a=self.enext(a);n++;}
+                self.put(41);return true;
+            }
+            val callee:int=self.ea(e);
+            if(self.ek(callee)==ek_ident() && self.eq(self.et(callee),utf8("String"))){
+                self.w(utf8("make_text().add_number("));if(!self.emit(first)){return false;}self.put(41);return true;
+            }
+            return self.emit_call(e);
+        }
+        return false;
+    }
+    /// Emits e, in parentheses when it is an operation.
+    private fn emit_group(borrow mut self,e:int):bool{
+        if(self.ek(e)==ek_binary() && self.type_of(e)!=ty_text()){self.put(40);if(!self.emit(e)){return false;}self.put(41);return true;}
+        return self.emit(e);
+    }
+    private fn emit_condition(borrow mut self,e:int):bool{
+        val t:int=self.type_of(e);
+        if(t==ty_bool()){return self.emit(e);}
+        if(t==ty_int()){if(!self.emit_group(e)){return false;}self.w(utf8(" != 0"));return true;}
+        return false;
+    }
+    /// Appends the value e to a Text being built (".add(...)" etc.).
+    private fn text_piece(borrow mut self,e:int):bool{
+        val t:int=self.type_of(e);
+        if(self.ek(e)==ek_part()){self.w(utf8(".add(\""));val pt:int=self.et(e);self.string_body(self.tstart(pt),self.tend(pt));self.w(utf8("\")"));return true;}
+        if(self.ek(e)==ek_template()){let p:int=self.ea(e);while(p>=0){if(!self.text_piece(p)){return false;}p=self.enext(p);}return true;}
+        if(self.ek(e)==ek_binary() && t==ty_text()){if(!self.text_piece(self.ea(e))){return false;}return self.text_piece(self.eb(e));}
+        if(t==ty_str()){self.w(utf8(".add("));if(!self.emit(e)){return false;}self.put(41);return true;}
+        if(t==ty_int()){self.w(utf8(".add_number("));if(!self.emit(e)){return false;}self.put(41);return true;}
+        if(t==ty_text()){self.w(utf8(".add_text("));if(!self.emit(e)){return false;}self.put(41);return true;}
+        return false;
+    }
+    private fn emit_text(borrow mut self,e:int):bool{
+        if(self.type_of(e)==ty_text() && self.ek(e)==ek_ident()){return self.emit(e);}
+        self.w(utf8("make_text()"));
+        if(self.type_of(e)==ty_str()){self.w(utf8(".add("));if(!self.emit(e)){return false;}self.put(41);return true;}
+        return self.text_piece(e);
+    }
+    /// True when every literal in the text expression e has no markup.
+    private fn plain_text(borrow self,e:int):bool{
+        val k:int=self.ek(e);
+        if(k==ek_str() || k==ek_part()){return self.plain_literal(self.et(e));}
+        if(k==ek_template()){let p:int=self.ea(e);while(p>=0){if(!self.plain_text(p)){return false;}p=self.enext(p);}return true;}
+        if(k==ek_binary()){return self.plain_text(self.ea(e)) && self.plain_text(self.eb(e));}
+        if(k==ek_ident()){val s:int=self.find_symbol(self.et(e));if(s>=0 && self.sym_kind(s)==sk_alias()){return self.plain_text(self.sym_aux(s));}}
+        return true;
+    }
+    private fn emit_call(borrow mut self,e:int):bool{
+        val callee:int=self.ea(e);
+        if(self.ek(callee)!=ek_ident() || self.find_symbol(self.et(callee))>=0){return false;}
+        val f:int=self.find_function(self.et(callee));if(f<0){return false;}
+        val p:int=f*js_function();
+        if(self.argument_count(e)>8){return false;}
+        self.funcs[p+6]|=2;
+        self.wname(self.funcs[p]);self.put(40);
+        let a:int=self.eb(e);let n:int=0;
+        while(a>=0){
+            val t:int=self.type_of(a);if(t==0 || t==ty_void() || t==ty_func()){return false;}
+            if(n<self.funcs[p+2]){
+                val want:int=self.ptypes[f*8+n];
+                if(want==0){self.ptypes[f*8+n]=t;}
+                else if(want!=t && !(want==ty_text() && t==ty_str())){return false;}
+                if(n>0){self.w(utf8(", "));}
+                if(self.ptypes[f*8+n]==ty_text() && t!=ty_text()){if(!self.emit_text(a)){return false;}}
+                else if(!self.emit(a)){return false;}
+            }
+            a=self.enext(a);n++;
+        }
+        // Missing arguments are undefined in JS: pass zero.
+        while(n<self.funcs[p+2] && n<8){
+            val want:int=self.ptypes[f*8+n];
+            if(n>0){self.w(utf8(", "));}
+            if(want==ty_bool()){self.w(utf8("false"));}else if(want==0 || want==ty_int()){self.put(48);self.ptypes[f*8+n]=ty_int();}else{return false;}
+            n++;
+        }
+        self.put(41);
+        return true;
+    }
+
+    // ---- statements -------------------------------------------------------
+    private fn snippet(borrow mut self,a:int,b:int):void{
+        // First line of the source between tokens a and b, at most 80 bytes.
+        val start:int=self.tstart(a);let stop:int=start;let limit:int=self.tend(b-1);if(b-1<a){limit=start;}
+        while(stop<limit && self.src[stop]!=10 && stop-start<80){stop++;}
+        while(stop>start && stop<limit && int(self.src[stop])>=128 && int(self.src[stop])<192){stop--;}
+        for(let i:int=start;i<stop;i++){val c:int=int(self.src[i]);if(c<32 || c==127){self.put(32);}else{self.put(c);}}
+        if(stop<limit){self.w(utf8(" ..."));}
+    }
+    /// After a failed statement at t: index of the token that starts the next one.
+    private fn statement_end(borrow self,t:int,stop:int):int{
+        let i:int=t;let d:int=0;
+        while(i<stop && self.kind_at(i)!=12){
+            if(d==0 && i>t && self.closer(i)){return i;}
+            if(self.opener(i)){d++;}
+            else if(self.closer(i)){d--;
+                if(d==0 && self.eq(i,utf8("}")) && !self.eq(i+1,utf8("else")) && !self.eq(i+1,utf8("catch")) && !self.eq(i+1,utf8("finally")) &&
+                   !self.eq(i+1,utf8(")")) && !self.eq(i+1,utf8(",")) && !self.eq(i+1,utf8(".")) && !self.eq(i+1,utf8(";")) &&
+                   (self.newline_at(i+1) || self.kind_at(i+1)==12 || self.closer(i+1))){
+                    // A block statement such as if/for/function ends here, unless it is an object or function value.
+                    if(self.statement_block(t)){return i+1;}
+                }
+            }
+            else if(d==0 && self.eq(i,utf8(";"))){return i+1;}
+            else if(d==0 && i>t && self.newline_at(i) && self.ends_value(i-1) && !self.continues(i)){return i;}
+            i++;
+        }
+        return i;
+    }
+    private fn statement_block(borrow self,t:int):bool{
+        return self.eq(t,utf8("if")) || self.eq(t,utf8("for")) || self.eq(t,utf8("while")) || self.eq(t,utf8("function")) ||
+            self.eq(t,utf8("switch")) || self.eq(t,utf8("try")) || self.eq(t,utf8("class")) || self.eq(t,utf8("{")) ||
+            self.eq(t,utf8("do")) || self.eq(t,utf8("async"));
+    }
+    private fn ends_value(borrow self,t:int):bool{
+        val k:int=self.kind_at(t);
+        return k==1 || k==2 || k==3 || k==4 || k==8 || self.eq(t,utf8(")")) || self.eq(t,utf8("]")) || self.eq(t,utf8("}")) || self.eq(t,utf8("++")) || self.eq(t,utf8("--"));
+    }
+    private fn continues(borrow self,t:int):bool{
+        if(self.kind_at(t)==1){return self.eq(t,utf8("else")) || self.eq(t,utf8("catch")) || self.eq(t,utf8("finally")) || self.eq(t,utf8("instanceof")) || self.eq(t,utf8("in"));}
+        if(self.kind_at(t)!=5){return false;}
+        return !(self.eq(t,utf8("(")) || self.eq(t,utf8("[")) || self.eq(t,utf8("{")) || self.eq(t,utf8("!")) || self.eq(t,utf8("++")) || self.eq(t,utf8("--")) || self.eq(t,utf8("~")));
+    }
+    /// The statement ended: ";" or a line break, "}" or the end.
+    private fn finish_statement(borrow mut self,stop:int):bool{
+        if(self.accept(utf8(";"))){return true;}
+        return self.pos>=stop || self.newline_at(self.pos) || self.eq(self.pos,utf8("}")) || self.kind_at(self.pos)==12;
+    }
+    private fn statement(borrow mut self,stop:int):void{
+        val start:int=self.pos;val used:int=self.used;val notes:int=self.notes_used;val syms:int=self.sym_count;
+        val later:int=self.later_count;val binds:int=self.bind_count;val loads:int=self.load_count;val names:int=self.name_count;
+        val names_used:int=self.names_used;val helpers:int=self.helpers;
+        if(self.code==0 && self.statement_inner(stop) && self.code==0){if(self.final_pass && self.used>used){self.kept++;}return;}
+        if(self.code!=0){return;}
+        self.used=used;self.notes_used=notes;self.sym_count=syms;self.later_count=later;self.bind_count=binds;self.load_count=loads;
+        self.name_count=names;self.names_used=names_used;self.helpers=helpers;
+        self.pos=self.statement_end(start,stop);if(self.pos<=start){self.pos=start+1;}
+        if(self.pos>stop){self.pos=stop;}
+        if(self.final_pass){self.dropped_count++;}
+        self.newline();self.w(utf8("// js (linha "));
+        if(self.line_at(start)==0){self.w(utf8("onclick"));}else{self.wnum(self.line_at(start));}
+        self.w(utf8("): "));self.snippet(start,self.pos);
+    }
+    private fn block(borrow mut self,stop:int):bool{
+        // At "{" or a single statement; writes "{ ... }".
+        self.w(utf8("{"));self.indent++;self.depth++;
+        val syms:int=self.sym_count;
+        if(self.at(utf8("{"))){
+            val close:int=self.skip_group(self.pos)-1;if(close>stop){return false;}
+            self.pos++;
+            while(self.pos<close && self.code==0){self.statement(close);}
+            self.pos=close+1;
+        }else{self.statement(stop);}
+        self.sym_count=syms;self.depth--;self.indent--;self.newline();self.w(utf8("}"));
+        return true;
+    }
+    private fn statement_inner(borrow mut self,stop:int):bool{
+        val t:int=self.pos;
+        if(self.accept(utf8(";"))){return true;}
+        if(self.at(utf8("{"))){self.newline();return self.block(stop);}
+        if(self.at(utf8("let")) || self.at(utf8("const")) || self.at(utf8("var"))){return self.declaration(stop);}
+        if(self.at(utf8("function"))){
+            if(self.top && self.depth==0){self.pos=self.skip_group(self.skip_group(self.pos+2));return true;}
+            return false;
+        }
+        if(self.at(utf8("if"))){
+            self.pos++;if(!self.at(utf8("("))){return false;}self.pos++;
+            val c:int=self.expression();if(c<0 || !self.accept(utf8(")"))){return false;}
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(c)){return false;}self.w(utf8(") "));
+            if(!self.block(stop)){return false;}
+            while(self.accept(utf8("else"))){
+                if(self.accept(utf8("if"))){
+                    if(!self.accept(utf8("("))){return false;}
+                    val d:int=self.expression();if(d<0 || !self.accept(utf8(")"))){return false;}
+                    self.w(utf8(" else if ("));if(!self.emit_condition(d)){return false;}self.w(utf8(") "));
+                    if(!self.block(stop)){return false;}
+                }else{self.w(utf8(" else "));return self.block(stop);}
+            }
+            return true;
+        }
+        if(self.at(utf8("while"))){
+            self.pos++;if(!self.accept(utf8("("))){return false;}
+            val c:int=self.expression();if(c<0 || !self.accept(utf8(")"))){return false;}
+            self.newline();self.w(utf8("while ("));if(!self.emit_condition(c)){return false;}self.w(utf8(") "));
+            return self.block(stop);
+        }
+        if(self.at(utf8("for"))){return self.for_statement(stop);}
+        if(self.at(utf8("return"))){
+            self.pos++;
+            val ret:int=self.ret_index;
+            if(self.pos>=stop || self.at(utf8(";")) || self.at(utf8("}")) || self.newline_at(self.pos)){
+                self.accept(utf8(";"));self.newline();
+                if(self.inline_handler || ret<0 || self.funcs[ret*js_function()+5]==ty_void() || self.funcs[ret*js_function()+5]==0){self.w(utf8("return;"));}
+                else{return false;}
+                if(ret>=0 && self.funcs[ret*js_function()+5]==0){self.funcs[ret*js_function()+5]=ty_void();}
+                return true;
+            }
+            val e:int=self.expression();if(e<0 || !self.finish_statement(stop)){return false;}
+            if(self.inline_handler || self.in_handler){
+                self.newline();
+                if(self.ek(e)==ek_bool() && self.ea(e)==0){self.w(utf8("event.prevent_default();"));self.newline();}
+                else if(!self.value_statement(e)){return false;}
+                self.w(utf8("return;"));return true;
+            }
+            if(ret<0){return false;}
+            return self.return_value(e,ret);
+        }
+        if(self.at(utf8("break")) || self.at(utf8("continue"))){
+            self.newline();self.wtok(t);self.put(59);self.pos++;
+            if(self.kind_at(self.pos)==1 && !self.newline_at(self.pos)){return false;}
+            return self.finish_statement(stop);
+        }
+        if(self.keyword(t) && !self.eq(t,utf8("this")) && !self.eq(t,utf8("typeof")) && !self.eq(t,utf8("new")) && !self.eq(t,utf8("void")) && !self.eq(t,utf8("function"))){return false;}
+        // Expression statement.
+        if(self.at(utf8("++")) || self.at(utf8("--"))){
+            val op:int=self.pos;self.pos++;val target:int=self.postfix(true);
+            if(target<0 || !self.finish_statement(stop)){return false;}
+            return self.update(target,op);
+        }
+        val e:int=self.expression();if(e<0){return false;}
+        val op:int=self.pos;
+        if(self.eq(op,utf8("=")) || self.eq(op,utf8("+=")) || self.eq(op,utf8("-=")) || self.eq(op,utf8("*=")) || self.eq(op,utf8("/=")) || self.eq(op,utf8("%="))){
+            self.pos++;val value:int=self.expression();if(value<0 || !self.finish_statement(stop)){return false;}
+            return self.assign(e,op,value);
+        }
+        if(!self.finish_statement(stop)){return false;}
+        if(self.ek(e)==ek_update()){return self.update(self.ea(e),self.et(e)+0);}
+        if(self.ek(e)==ek_call()){return self.call_statement(e);}
+        return false;
+    }
+    private fn return_value(borrow mut self,e:int,f:int):bool{
+        if(self.ek(e)==ek_ternary()){
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(self.ea(e))){return false;}self.w(utf8(") {"));self.indent++;
+            if(!self.return_value(self.eb(e),f)){return false;}
+            self.indent--;self.newline();self.w(utf8("} else {"));self.indent++;
+            if(!self.return_value(self.ec(e),f)){return false;}
+            self.indent--;self.newline();self.w(utf8("}"));return true;
+        }
+        let t:int=self.type_of(e);if(t==ty_str()){t=ty_text();}
+        if(t==0 || t==ty_void() || t==ty_func() || t==ty_event()){return false;}
+        val p:int=f*js_function()+5;
+        if(self.funcs[p]==0 || self.funcs[p]==ty_void()){self.funcs[p]=t;}
+        if(self.funcs[p]!=t){return false;}
+        self.newline();self.w(utf8("return "));
+        if(t==ty_text()){if(!self.emit_text(e)){return false;}}else if(!self.emit(e)){return false;}
+        self.put(59);
+        if(self.depth==1){self.returned=self.used;}
+        return true;
+    }
+    /// A value used only for its effect (the expression of an onclick "return f()").
+    private fn value_statement(borrow mut self,e:int):bool{
+        if(self.ek(e)==ek_call()){if(!self.call_statement(e)){return false;}self.newline();return true;}
+        return false;
+    }
+    private fn for_statement(borrow mut self,stop:int):bool{
+        self.pos++;if(!self.accept(utf8("("))){return false;}
+        self.depth++;val syms:int=self.sym_count;
+        self.newline();self.w(utf8("for ("));
+        if(self.at(utf8("let")) || self.at(utf8("var"))){
+            self.pos++;if(self.kind_at(self.pos)!=1 || self.keyword(self.pos)){return false;}
+            val name:int=self.pos;self.pos++;
+            if(!self.accept(utf8("="))){return false;}
+            val init:int=self.expression();if(init<0 || self.type_of(init)!=ty_int()){return false;}
+            self.w(utf8("let "));self.wname(name);self.w(utf8(": int = "));if(!self.emit(init)){return false;}
+            if(self.add_symbol(name,sk_local(),ty_int(),0)<0){return false;}
+        }else if(!self.at(utf8(";"))){
+            val target:int=self.expression();if(target<0 || !self.at(utf8("="))){return false;}
+            val op:int=self.pos;self.pos++;val value:int=self.expression();if(value<0){return false;}
+            if(!self.simple_assign(target,op,value)){return false;}
+        }
+        if(!self.accept(utf8(";"))){return false;}
+        self.w(utf8("; "));
+        if(!self.at(utf8(";"))){val c:int=self.expression();if(c<0 || !self.emit_condition(c)){return false;}}
+        else{self.w(utf8("true"));}
+        if(!self.accept(utf8(";"))){return false;}
+        self.w(utf8("; "));
+        if(self.at(utf8(")"))){return false;}
+        if(!self.at(utf8(")"))){
+            if(self.at(utf8("++")) || self.at(utf8("--"))){
+                val op:int=self.pos;self.pos++;val target:int=self.postfix(true);if(target<0 || !self.simple_update(target,op)){return false;}
+            }else{
+                val target:int=self.expression();if(target<0){return false;}
+                if(self.ek(target)==ek_update()){if(!self.simple_update(self.ea(target),self.et(target))){return false;}}
+                else{
+                    val op:int=self.pos;self.pos++;val value:int=self.expression();if(value<0 || !self.simple_assign(target,op,value)){return false;}
+                }
+            }
+        }
+        if(!self.accept(utf8(")"))){return false;}
+        self.w(utf8(") "));
+        self.depth--;
+        val ok:bool=self.block(stop);
+        self.sym_count=syms;
+        return ok;
+    }
+    /// x = v, x += v... on an integer local, without ";" (for headers).
+    private fn simple_assign(borrow mut self,target:int,op:int,value:int):bool{
+        if(self.ek(target)!=ek_ident()){return false;}
+        val s:int=self.find_symbol(self.et(target));
+        if(s<0 || self.sym_kind(s)!=sk_local() || self.sym_type(s)!=ty_int() || self.type_of(value)!=ty_int()){return false;}
+        if(!self.eq(op,utf8("=")) && !self.eq(op,utf8("+=")) && !self.eq(op,utf8("-=")) && !self.eq(op,utf8("*="))){return false;}
+        self.wname(self.et(target));self.put(32);self.wtok(op);self.put(32);
+        return self.emit(value);
+    }
+    private fn simple_update(borrow mut self,target:int,op:int):bool{
+        if(self.ek(target)!=ek_ident()){return false;}
+        val s:int=self.find_symbol(self.et(target));
+        if(s<0 || self.sym_kind(s)!=sk_local() || self.sym_type(s)!=ty_int()){return false;}
+        self.wname(self.et(target));self.wtok(op);
+        return true;
+    }
+    private fn declaration(borrow mut self,stop:int):bool{
+        val constant:bool=self.at(utf8("const"));self.pos++;
+        while(true){
+            if(self.kind_at(self.pos)!=1 || self.keyword(self.pos)){return false;}
+            val name:int=self.pos;self.pos++;
+            let init:int= -1;
+            if(self.accept(utf8("="))){init=self.expression();if(init<0){return false;}}
+            if(self.top && self.depth==0){if(!self.global(name,init,constant)){return false;}}
+            else if(!self.local(name,init,constant,stop)){return false;}
+            if(!self.accept(utf8(","))){break;}
+        }
+        return self.finish_statement(stop);
+    }
+    private fn reassigned(borrow self,name:int,stop:int):bool{
+        if(self.top && self.depth==0){
+            // Globals: anywhere in the scripts.
+            for(let p:int=0;p<self.piece_count;p++){if(self.assigned(name,self.pieces[p*3],self.pieces[p*3+1])){return true;}}
+            return false;
+        }
+        return self.assigned(name,name,stop);
+    }
+    private fn global(borrow mut self,name:int,init:int,constant:bool):bool{
+        let t:int=ty_int();if(init>=0){t=self.type_of(init);}
+        if(init>=0 && self.ek(init)==ek_ternary()){t=self.type_of(self.eb(init));if(self.type_of(self.ec(init))!=t){return false;}}
+        val changes:bool=self.reassigned(name,0);
+        if(!changes && init>=0 && self.literal(init)){return self.add_symbol(name,sk_alias(),t,init)>=0;}
+        if(t==ty_node() || t==ty_str()){
+            if(changes || self.ek(init)==ek_ternary()){return false;}
+            return self.add_symbol(name,sk_alias(),t,init)>=0;
+        }
+        if(t!=ty_int() && t!=ty_bool()){return false;}
+        if(self.add_symbol(name,sk_state(),t,0)<0){return false;}
+        if(init<0){self.newline();self.w(utf8("state::set_int(\""));self.wkey(name);self.w(utf8("\", 0);"));return true;}
+        return self.store(name,init,t);
+    }
+    /// state::set_*(key, value) for a global; splits a ternary into if/else.
+    private fn store(borrow mut self,name:int,value:int,t:int):bool{
+        if(self.ek(value)==ek_ternary()){
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(self.ea(value))){return false;}self.w(utf8(") {"));self.indent++;
+            if(!self.store(name,self.eb(value),t)){return false;}
+            self.indent--;self.newline();self.w(utf8("} else {"));self.indent++;
+            if(!self.store(name,self.ec(value),t)){return false;}
+            self.indent--;self.newline();self.w(utf8("}"));return true;
+        }
+        let v:int=self.type_of(value);
+        if(v!=t){return false;}
+        self.newline();
+        if(t==ty_bool()){self.w(utf8("state::set_bool(\""));}else{self.w(utf8("state::set_int(\""));}
+        self.wkey(name);self.w(utf8("\", "));if(!self.emit(value)){return false;}self.w(utf8(");"));
+        return true;
+    }
+    /// A number, string or boolean literal (with an optional minus sign).
+    private fn literal(borrow self,e:int):bool{
+        val k:int=self.ek(e);
+        if(k==ek_num() || k==ek_str() || k==ek_bool()){return true;}
+        return k==ek_unary() && self.eq(self.et(e),utf8("-")) && self.ek(self.ea(e))==ek_num();
+    }
+    private fn type_name(borrow mut self,t:int):bool{
+        if(t==ty_int()){self.w(utf8("int"));}else if(t==ty_bool()){self.w(utf8("bool"));}else if(t==ty_node()){self.w(utf8("Node"));}
+        else if(t==ty_text()){self.w(utf8("Text"));}else if(t==ty_event()){self.w(utf8("Event"));}else{return false;}
+        return true;
+    }
+    private fn local(borrow mut self,name:int,init:int,constant:bool,stop:int):bool{
+        let t:int=ty_int();if(init>=0){t=self.type_of(init);}
+        val ternary:bool=init>=0 && self.ek(init)==ek_ternary();
+        if(ternary){t=self.type_of(self.eb(init));if(self.type_of(self.ec(init))!=t && !(t==ty_str() && self.type_of(self.ec(init))==ty_text())){return false;}}
+        val changes:bool=self.reassigned(name,stop);
+        if(t==ty_str() && !changes && !ternary){return self.add_symbol(name,sk_alias(),t,init)>=0;}
+        if(t==ty_str()){t=ty_text();}
+        if(t!=ty_int() && t!=ty_bool() && t!=ty_node() && t!=ty_text()){return false;}
+        self.newline();
+        if(changes || ternary){self.w(utf8("let "));}else{self.w(utf8("val "));}
+        self.wname(name);self.w(utf8(": "));self.type_name(t);
+        if(ternary){
+            if(t==ty_int()){self.w(utf8(" = 0;"));}else if(t==ty_bool()){self.w(utf8(" = false;"));}
+            else if(t==ty_text()){self.w(utf8(" = make_text();"));}else{return false;}
+            if(self.add_symbol(name,sk_local(),t,0)<0){return false;}
+            return self.assign_ternary(name,init,t);
+        }
+        self.w(utf8(" = "));
+        if(init<0){if(t==ty_int()){self.put(48);}else{return false;}}
+        else if(t==ty_text()){if(!self.emit_text(init)){return false;}}
+        else if(!self.emit(init)){return false;}
+        self.put(59);
+        return self.add_symbol(name,sk_local(),t,0)>=0;
+    }
+    private fn assign_ternary(borrow mut self,name:int,value:int,t:int):bool{
+        if(self.ek(value)==ek_ternary()){
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(self.ea(value))){return false;}self.w(utf8(") {"));self.indent++;
+            if(!self.assign_ternary(name,self.eb(value),t)){return false;}
+            self.indent--;self.newline();self.w(utf8("} else {"));self.indent++;
+            if(!self.assign_ternary(name,self.ec(value),t)){return false;}
+            self.indent--;self.newline();self.w(utf8("}"));return true;
+        }
+        val v:int=self.type_of(value);
+        if(v!=t && !(t==ty_text() && v==ty_str())){return false;}
+        self.newline();self.wname(name);self.w(utf8(" = "));
+        if(t==ty_text()){if(!self.emit_text(value)){return false;}}else if(!self.emit(value)){return false;}
+        self.put(59);return true;
+    }
+    private fn update(borrow mut self,target:int,op:int):bool{
+        if(self.ek(target)!=ek_ident()){return false;}
+        val s:int=self.find_symbol(self.et(target));if(s<0 || self.sym_type(s)!=ty_int()){return false;}
+        self.newline();
+        if(self.sym_kind(s)==sk_state()){
+            self.w(utf8("state::set_int(\""));self.wkey(self.syms[s*js_symbol()]);self.w(utf8("\", state::get_int(\""));
+            self.wkey(self.syms[s*js_symbol()]);
+            if(self.eq(op,utf8("++"))){self.w(utf8("\") + 1);"));}else{self.w(utf8("\") - 1);"));}
+            return true;
+        }
+        if(self.sym_kind(s)!=sk_local()){return false;}
+        self.wname(self.et(target));self.wtok(op);self.put(59);
+        return true;
+    }
+    /// Node property writes: textContent, hidden, disabled, style.display.
+    private fn node_assign(borrow mut self,target:int,op:int,value:int):bool{
+        val o:int=self.ea(target);
+        if(self.ek(o)==ek_member() && self.member_name(o,utf8("style")) && self.member_name(target,utf8("display"))){
+            if(self.type_of(self.ea(o))!=ty_node() || !self.eq(op,utf8("="))){return false;}
+            return self.display(self.ea(o),value);
+        }
+        if(self.type_of(o)!=ty_node()){return false;}
+        if(self.member_name(target,utf8("hidden")) || self.member_name(target,utf8("disabled"))){
+            if(!self.eq(op,utf8("=")) || self.type_of(value)!=ty_bool()){return false;}
+            self.newline();if(!self.emit_group(o)){return false;}
+            if(self.member_name(target,utf8("hidden"))){self.w(utf8(".set_hidden("));}else{self.w(utf8(".set_disabled("));}
+            if(!self.emit(value)){return false;}self.w(utf8(");"));return true;
+        }
+        val html:bool=self.member_name(target,utf8("innerHTML"));
+        if(!html && !self.member_name(target,utf8("textContent")) && !self.member_name(target,utf8("innerText"))){return false;}
+        if(!self.eq(op,utf8("="))){return false;}
+        return self.set_text(o,value,html);
+    }
+    /// element.style.display = "none" / "" / "block"...: hidden or shown.
+    private fn display(borrow mut self,o:int,value:int):bool{
+        if(self.ek(value)==ek_ternary()){
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(self.ea(value))){return false;}self.w(utf8(") {"));self.indent++;
+            if(!self.display(o,self.eb(value))){return false;}
+            self.indent--;self.newline();self.w(utf8("} else {"));self.indent++;
+            if(!self.display(o,self.ec(value))){return false;}
+            self.indent--;self.newline();self.w(utf8("}"));return true;
+        }
+        if(self.ek(value)!=ek_str()){return false;}
+        self.newline();if(!self.emit_group(o)){return false;}
+        if(self.string_is(self.et(value),utf8("none"))){self.w(utf8(".set_hidden(true);"));}else{self.w(utf8(".set_hidden(false);"));}
+        return true;
+    }
+    private fn set_text(borrow mut self,o:int,value:int,html:bool):bool{
+        if(self.ek(value)==ek_ternary()){
+            self.newline();self.w(utf8("if ("));if(!self.emit_condition(self.ea(value))){return false;}self.w(utf8(") {"));self.indent++;
+            if(!self.set_text(o,self.eb(value),html)){return false;}
+            self.indent--;self.newline();self.w(utf8("} else {"));self.indent++;
+            if(!self.set_text(o,self.ec(value),html)){return false;}
+            self.indent--;self.newline();self.w(utf8("}"));return true;
+        }
+        val t:int=self.type_of(value);
+        if(html && !self.plain_text(value)){return false;}
+        self.newline();if(!self.emit_group(o)){return false;}
+        if(t==ty_str()){self.w(utf8(".set_text("));if(!self.emit(value)){return false;}}
+        else if(t==ty_int()){self.w(utf8(".set_number("));if(!self.emit(value)){return false;}}
+        else if(t==ty_text()){self.w(utf8(".set_text_from("));if(!self.emit_text(value)){return false;}}
+        else{return false;}
+        self.w(utf8(");"));return true;
+    }
+    private fn assign(borrow mut self,target:int,op:int,value:int):bool{
+        if(self.ek(target)==ek_member()){
+            if(self.eflags(target)!=0){return false;}
+            if(self.member_name(target,utf8("onclick"))){
+                if(!self.eq(op,utf8("="))){return false;}
+                return self.listen(self.ea(target),-1,value);
+            }
+            if(self.member_name(target,utf8("onload")) && self.ident_named(self.ea(target),utf8("window")) && self.eq(op,utf8("="))){
+                return self.on_load(value);
+            }
+            return self.node_assign(target,op,value);
+        }
+        if(self.ek(target)!=ek_ident()){return false;}
+        val s:int=self.find_symbol(self.et(target));if(s<0){return false;}
+        val kind:int=self.sym_kind(s);val t:int=self.sym_type(s);
+        val plain:bool=self.eq(op,utf8("="));
+        if(kind==sk_state()){
+            if(plain){return self.store(self.syms[s*js_symbol()],value,t);}
+            if(t!=ty_int() || self.type_of(value)!=ty_int()){return false;}
+            val key:int=self.syms[s*js_symbol()];
+            self.newline();self.w(utf8("state::set_int(\""));self.wkey(key);self.w(utf8("\", state::get_int(\""));self.wkey(key);
+            self.w(utf8("\") "));self.put(int(self.src[self.tstart(op)]));self.put(32);
+            if(self.eq(op,utf8("/="))){self.warn(op,utf8("'/' virou divisão inteira"));}
+            if(!self.emit_group(value)){return false;}self.w(utf8(");"));
+            return true;
+        }
+        if(kind!=sk_local()){return false;}
+        if(plain && self.ek(value)==ek_ternary()){return self.assign_ternary(self.et(target),value,t);}
+        if(t==ty_text()){
+            if(plain){return self.assign_ternary(self.et(target),value,t);}
+            if(!self.eq(op,utf8("+="))){return false;}
+            self.newline();self.wname(self.et(target));if(!self.text_piece(value)){return false;}self.put(59);return true;
+        }
+        val v:int=self.type_of(value);
+        if(v!=t || (t!=ty_int() && !plain)){return false;}
+        if(self.eq(op,utf8("/="))){self.warn(op,utf8("'/' virou divisão inteira"));}
+        self.newline();self.wname(self.et(target));self.put(32);self.wtok(op);self.put(32);
+        if(!self.emit(value)){return false;}self.put(59);
+        return true;
+    }
+    private fn call_statement(borrow mut self,e:int):bool{
+        val callee:int=self.ea(e);
+        if(self.ek(callee)==ek_func() && self.eb(e)<0 && self.ec(callee)==0){
+            // (function () { ... })(): the body runs in place.
+            if(self.eflags(callee)!=0){return false;}
+            val saved:int=self.pos;self.pos=self.ea(callee);val syms:int=self.sym_count;
+            while(self.pos<self.eb(callee) && self.code==0){self.statement(self.eb(callee));}
+            if(!(self.top && self.depth==0)){self.sym_count=syms;}
+            self.pos=saved;return true;
+        }
+        if(self.ek(callee)==ek_ident()){
+            if(self.find_function(self.et(callee))<0 || self.find_symbol(self.et(callee))>=0){return false;}
+            self.newline();if(!self.emit_call(e)){return false;}self.put(59);return true;
+        }
+        if(self.ek(callee)!=ek_member() || self.eflags(callee)!=0){return false;}
+        val o:int=self.ea(callee);val ot:int=self.type_of(o);
+        if(self.ident_named(o,utf8("console"))){return self.console_call(e);}
+        if(self.member_name(callee,utf8("addEventListener"))){
+            val first:int=self.eb(e);if(first<0 || self.enext(first)<0 || self.ek(first)!=ek_str()){return false;}
+            val handler:int=self.enext(first);
+            if(self.ident_named(o,utf8("document")) || self.ident_named(o,utf8("window"))){
+                if(self.string_is(self.et(first),utf8("DOMContentLoaded")) || self.string_is(self.et(first),utf8("load"))){return self.on_load(handler);}
+                return false;
+            }
+            if(!self.string_is(self.et(first),utf8("click"))){return false;}
+            return self.listen(o,self.et(first),handler);
+        }
+        if(ot==ty_event()){
+            if(self.member_name(callee,utf8("preventDefault"))){self.newline();if(!self.emit(o)){return false;}self.w(utf8(".prevent_default();"));return true;}
+            if(self.member_name(callee,utf8("stopPropagation"))){return true;}
+            return false;
+        }
+        if(ot==ty_node()){
+            if(self.member_name(callee,utf8("focus")) && self.eb(e)<0){self.newline();if(!self.emit_group(o)){return false;}self.w(utf8(".focus();"));return true;}
+            val first:int=self.eb(e);
+            if(first<0 || self.ek(first)!=ek_str()){return false;}
+            val hidden:bool=self.string_is(self.et(first),utf8("hidden"));
+            if(!hidden && !self.string_is(self.et(first),utf8("disabled"))){return false;}
+            let on:bool=true;
+            if(self.member_name(callee,utf8("removeAttribute"))){on=false;}
+            else if(!self.member_name(callee,utf8("setAttribute"))){return false;}
+            self.newline();if(!self.emit_group(o)){return false;}
+            if(hidden){self.w(utf8(".set_hidden("));}else{self.w(utf8(".set_disabled("));}
+            if(on){self.w(utf8("true);"));}else{self.w(utf8("false);"));}
+            return true;
+        }
+        return false;
+    }
+    private fn console_call(borrow mut self,e:int):bool{
+        val callee:int=self.ea(e);let level:int=0;
+        if(self.member_name(callee,utf8("warn"))){level=1;}
+        else if(self.member_name(callee,utf8("error"))){level=2;}
+        else if(!self.member_name(callee,utf8("log")) && !self.member_name(callee,utf8("info")) && !self.member_name(callee,utf8("debug"))){return false;}
+        let a:int=self.eb(e);let pieces:int=0;
+        while(a>=0){
+            val t:int=self.type_of(a);
+            if(t==ty_str()){
+                self.newline();
+                if(level==0){self.w(utf8("console::log("));}else if(level==1){self.w(utf8("console::warn("));}else{self.w(utf8("console::error("));}
+                if(!self.emit(a)){return false;}self.w(utf8(");"));
+            }else if(t==ty_int() || t==ty_bool()){
+                self.newline();self.w(utf8("console::log_number("));
+                if(t==ty_bool()){self.w(utf8("int("));}
+                if(!self.emit(a)){return false;}
+                if(t==ty_bool()){self.put(41);}
+                self.w(utf8(");"));
+            }else if(t==ty_text() && !(self.ek(a)==ek_ident())){
+                // Each literal and number of the text goes on its own line.
+                if(!self.console_pieces(a,level)){return false;}
+                pieces++;
+            }else{return false;}
+            a=self.enext(a);
+        }
+        if(pieces>0 || self.argument_count(e)>1){self.warn(self.et(e),utf8("console com vários valores vira uma linha por valor"));}
+        return true;
+    }
+    private fn console_pieces(borrow mut self,e:int,level:int):bool{
+        val k:int=self.ek(e);val t:int=self.type_of(e);
+        if(k==ek_template()){let p:int=self.ea(e);while(p>=0){if(!self.console_pieces(p,level)){return false;}p=self.enext(p);}return true;}
+        if(k==ek_binary() && t==ty_text()){if(!self.console_pieces(self.ea(e),level)){return false;}return self.console_pieces(self.eb(e),level);}
+        self.newline();
+        if(k==ek_part()){
+            if(level==0){self.w(utf8("console::log(\""));}else if(level==1){self.w(utf8("console::warn(\""));}else{self.w(utf8("console::error(\""));}
+            self.string_body(self.tstart(self.et(e)),self.tend(self.et(e)));self.w(utf8("\");"));return true;
+        }
+        if(t==ty_str()){
+            if(level==0){self.w(utf8("console::log("));}else if(level==1){self.w(utf8("console::warn("));}else{self.w(utf8("console::error("));}
+            if(!self.emit(e)){return false;}self.w(utf8(");"));return true;
+        }
+        if(t==ty_int()){self.w(utf8("console::log_number("));if(!self.emit(e)){return false;}self.w(utf8(");"));return true;}
+        return false;
+    }
+
+    // ---- handlers ---------------------------------------------------------
+    private fn add_name(borrow mut self,start:int):int{
+        // The name is the bytes of names_text from start to names_used.
+        if(self.name_count>=2048){self.code=2;return -1;}
+        val n:int=self.name_count;self.name_count++;
+        self.names[n*2]=start;self.names[n*2+1]=self.names_used-start;
+        return n;
+    }
+    private fn name_put(borrow mut self,c:int):void{
+        if(self.names_used>=65536){self.code=2;return;}
+        self.names_text[self.names_used]=byte(c);self.names_used++;
+    }
+    private fn name_word(borrow mut self,borrow s:slice<byte>):void{for(let i:int=0;i<len(s);i++){self.name_put(int(s[i]));}}
+    private fn name_number(borrow mut self,v:int):void{if(v>=10){self.name_number(v/10);}self.name_put(48+v%10);}
+    /// Copies the emitted name of function f (as wname writes it) into names.
+    private fn function_name(borrow mut self,f:int,wrapper:bool):int{
+        val start:int=self.names_used;val mark:int=self.used;
+        self.wname(self.funcs[f*js_function()]);
+        if(wrapper){self.w(utf8("_click"));}
+        for(let i:int=mark;i<self.used;i++){self.name_put(int(self.result[i]));}
+        self.used=mark;
+        return self.add_name(start);
+    }
+    /// Element id from a string token as a name.
+    private fn id_name(borrow mut self,t:int):int{
+        val start:int=self.names_used;let a:int=self.tstart(t)+1;if(self.src[a]==35){a++;}
+        for(let i:int=a;i<self.tend(t)-1;i++){self.name_put(int(self.src[i]));}
+        return self.add_name(start);
+    }
+    /// A deferred handler body (kind 1 click, 2 load, 3 onclick code).
+    private fn defer_handler(borrow mut self,kind:int,start:int,stop:int,expression:bool,param:int,name:int):bool{
+        if(self.later_count>=self.later_limit){self.code=2;return false;}
+        val p:int=self.later_count*6;self.later_count++;
+        self.later[p]=kind;self.later[p+1]=start;self.later[p+2]=stop;self.later[p+3]=int(expression);self.later[p+4]=param;self.later[p+5]=name;
+        return true;
+    }
+    /// The handler name for value h (a function name or a function value).
+    private fn handler_name(borrow mut self,h:int,id:int,kind:int):int{
+        if(self.ek(h)==ek_ident() && self.find_symbol(self.et(h))<0){
+            val f:int=self.find_function(self.et(h));if(f<0){return -1;}
+            val p:int=f*js_function();
+            if(self.funcs[p+2]>1){return -1;}
+            if(kind==2){
+                if(self.funcs[p+2]!=0){return -1;}
+                self.funcs[p+6]|=2;
+                return self.function_name(f,false);
+            }
+            self.funcs[p+6]|=1;
+            if(self.funcs[p+7]<0 || self.funcs[p+7]>=self.name_count){val nm:int=self.function_name(f,(self.funcs[p+6]&2)!=0);self.funcs[p+7]=nm;}
+            return self.funcs[p+7];
+        }
+        if(self.ek(h)!=ek_func() || self.ec(h)>1){return -1;}
+        val start:int=self.names_used;
+        if(kind==2){self.name_word(utf8("on_load_"));self.name_number(self.load_count+1);}
+        else{
+            self.name_word(utf8("on_"));
+            val a:int=self.names[id*2];
+            for(let i:int=0;i<self.names[id*2+1] && i<40;i++){
+                val c:int=int(self.names_text[a+i]);
+                if((c>=97 && c<=122) || js_digit(c)){self.name_put(c);}else if(c>=65 && c<=90){self.name_put(c+32);}else{self.name_put(95);}
+            }
+            self.name_word(utf8("_click"));
+            // Unique when the same id gets several listeners.
+            for(let b:int=0;b<self.bind_count;b++){if(self.binds[b*2]>=0 && self.names[self.binds[b*2]*2+1]==self.names[id*2+1]){self.name_put(95);self.name_number(b+1);break;}}
+        }
+        val n:int=self.add_name(start);if(n<0){return -1;}
+        let param:int= -1;if(self.ec(h)==1){param=self.et(h);}
+        if(!self.defer_handler(kind,self.ea(h),self.eb(h),self.eflags(h)!=0,param,n)){return -1;}
+        return n;
+    }
+    /// element.addEventListener("click", h) / element.onclick = h.
+    private fn listen(borrow mut self,element:int,event_token:int,h:int):bool{
+        if(!self.top || self.in_handler){return false;}
+        val id:int=self.static_element(element);if(id<0){return false;}
+        if(self.bind_count>=512){return false;}
+        val idn:int=self.id_name(id);if(idn<0){return false;}
+        val n:int=self.handler_name(h,idn,1);if(n<0){return false;}
+        self.binds[self.bind_count*2]=idn;self.binds[self.bind_count*2+1]=n;self.bind_count++;
+        return true;
+    }
+    private fn on_load(borrow mut self,h:int):bool{
+        if(!self.top || self.in_handler || self.load_count>=64){return false;}
+        val n:int=self.handler_name(h,-1,2);if(n<0){return false;}
+        self.loads[self.load_count]=n;self.load_count++;
+        return true;
+    }
+
+    // ---- program ----------------------------------------------------------
+    /// Records top-level functions (also those inside an immediately called function).
+    private fn declare_functions(borrow mut self,a:int,b:int):void{
+        let i:int=a;let d:int=0;
+        while(i<b && self.kind_at(i)!=12 && self.code==0){
+            if(d==0 && self.eq(i,utf8("function")) && self.kind_at(i+1)==1 && self.eq(i+2,utf8("(")) && (i==a || !self.ends_value(i-1) || self.eq(i-1,utf8("}")) || self.eq(i-1,utf8(";")))){
+                val close:int=self.skip_group(i+2);
+                if(self.eq(close,utf8("{")) && self.find_function(i+1)<0 && self.func_count<self.func_limit){
+                    val f:int=self.func_count;self.func_count++;val p:int=f*js_function();
+                    self.funcs[p]=i+1;self.funcs[p+1]=i+3;
+                    let count:int=0;let ok:bool=true;
+                    for(let k:int=i+3;k<close-1;k++){if(self.kind_at(k)==1){count++;}else if(!self.eq(k,utf8(","))){ok=false;}}
+                    if(!ok){count=99;}
+                    self.funcs[p+2]=count;self.funcs[p+3]=close+1;self.funcs[p+4]=self.skip_group(close)-1;
+                    self.funcs[p+5]=0;self.funcs[p+6]=0;self.funcs[p+7]= -1;
+                    for(let k:int=0;k<8;k++){self.ptypes[f*8+k]=0;}
+                    i=self.funcs[p+4]+1;continue;
+                }
+            }
+            // (function () { ... })() at the top: its functions count as top-level.
+            if(d==0 && self.eq(i,utf8("(")) && (self.eq(i+1,utf8("function")) || self.eq(i+1,utf8("("))) &&
+               (i==a || self.eq(i-1,utf8(";")) || self.eq(i-1,utf8("}")) || self.newline_at(i))){
+                let j:int=i+1;while(j<b && !self.eq(j,utf8("{")) && self.kind_at(j)!=12){j++;}
+                if(j<b && self.eq(j,utf8("{"))){val close:int=self.skip_group(j);self.declare_functions(j+1,close-1);i=self.skip_group(i);continue;}
+            }
+            if(self.opener(i)){d++;}else if(self.closer(i)){d--;}
+            i++;
+        }
+    }
+    private fn function_body(borrow mut self,start:int,stop:int,expression:bool):void{
+        self.depth=1;self.indent=1;self.pos=start;
+        while(self.pos<stop && self.code==0){self.statement(stop);}
+        self.indent=0;self.depth=0;
+    }
+    private fn emit_function(borrow mut self,f:int):void{
+        val p:int=f*js_function();
+        val handler:bool=(self.funcs[p+6]&1)!=0;val called:bool=(self.funcs[p+6]&2)!=0;
+        val count:int=self.funcs[p+2];
+        self.put(10);
+        if(count>8){
+            self.w(utf8("// js (linha "));self.wnum(self.line_at(self.funcs[p]));self.w(utf8("): função "));self.wname(self.funcs[p]);
+            self.w(utf8(" com parâmetros que a página não aceita"));self.put(10);
+            if(self.final_pass){self.dropped_count++;}
+            return;
+        }
+        val syms:int=self.sym_count;
+        let as_handler:bool=handler && !called && count<=1;
+        self.w(utf8("fn "));self.wname(self.funcs[p]);self.put(40);
+        self.in_handler=as_handler;self.inline_handler=false;self.this_ok=false;self.ret_index=f;
+        if(as_handler){
+            if(count==1){self.wname(self.funcs[p+1]);self.add_symbol(self.funcs[p+1],sk_param(),ty_event(),0);}
+            else{self.w(utf8("event"));self.add_symbol(-1,sk_param(),ty_event(),0);}
+            self.w(utf8(": Event"));
+        }else{
+            let t:int=self.funcs[p+1];
+            for(let k:int=0;k<count;k++){
+                if(k>0){self.w(utf8(", "));}
+                let pt:int=self.ptypes[f*8+k];if(pt==0){pt=ty_int();}
+                self.wname(t);self.w(utf8(": "));
+                if(pt==ty_str()){self.w(utf8("Text"));pt=ty_text();self.ptypes[f*8+k]=ty_text();}
+                else{self.type_name(pt);}
+                self.add_symbol(t,sk_param(),pt,0);
+                t+=2;
+            }
+        }
+        self.put(41);
+        val r:int=self.funcs[p+5];
+        if(!as_handler && r!=0 && r!=ty_void()){self.w(utf8(": "));self.type_name(r);}
+        self.w(utf8(" {"));self.returned= -1;
+        if(as_handler){self.funcs[p+5]=ty_void();}
+        self.function_body(self.funcs[p+3],self.funcs[p+4],false);
+        if(!as_handler && r!=0 && r!=ty_void() && self.final_pass && self.returned!=self.used){
+            // Falling off the end returns undefined in JS; AssisScript needs a value.
+            self.w(utf8("\n    return "));
+            if(r==ty_int()){self.put(48);}else if(r==ty_bool()){self.w(utf8("false"));}else if(r==ty_text()){self.w(utf8("make_text()"));}
+            else{self.w(utf8("document::require_by_id(\"\")"));}
+            self.put(59);
+        }
+        self.w(utf8("\n}"));
+        self.sym_count=syms;self.in_handler=false;
+        if(handler && called){
+            // Called by the page and also a click handler: a small wrapper is the handler.
+            self.w(utf8("\n\nfn "));self.wname(self.funcs[p]);self.w(utf8("_click(event: Event) {\n    "));
+            self.wname(self.funcs[p]);self.put(40);
+            for(let k:int=0;k<count;k++){if(k>0){self.w(utf8(", "));}self.w(utf8("event"));}
+            self.w(utf8(");\n}"));
+            if(count>0){self.ptypes[f*8]=ty_event();}
+        }
+        self.put(10);
+    }
+    private fn emit_later(borrow mut self,index:int):void{
+        val p:int=index*6;val kind:int=self.later[p];val n:int=self.later[p+5];
+        val syms:int=self.sym_count;
+        self.put(10);self.w(utf8("fn "));self.wnamed(n);
+        self.in_handler=kind!=2;self.inline_handler=kind==3;self.this_ok=kind==3;self.ret_index= -1;
+        if(kind==2){self.w(utf8("() {"));}
+        else{
+            val param:int=self.later[p+4];
+            if(param>=0){self.put(40);self.wname(param);self.w(utf8(": Event) {"));self.add_symbol(param,sk_param(),ty_event(),0);}
+            else{self.w(utf8("(event: Event) {"));self.add_symbol(-1,sk_param(),ty_event(),0);}
+        }
+        if(kind==2 && self.later[p+4]>=0){
+            // A load listener that reads its event cannot be converted.
+            self.indent=1;self.newline();self.w(utf8("// js (linha "));self.wnum(self.line_at(self.later[p+1]));self.w(utf8("): parâmetro de evento no carregamento"));
+            self.indent=0;
+            if(self.final_pass){self.dropped_count++;}
+        }else{self.function_body(self.later[p+1],self.later[p+2],self.later[p+3]!=0);}
+        self.w(utf8("\n}\n"));
+        self.sym_count=syms;self.in_handler=false;self.inline_handler=false;self.this_ok=false;
+    }
+    /// One full conversion; repeated so that types found late (return
+    /// types, parameter types, functions also called directly) are known.
+    private fn pass(borrow mut self):void{
+        self.used=0;self.notes_used=0;self.sym_count=0;self.later_count=0;self.bind_count=0;self.load_count=0;
+        self.name_count=0;self.names_used=0;self.helpers=0;self.dropped_count=0;self.kept=0;self.ref_count=0;self.warning_count=0;self.ex_count=0;
+        for(let f:int=0;f<self.func_count;f++){self.funcs[f*js_function()+7]= -1;}
+        self.w(utf8("fn main() {"));
+        self.top=true;self.in_handler=false;self.inline_handler=false;self.this_ok=false;self.ret_index= -1;self.depth=0;self.indent=1;
+        for(let p:int=0;p<self.piece_count && self.code==0;p++){
+            self.inline_names[p]= -1;
+            if(self.pieces[p*3+2]!=0){continue;}
+            self.pos=self.pieces[p*3];
+            while(self.pos<self.pieces[p*3+1] && self.code==0){self.statement(self.pieces[p*3+1]);}
+        }
+        // Only globals stay visible to the functions.
+        let kept:int=0;
+        for(let k:int=0;k<self.sym_count;k++){
+            if(self.syms[k*js_symbol()+4]!=0){continue;}
+            for(let f:int=0;f<js_symbol();f++){self.syms[kept*js_symbol()+f]=self.syms[k*js_symbol()+f];}
+            kept++;
+        }
+        self.sym_count=kept;
+        for(let l:int=0;l<self.load_count;l++){
+            self.newline();val n:int=self.loads[l];self.wnamed(n);self.w(utf8("();"));
+        }
+        self.indent=0;self.w(utf8("\n}\n"));
+        // onclick attributes.
+        for(let p:int=0;p<self.piece_count && self.code==0;p++){
+            if(self.pieces[p*3+2]==0){continue;}
+            val a:int=self.pieces[p*3];val b:int=self.pieces[p*3+1];
+            // onclick="name()" or "name();" or "return name()": the function itself.
+            let i:int=a;if(self.eq(i,utf8("return"))){i++;}
+            if(self.kind_at(i)==1 && self.eq(i+1,utf8("(")) && self.eq(i+2,utf8(")")) && (i+3==b || (self.eq(i+3,utf8(";")) && i+4==b)) && i==a){
+                val f:int=self.find_function(i);
+                if(f>=0 && self.funcs[f*js_function()+2]==0 && self.find_symbol(i)<0){
+                    self.funcs[f*js_function()+6]|=1;
+                    if(self.funcs[f*js_function()+7]<0){val nm:int=self.function_name(f,(self.funcs[f*js_function()+6]&2)!=0);self.funcs[f*js_function()+7]=nm;}
+                    self.inline_names[p]=self.funcs[f*js_function()+7];continue;
+                }
+            }
+            if(a==b){continue;}
+            val start:int=self.names_used;self.name_word(utf8("on_click_"));self.name_number(p);
+            val n:int=self.add_name(start);if(n<0){return;}
+            if(!self.defer_handler(3,a,b,false,-1,n)){return;}
+            self.inline_names[p]=n;
+        }
+        self.top=false;
+        for(let f:int=0;f<self.func_count && self.code==0;f++){self.emit_function(f);}
+        // Handlers may register more deferred bodies while being written.
+        let l:int=0;
+        while(l<self.later_count && self.code==0){self.emit_later(l);l++;}
+        self.combine_listeners();
+        if((self.helpers&1)!=0){self.w(utf8("\nfn jsw_abs(value: int): int {\n    if (value < 0) {\n        return -value;\n    }\n    return value;\n}\n"));}
+        if((self.helpers&2)!=0){self.w(utf8("\nfn jsw_min(a: int, b: int): int {\n    if (a < b) {\n        return a;\n    }\n    return b;\n}\n"));}
+        if((self.helpers&8)!=0){self.w(utf8("\nfn jsw_pick_int(condition: bool, a: int, b: int): int {\n    if (condition) {\n        return a;\n    }\n    return b;\n}\n"));}
+        if((self.helpers&16)!=0){self.w(utf8("\nfn jsw_pick_bool(condition: bool, a: bool, b: bool): bool {\n    if (condition) {\n        return a;\n    }\n    return b;\n}\n"));}
+        if((self.helpers&32)!=0){self.w(utf8("\nfn jsw_pick_text(condition: bool, a: Text, b: Text): Text {\n    if (condition) {\n        return a;\n    }\n    return b;\n}\n"));}
+        if((self.helpers&4)!=0){self.w(utf8("\nfn jsw_max(a: int, b: int): int {\n    if (a > b) {\n        return a;\n    }\n    return b;\n}\n"));}
+    }
+    private fn same_names(borrow self,m:int,n:int):bool{
+        if(self.names[m*2+1]!=self.names[n*2+1]){return false;}
+        for(let i:int=0;i<self.names[m*2+1];i++){if(self.names_text[self.names[m*2]+i]!=self.names_text[self.names[n*2]+i]){return false;}}
+        return true;
+    }
+    /// HTDL has one on:click per element: several listeners get one function that calls each.
+    private fn combine_listeners(borrow mut self):void{
+        for(let b:int=0;b<self.bind_count && self.code==0;b++){
+            if(self.binds[b*2]<0){continue;}
+            let more:bool=false;
+            for(let c:int=b+1;c<self.bind_count;c++){if(self.binds[c*2]>=0 && self.same_names(self.binds[b*2],self.binds[c*2])){more=true;}}
+            if(!more){continue;}
+            val start:int=self.names_used;self.name_word(utf8("on_"));
+            val id:int=self.binds[b*2];
+            for(let i:int=0;i<self.names[id*2+1] && i<40;i++){
+                val c:int=int(self.names_text[self.names[id*2]+i]);
+                if((c>=97 && c<=122) || js_digit(c)){self.name_put(c);}else if(c>=65 && c<=90){self.name_put(c+32);}else{self.name_put(95);}
+            }
+            self.name_word(utf8("_listeners"));
+            val n:int=self.add_name(start);if(n<0){return;}
+            self.w(utf8("\nfn "));self.wnamed(n);self.w(utf8("(event: Event) {"));
+            for(let c:int=b;c<self.bind_count;c++){
+                if(self.binds[c*2]<0 || !self.same_names(self.binds[b*2],self.binds[c*2])){continue;}
+                self.w(utf8("\n    "));self.wnamed(self.binds[c*2+1]);self.w(utf8("(event);"));
+                if(c>b){self.binds[c*2]= -1;}
+            }
+            self.w(utf8("\n}\n"));
+            self.binds[b*2+1]=n;
+        }
+    }
+    /// Converts everything added so far. status() is 2 when a limit was hit.
+    fn convert(borrow mut self):void{
+        if(self.code!=0 || self.converted){return;}
+        self.converted=true;
+        if(self.piece_count==0){return;}
+        self.declare_functions_all();
+        self.final_pass=false;
+        for(let round:int=0;round<3 && self.code==0;round++){self.pass();}
+        if(self.code!=0){return;}
+        self.final_pass=true;self.pass();
+        if(self.code!=0){return;}
+        // Header with the notes, then the body.
+        borrow head:slice<byte>=utf8("import \"std/web.assis\";\n// Convertido de JavaScript por std/htmlstatic (AssisWeb API v1).\n// Variáveis globais de número e booleano ficam em state; o que não tem\n// equivalente na API aparece como comentário \"// js (linha N)\".\n");
+        val body:int=self.used;
+        if(body+len(head)+self.notes_used+16>self.capacity){self.code=2;return;}
+        val shift:int=len(head)+self.notes_used+1;
+        let i:int=body-1;while(i>=0){self.result[i+shift]=self.result[i];i--;}
+        for(let k:int=0;k<len(head);k++){self.result[k]=head[k];}
+        for(let k:int=0;k<self.notes_used;k++){self.result[len(head)+k]=self.notes[k];}
+        self.result[shift-1]=byte(10);
+        self.used=body+shift;
+    }
+    private fn declare_functions_all(borrow mut self):void{
+        for(let p:int=0;p<self.piece_count;p++){if(self.pieces[p*3+2]==0){self.declare_functions(self.pieces[p*3],self.pieces[p*3+1]);}}
     }
 }
