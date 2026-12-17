@@ -7,6 +7,46 @@ public value struct Diagnostic{
     let line:int;let column:int;let end_line:int;let end_column:int;
 }
 public value struct Position{let line:int;let column:int;}
+/// HTDL 0.6: caller-owned component libraries (.htdc sources), in the order
+/// of the page's components links. Up to 8 sources of at most 256 KB each,
+/// copied into `capacity` bytes. The parser never fetches anything itself.
+public final class Libraries{
+    private own data:*byte;private own bounds:*int;
+    private let capacity:int;private let used:int;private let count:int;
+    fn init(borrow mut self,capacity:int):void{
+        if(capacity<0 || capacity>2097152){return;}
+        self.bounds=try_alloc<int>(16);if(self.bounds==null){return;}
+        self.data=try_alloc<byte>(capacity+1);if(self.data==null){return;}self.capacity=capacity;
+    }
+    fn is_ready(borrow self):bool{return self.data!=null;}
+    fn size(borrow self):int{return self.count;}
+    /// Copies one library source. False when full, too large or not ready.
+    fn add(borrow mut self,borrow source:slice<byte>):bool{
+        if(self.data==null || self.count==8 || len(source)>262144 || len(source)>self.capacity-self.used){return false;}
+        for(let i:int=0;i<len(source);i++){self.data[self.used+i]=source[i];}
+        self.bounds[self.count*2]=self.used;self.used+=len(source);self.bounds[self.count*2+1]=self.used;self.count++;return true;
+    }
+    /// Records a library that could not be fetched: the page then fails with H208 at its link.
+    fn add_missing(borrow mut self):bool{
+        if(self.data==null || self.count==8){return false;}
+        self.bounds[self.count*2]=self.used;self.bounds[self.count*2+1]= -1;self.count++;return true;
+    }
+    fn present(borrow self,index:int):bool{assert(index>=0 && index<self.count);return self.bounds[index*2+1]>=0;}
+    fn source(borrow self,index:int):borrow(self) slice<byte>{
+        assert(index>=0 && index<self.count);val start:int=self.bounds[index*2];let end:int=self.bounds[index*2+1];
+        if(end<0){end=start;}return slice_of(self.data,start,end-start);
+    }
+    /// Largest library, for the parser reservation.
+    fn largest(borrow self):int{
+        let most:int=0;for(let i:int=0;i<self.count;i++){val n:int=self.bounds[i*2+1]-self.bounds[i*2];if(n>most){most=n;}}return most;
+    }
+}
+/// A library is UTF-8 text without control characters, at most 256 KB.
+safe fn library_text(borrow source:slice<byte>):bool{
+    if(len(source)>262144 || unicode::error(source)>=0){return false;}
+    for(let i:int=0;i<len(source);i++){val c:int=int(source[i]);if(c<32 && c!=9 && c!=10 && c!=13){return false;}}
+    return true;
+}
 /// Caller-owned editor output, capped at 64 copied diagnostics. No tree/source escapes.
 public final class Diagnostics{
     private own words:*int;private let capacity:int;private let count:int;private let overflow:bool;
@@ -155,12 +195,14 @@ safe fn kind_v3(borrow tree:doctree::Tree,t:doctree::NodeId):int{
     if(value_equals(tree,t,utf8("component"))){return 66;}if(value_equals(tree,t,utf8("slot"))){return 67;}
     // HTDL 0.5 (68).
     if(value_equals(tree,t,utf8("components"))){return 68;}
+    // HTDL 0.6 (69): root of a component library (.htdc), never part of a page.
+    if(value_equals(tree,t,utf8("library"))){return 69;}
     return 0;
 }
 /// Highest semantic type ID known to this library (HTDL 0.4 catalog). The
 /// component (66) and slot (67) types are consumed by expansion and never
 /// reach an activated tree.
-public pure fn max_kind():int{return 68;}
+public pure fn max_kind():int{return 69;}
 /// Catalog level declared by the root: 1 for "0.1", 2 for "0.2", 3 for "0.3",
 /// 4 for "0.4", 0 for anything else. Each level accepts every type of the previous ones.
 public safe fn version(borrow tree:doctree::Tree):int{
@@ -168,7 +210,7 @@ public safe fn version(borrow tree:doctree::Tree):int{
     val v:doctree::NodeId=attribute(tree,root,2);
     if(value_equals(tree,v,utf8("0.1"))){return 1;}if(value_equals(tree,v,utf8("0.2"))){return 2;}
     if(value_equals(tree,v,utf8("0.3"))){return 3;}if(value_equals(tree,v,utf8("0.4"))){return 4;}
-    if(value_equals(tree,v,utf8("0.5"))){return 5;}return 0;
+    if(value_equals(tree,v,utf8("0.5"))){return 5;}if(value_equals(tree,v,utf8("0.6"))){return 6;}return 0;
 }
 /// True when the document root declares exactly version="0.2".
 public safe fn version_02(borrow tree:doctree::Tree):bool{return version(tree)==2;}
@@ -178,8 +220,10 @@ public safe fn version_03(borrow tree:doctree::Tree):bool{return version(tree)==
 public safe fn version_04(borrow tree:doctree::Tree):bool{return version(tree)==4;}
 /// True when the document root declares exactly version="0.5".
 public safe fn version_05(borrow tree:doctree::Tree):bool{return version(tree)==5;}
+/// True when the document root declares exactly version="0.6".
+public safe fn version_06(borrow tree:doctree::Tree):bool{return version(tree)==6;}
 safe fn kind_in(borrow tree:doctree::Tree,node:doctree::NodeId,level:int):int{
-    val k:int=kind(tree,node);if((k>23 && level<2) || (k>45 && level<3) || (k>63 && level<4) || (k>67 && level<5)){return 0;}return k;
+    val k:int=kind(tree,node);if((k>23 && level<2) || (k>45 && level<3) || (k>63 && level<4) || (k>67 && level<5) || (k>68 && level<6)){return 0;}return k;
 }
 pure fn phrasing_parent(k:int):bool{
     return k==6 || k==8 || k==20 || k==25 || k==26 || k==28 || k==35 || k==36 || k==38 || k==42 || k==50 || k==54 || (k>=57 && k<=62);
@@ -260,16 +304,20 @@ final class Parser{
     private let cursor:int;private let used:int;private let code:int;
     private let first:int;private let last:int;private let nodes:int;
     private let id_count:int;private let work:int;private let ready:bool;
+    // While a library is parsed, every span is the page's components link: start*2^22+end+1 (0 = page).
+    private let anchor:int;
 
     fn init(borrow mut self,capacity:int,id_capacity:int):void{
         self.scratch=try_alloc<byte>(capacity);if(self.scratch==null){return;}
         self.ids=try_alloc<int>(id_capacity);if(self.ids==null){return;}self.ready=true;
     }
     private fn fail(borrow mut self,code:int,start:int,end:int):void{
-        if(self.code==0){self.code=code;self.first=start;self.last=end;}
+        if(self.code==0){self.code=code;self.first=start;self.last=end;
+            if(self.anchor!=0){self.first=(self.anchor-1)/4194304;self.last=(self.anchor-1)%4194304;}}
     }
     private fn prefix(borrow mut self,start:int,end:int):void{
         let a:int=start;let b:int=end;
+        if(self.anchor!=0){a=(self.anchor-1)/4194304;b=(self.anchor-1)%4194304;}
         // Digits 0..15 are encoded as ASCII 48..63 (internal, never source).
         for(let i:int=7;i>=0;i--){self.scratch[i]=byte(48+a%16);a/=16;self.scratch[i+8]=byte(48+b%16);b/=16;}
     }
@@ -434,6 +482,8 @@ final class Parser{
             else if(self.cursor==value_start){self.fail(102,a,self.cursor);break;}
             attrs++;if(attrs>64){self.fail(401,a,self.cursor);break;}
             if(k==0 || (!catalog && k>10)){self.fail(203,a,self.cursor);break;}
+            // data-* names are read back from the page source, which a library is not part of.
+            if(k==100 && self.anchor!=0){self.fail(203,a,self.cursor);break;}
             if(k==100){
                 let previous:doctree::NodeId=d.nodes().first_child(node);
                 while(!doctree::absent(previous)){
@@ -445,7 +495,7 @@ final class Parser{
             }else if(!doctree::absent(attribute(d.nodes(),node,k))){self.fail(202,a,self.cursor);break;}
             if(k==6){self.classes(a,self.cursor);if(self.code!=0){break;}}
             val id:doctree::NodeId=self.append(d,node,100+k,a,self.cursor);
-            if(k==5 && self.code==0){self.ids[self.id_count]=id.slot;self.id_count++;}
+            if(k==5 && self.code==0 && self.anchor==0){self.ids[self.id_count]=id.slot;self.id_count++;}
         }
         if(self.code!=0){return node;}
         if(self.cursor==len(s)){self.fail(102,begin,self.cursor);return node;}self.cursor++;
@@ -1029,7 +1079,7 @@ final class Parser{
         for(let i:int=0;i<value_size(t,n);i++){if(!self.spend(t,n)){return false;}if(!space(int(value_byte(t,n,i)))){return false;}}return true;
     }
     private fn declaration(borrow mut self,borrow t:doctree::Tree,c:doctree::NodeId,head:doctree::NodeId):void{
-        if(doctree::absent(head) || t.parent(c).slot!=head.slot || kind(t,head)!=2){self.invalid(t,c,204);return;}
+        if(doctree::absent(head) || t.parent(c).slot!=head.slot || (kind(t,head)!=2 && kind(t,head)!=69)){self.invalid(t,c,204);return;}
         if(!self.only_keys(t,c,true)){return;}
         val name:doctree::NodeId=attribute(t,c,11);
         if(!self.component_name(t,name)){self.invalid(t,c,206);return;}
@@ -1191,7 +1241,8 @@ final class Parser{
             if(!self.spend(d.nodes(),n)){return;}
             if(d.nodes().kind(n)==1 && kind(d.nodes(),n)==66){
                 self.declaration(d.nodes(),n,head);declarations++;
-                if(declarations>256){self.invalid(d.nodes(),n,401);}
+                // 256 in the page plus 256 in each of up to 8 libraries.
+                if(declarations>2304){self.invalid(d.nodes(),n,401);}
                 // Templates are not documents: do not walk into them here.
                 let c:doctree::NodeId=n;n=new doctree::NodeId();
                 while(!doctree::absent(c)){val s:doctree::NodeId=d.nodes().next_sibling(c);if(!doctree::absent(s)){n=s;break;}c=d.nodes().parent(c);}
@@ -1217,12 +1268,13 @@ final class Parser{
             c=next;
         }
     }
-    private fn parse_tree(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,catalog:bool):void{
-        if(!self.ready){self.fail(401,0,0);return;}
-        if(len(s)>=3 && s[0]==239 && s[1]==187 && s[2]==191){self.cursor=3;}
+    private fn parse_tree(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,catalog:bool,top:doctree::NodeId):doctree::NodeId{
+        let root:doctree::NodeId=new doctree::NodeId();
+        if(!self.ready){self.fail(401,0,0);return root;}
+        self.cursor=0;if(len(s)>=3 && s[0]==239 && s[1]==187 && s[2]==191){self.cursor=3;}
         while(self.code==0){self.skip_space(s);if(self.starts(s,utf8("<!--"))){self.comment(s);}else{break;}}
         if(self.code==0){
-            let node:doctree::NodeId=self.opening(d,s,new doctree::NodeId(),catalog);let depth:int=1;
+            let node:doctree::NodeId=self.opening(d,s,top,catalog);let depth:int=1;root=node;
             while(self.code==0 && depth>0 && self.cursor<len(s)){
                 if(self.starts(s,utf8("</div>"))){
                     self.cursor+=6;val start:int=span_start(d.nodes(),node);self.prefix(start,self.cursor);
@@ -1238,9 +1290,103 @@ final class Parser{
         }
         while(self.code==0){self.skip_space(s);if(self.starts(s,utf8("<!--"))){self.comment(s);}else{break;}}
         if(self.code==0 && self.cursor!=len(s)){self.fail(102,self.cursor,self.cursor+1);}
+        return root;
+    }
+    /// HTDL 0.6: static rules of a library root and its declarations. A page
+    /// at catalog level `level` may only use libraries of the same or a lower level.
+    private fn library(borrow mut self,borrow t:doctree::Tree,lib:doctree::NodeId,level:int):void{
+        val type:doctree::NodeId=attribute(t,lib,1);
+        if(doctree::absent(type)){self.invalid(t,lib,201);return;}
+        if(kind(t,lib)!=69){if(kind(t,lib)==0){self.invalid(t,type,203);}else{self.invalid(t,lib,204);}return;}
+        let a:doctree::NodeId=t.first_child(lib);
+        while(!doctree::absent(a)){val key:int=t.kind(a)-100;if(key>3){self.invalid(t,a,203);return;}a=t.next_sibling(a);}
+        val v:doctree::NodeId=attribute(t,lib,2);let lv:int=0;
+        if(value_equals(t,v,utf8("0.4"))){lv=4;}if(value_equals(t,v,utf8("0.5"))){lv=5;}if(value_equals(t,v,utf8("0.6"))){lv=6;}
+        if(lv==0){self.invalid(t,lib,200);return;}
+        if(lv>level){self.invalid(t,lib,208);return;}
+        val lang:doctree::NodeId=attribute(t,lib,3);
+        if(!doctree::absent(lang) && !self.nonempty(t,lang)){self.invalid(t,lang,206);return;}
+        let count:int=0;let c:doctree::NodeId=t.first_child(lib);
+        while(!doctree::absent(c) && self.code==0){
+            if(!self.spend(t,c)){return;}
+            if(t.kind(c)==2 && self.nonempty(t,c)){self.invalid(t,c,204);return;}
+            if(t.kind(c)==1){
+                if(doctree::absent(attribute(t,c,1))){self.invalid(t,c,201);return;}
+                if(kind(t,c)!=66){if(kind(t,c)==0){self.invalid(t,attribute(t,c,1),203);}else{self.invalid(t,c,204);}return;}
+                count++;if(count>256){self.invalid(t,c,401);return;}
+                self.declaration(t,c,lib);
+                // Templates use only types of the library's own catalog level.
+                let n:doctree::NodeId=self.first_content(t,c);
+                while(!doctree::absent(n) && self.code==0){
+                    if(!self.spend(t,n)){return;}
+                    if(t.kind(n)==1 && !self.is_use(t,n) && kind_in(t,n,lv)==0){
+                        if(doctree::absent(attribute(t,n,1))){self.invalid(t,n,201);}else{self.invalid(t,attribute(t,n,1),203);}return;}
+                    n=self.next_within(t,n,c);
+                }
+            }
+            c=t.next_sibling(c);
+        }
+    }
+    /// Parses library i under the head, checks it and moves its components to
+    /// the end of the head. Every failure becomes H208 (H205 stays H205) at the link.
+    private fn link(borrow mut self,borrow mut d:documents::Document,borrow libs:Libraries,i:int,c:doctree::NodeId,head:doctree::NodeId,level:int):void{
+        val start:int=span_start(d.nodes(),c);val end:int=span_end(d.nodes(),c);
+        if(!libs.present(i) || !library_text(libs.source(i))){self.fail(208,start,end);return;}
+        self.anchor=start*4194304+end+1;
+        val lib:doctree::NodeId=self.parse_tree(d,libs.source(i),true,head);
+        if(self.code==0){self.library(d.nodes(),lib,level);}
+        self.anchor=0;
+        if(self.code!=0){if(self.code!=205){self.code=208;}return;}
+        let n:doctree::NodeId=d.nodes().first_child(lib);
+        while(!doctree::absent(n)){
+            val next:doctree::NodeId=d.nodes().next_sibling(n);
+            if(d.nodes().kind(n)==1 && !d.try_reparent(n,head)){self.fail(208,start,end);return;}
+            n=next;
+        }
+        if(!d.erase_subtree(lib)){self.fail(208,start,end);}
+    }
+    /// Joins the libraries, in the order of the page's components links.
+    private fn merge(borrow mut self,borrow mut d:documents::Document,borrow libs:Libraries):void{
+        val root:doctree::NodeId=d.nodes().root();if(doctree::absent(root)){return;}
+        val head:doctree::NodeId=first_element(d.nodes(),root);
+        let links:int=0;let missing:doctree::NodeId=new doctree::NodeId();let last:doctree::NodeId=root;
+        if(!doctree::absent(head) && kind(d.nodes(),head)==2){
+            last=head;let c:doctree::NodeId=first_element(d.nodes(),head);
+            while(!doctree::absent(c)){
+                if(kind(d.nodes(),c)==68){if(links==libs.size()){missing=c;}links++;last=c;}
+                c=next_element(d.nodes(),c);
+            }
+        }
+        // Every link needs its library, and no library may go unused.
+        if(links!=libs.size()){
+            if(doctree::absent(missing)){missing=last;}
+            self.invalid(d.nodes(),missing,208);return;
+        }
+        if(links==0){return;}
+        val level:int=version(d.nodes());let i:int=0;
+        let c:doctree::NodeId=first_element(d.nodes(),head);
+        while(i<links && self.code==0){
+            val next:doctree::NodeId=next_element(d.nodes(),c);
+            if(kind(d.nodes(),c)==68){self.link(d,libs,i,c,head,level);i++;}
+            c=next;
+        }
+    }
+    /// Standalone check of a .htdc source; spans are positions in the library.
+    fn check(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>):Diagnostic{
+        val lib:doctree::NodeId=self.parse_tree(d,s,true,new doctree::NodeId());
+        if(self.code==0){self.library(d.nodes(),lib,6);}
+        return diagnostic(s,self.code,self.first,self.last);
+    }
+    fn run_with(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,borrow libs:Libraries):Diagnostic{
+        self.parse_tree(d,s,true,new doctree::NodeId());
+        if(self.code==0){self.merge(d,libs);}
+        return self.finish(d,s,true);
     }
     fn run(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,catalog:bool):Diagnostic{
-        self.parse_tree(d,s,catalog);
+        self.parse_tree(d,s,catalog,new doctree::NodeId());
+        return self.finish(d,s,catalog);
+    }
+    private fn finish(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,catalog:bool):Diagnostic{
         if(self.code==0 && catalog){self.expand(d);}
         if(self.code==0){
             let node:doctree::NodeId=d.nodes().root();
@@ -1339,7 +1485,7 @@ final class Parser{
 }
 
 /// Native v1 object body (confirmed against IR allocationBytes by the suite).
-public pure fn parser_bytes():int{return 96;}
+public pure fn parser_bytes():int{return 104;}
 public safe fn workspace_bytes(source_bytes:int):int{
     if(source_bytes<0 || source_bytes>1048576){return -1;}
     let ids:int=source_bytes/11+1;if(ids>20000){ids=20000;}
@@ -1364,6 +1510,48 @@ safe fn stage_profile(borrow mut store:documents::Store,instance:int,borrow sour
     }
     if(result.code!=0){assert(store.abort(instance));return result;}
     return result;
+}
+
+/// HTDL 0.6: like load_catalog, but first joins the components of each library
+/// (one per components link, in page order). Failures in a library are H208
+/// at its link; a repeated component name is H205 at the later link.
+public safe fn stage_catalog_with(borrow mut store:documents::Store,instance:int,borrow source:slice<byte>,borrow libraries:Libraries,temporary_bytes:int):Diagnostic{
+    if(len(source)>1048576 || !libraries.is_ready()){return diagnostic(source,401,0,len(source));}
+    val bad:int=unicode::error(source);if(bad>=0){return diagnostic(source,101,bad,bad+1);}
+    for(let i:int=0;i<len(source);i++){val c:int=int(source[i]);if(c<32 && c!=9 && c!=10 && c!=13){return diagnostic(source,101,i,i+1);}}
+    if(temporary_bytes<0 || temporary_bytes>2097152){return diagnostic(source,401,0,0);}
+    let widest:int=len(source);if(libraries.largest()>widest){widest=libraries.largest();}
+    val reserved:int=workspace_bytes(widest)+temporary_bytes;
+    if(store.begin_reserved(instance,source,reserved)!=0){return diagnostic(source,401,0,0);}
+    let result:Diagnostic=new Diagnostic();
+    {
+        let ids:int=len(source)/11+1;if(ids>20000){ids=20000;}
+        own parser:Parser=try_new Parser(widest+16,ids);
+        if(parser==null){result=diagnostic(source,401,0,0);}
+        else{borrow mut d:documents::Document=store.candidate();result=parser.run_with(d,source,libraries);}
+    }
+    if(result.code!=0){assert(store.abort(instance));}
+    return result;
+}
+public safe fn load_catalog_with(borrow mut store:documents::Store,instance:int,borrow source:slice<byte>,borrow libraries:Libraries):Diagnostic{
+    val result:Diagnostic=stage_catalog_with(store,instance,source,libraries,0);
+    if(result.code==0){assert(store.commit(instance));}return result;
+}
+/// HTDL 0.6: checks one .htdc on its own (editor use). Spans are positions in
+/// the library source. Never activates anything: the candidate is always aborted.
+public safe fn check_library(borrow mut store:documents::Store,instance:int,borrow source:slice<byte>):Diagnostic{
+    if(len(source)>262144){return diagnostic(source,401,0,len(source));}
+    val bad:int=unicode::error(source);if(bad>=0){return diagnostic(source,101,bad,bad+1);}
+    for(let i:int=0;i<len(source);i++){val c:int=int(source[i]);if(c<32 && c!=9 && c!=10 && c!=13){return diagnostic(source,101,i,i+1);}}
+    if(store.begin_reserved(instance,source,workspace_bytes(len(source)))!=0){return diagnostic(source,401,0,0);}
+    let result:Diagnostic=new Diagnostic();
+    {
+        let ids:int=len(source)/11+1;if(ids>20000){ids=20000;}
+        own parser:Parser=try_new Parser(len(source)+16,ids);
+        if(parser==null){result=diagnostic(source,401,0,0);}
+        else{borrow mut d:documents::Document=store.candidate();result=parser.check(d,source);}
+    }
+    assert(store.abort(instance));return result;
 }
 
 /// Frozen bootstrap entry point, including rejection of unsupported catalog types.

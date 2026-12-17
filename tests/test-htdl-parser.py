@@ -296,7 +296,7 @@ class HTDLParser(base.Evolution):
             data = json.loads(ir.stdout)
             self.assertEqual(data['astFallbacks'], 0)
             allocations = {v['type']: v['allocationBytes'] for v in data['backendValues'] if 'allocationBytes' in v}
-            self.assertEqual(allocations['htdl::Parser'], 96)
+            self.assertEqual(allocations['htdl::Parser'], 104)
             for target in ['windows-x64', 'linux-x64', 'macos-x64', 'linux-arm64', 'macos-arm64']:
                 built = self.invoke('build', source, '--target', target, '-o', self.temp / target, *flags)
                 self.assertEqual(built.returncode, 0, (target, built.stderr))
