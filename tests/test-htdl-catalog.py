@@ -276,7 +276,7 @@ class Catalog(base.Evolution):
             self.assertEqual(result.returncode,0,result.stderr)
             ir=json.loads(result.stdout);self.assertEqual(ir['astFallbacks'],0)
             allocations={v['type']:v['allocationBytes'] for v in ir['backendValues'] if 'allocationBytes' in v}
-            self.assertEqual(allocations['htdl::Parser'],96)
+            self.assertEqual(allocations['htdl::Parser'],104)
             self.assertEqual(allocations['htdl::Diagnostics'],40)
             for target in ['windows-x64','linux-x64','linux-arm64','macos-x64','macos-arm64']:
                 result=self.invoke('build',ROOT/'tools/htdl-check.assis','--target',target,'-o',self.temp/target,*flags)

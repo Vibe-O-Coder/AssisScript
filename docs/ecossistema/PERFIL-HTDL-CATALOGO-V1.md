@@ -76,7 +76,7 @@ bytes e passos de ancestral custam uma unidade. O limite é operacional e pode
 recusar documentos estruturalmente válidos com muitas referências; retorna H401.
 Não é quota de RSS nem orçamento agregado do shell/Reader.
 
-Parser conserva corpo nativo de 96 bytes e workspace reservado por Store. O
+Parser conserva corpo nativo de 104 bytes e workspace reservado por Store. O
 editor usa `Diagnostics(capacity)` com capacity 1..64, construção fallível,
 `is_ready`, `size`, `get`, `reset` e `truncated`. Esse objeto é memória externa
 do chamador: corpo nativo de 40 bytes + capacity*56 bytes de payload solicitado,
