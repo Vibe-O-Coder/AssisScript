@@ -39,9 +39,17 @@ para um handler faz o host recusar a página ao carregar.
 | `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()` |
 | `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility` (fase 1 entrega Load e Click) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
+| `Text` | Texto montado pela página: `add(literal)`, `add_number(int)`, `add_text(Text)`, `length()`, `clear()`, `equals(literal)`. Criado com `make_text()`; vale até o fim do evento |
 | `Option<T>` | `None` ou `Some(valor)` |
 | `Result<T, E>` | `Ok(valor)` ou `Err(erro)` |
 | `WebError` | `NotFound`, `NodeGone`, `WrongKind`, `InvalidValue`, `QuotaExceeded`, `NotAllowed` |
+
+`node.set_text_from(t)` mostra um `Text`:
+
+```assis
+let line = make_text().add("Clicked ").add_number(state::get_int("count")).add(" times");
+document::require_by_id("count").set_text_from(line);
+```
 
 `set_text` nunca interpreta marcação: `"<div>"` aparece como texto.
 `set_disabled` vale para botões, campos, `Select` e `Textarea`; `focus` também

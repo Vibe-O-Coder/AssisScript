@@ -1,0 +1,27 @@
+// Text built by the page at run time, imported by std/web.assis. A Text lives
+// until the end of the event (or main) that made it: keep lasting values in
+// state. At most 16 texts per event, 4096 bytes each.
+extern("assis_web_v1","assis_web_v1","text_new") fn assisweb_text_new():int;
+extern("assis_web_v1","assis_web_v1","text_append") fn assisweb_text_append(target:int,borrow content:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","text_append_number") fn assisweb_text_append_number(target:int,value:int):int;
+extern("assis_web_v1","assis_web_v1","text_append_text") fn assisweb_text_append_text(target:int,other:int):int;
+extern("assis_web_v1","assis_web_v1","text_length") fn assisweb_text_length(target:int):int;
+extern("assis_web_v1","assis_web_v1","text_clear") fn assisweb_text_clear(target:int):int;
+extern("assis_web_v1","assis_web_v1","text_equals") fn assisweb_text_equals(target:int,borrow content:slice<byte>):int;
+
+/// An empty Text. Chain: make_text().add("Count: ").add_number(n).
+fn make_text():Text{unsafe{return new Text(assisweb_text_new());}}
+
+value struct Text{
+    let handle:int;
+    /// Appends a literal and returns the same Text.
+    fn add(self,borrow content:slice<byte>):Text{unsafe{assisweb_text_append(self.handle,content);}return self;}
+    /// Appends an integer in decimal.
+    fn add_number(self,value:int):Text{unsafe{assisweb_text_append_number(self.handle,value);}return self;}
+    /// Appends another Text.
+    fn add_text(self,other:Text):Text{unsafe{assisweb_text_append_text(self.handle,other.handle);}return self;}
+    /// Size in bytes (UTF-8).
+    fn length(self):int{unsafe{return assisweb_text_length(self.handle);}}
+    fn clear(self):Text{unsafe{assisweb_text_clear(self.handle);}return self;}
+    fn equals(self,borrow content:slice<byte>):bool{unsafe{return assisweb_text_equals(self.handle,content)!=0;}}
+}

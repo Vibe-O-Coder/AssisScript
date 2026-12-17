@@ -88,6 +88,14 @@ Os imports ASV2 (1..8, `htdl_v1`) continuam iguais. A API web usa os números
 | 48 | console_write | nível 0..2, texto | 0 |
 | 49 | console_write_number | nível, int | 0 |
 | 50 | document_query_by_id | texto | nó, ou 0 se não existe (fase 2) |
+| 51 | text_new | — | Text (fase 3) |
+| 52 | text_append | Text, texto | 0 |
+| 53 | text_append_number | Text, int | 0 |
+| 54 | text_append_text | Text, Text | 0 |
+| 55 | text_length | Text | bytes |
+| 56 | text_clear | Text | 0 |
+| 57 | node_set_text_from | nó, Text | 0 |
+| 58 | text_equals | Text, texto | bool |
 
 O host valida cada texto (faixa dentro do segmento e UTF-8) antes de usá-lo.
 Um nó é `geração * 2048 + índice + 1`; depois de recarregar a página, nós
@@ -102,11 +110,20 @@ que recebe um nó inválido não tem o que fazer com ele, e parar é mais seguro
 do que seguir com um valor errado. Onde a página pode reagir, a API devolve
 `Option` ou `Result` (fase 2): `document::find_by_id` devolve `Option<Node>`.
 
+## Texto montado em tempo de execução (fase 3)
+
+`Text` é um texto que o host guarda para a página. A página monta o texto com
+`make_text().add(...).add_number(...)` e o mostra com `node.set_text_from(t)`.
+Um `Text` vale até o fim do evento (ou do `main`) que o criou: o handle é
+`requisição * 16 + posição + 1`, e usar um handle de outro evento para a
+página com NodeGone. Para guardar algo entre eventos, use `state`. A memória
+da VM continua só com os textos literais.
+
 ## Limites
 
 Por página: 1024 nós, 64 chaves de estado (`[a-z][a-z0-9_.-]*`, até 64
 bytes), 64 KiB de texto definido pela página, 64 entradas e 16 KiB no console,
-fila de 32 eventos. Foco só em controle focável e habilitado, e só durante um
+fila de 32 eventos, 16 `Text` por evento com até 4096 bytes cada. Foco só em controle focável e habilitado, e só durante um
 evento do usuário.
 
 ## O que a página não pode fazer
