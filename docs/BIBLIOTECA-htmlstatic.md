@@ -80,10 +80,9 @@ Elementos sem equivalente viram contêineres ou texto.
 
 ### O que fica de fora
 
-Esta primeira entrega converte o modo de leitura:
-
-- scripts, `noscript`, `template`, `iframe`, `svg`, `canvas`, vídeo,
-  áudio e controles de formulário (`input`, `select`, `button`…);
+- `noscript`, `template`, `iframe`, `svg`, `canvas`, vídeo, áudio e
+  controles de formulário (`input`, `select`, `textarea`…); botões
+  são convertidos (veja "JavaScript" abaixo);
 - conteúdo com `hidden` ou `display: none`;
 - `@media` (exceto `screen`), estados como `:hover`, seletores com
   `+` e `~`, e propriedades sem equivalente em FluxStyle;
@@ -105,6 +104,70 @@ na ordem do documento, saem na folha e os demais contam em
 `dropped_styles()`. A tradução
 de cada propriedade está em [cssflux](BIBLIOTECA-cssflux.md).
 
+### JavaScript
+
+Os `<script>` da página (sem `src`, de tipo JavaScript ou `module`) e
+os atributos `onclick` viram uma página AssisWeb
+([API web](BIBLIOTECA-web.md)): código AssisScript com
+`import "std/web.assis"`, que se compila com
+`assis build pagina.assis --target page-asv2`.
+
+- `page.script()`: a página AssisWeb (vazia quando não há nada
+  aproveitável). Grave com o nome `page.script_name()`: o nome da
+  folha com `.assis` no lugar de `.fs` (`script.assis` sem folha). O
+  HTDL ganha `<div type=script src="./nome.assis" format=source>`.
+- `page.script_dropped()`: trechos sem equivalente (cada um vira um
+  comentário `// js (linha N): ...` na página), scripts externos,
+  atributos `on...` que não são `onclick` e cliques sem elemento que
+  os receba.
+- `page.script_warnings()`: lugares onde o sentido pode mudar, listados
+  no topo da página (`/` vira divisão inteira, por exemplo).
+
+O que é convertido:
+
+| JavaScript | AssisWeb |
+|---|---|
+| `let`/`var` global de número ou booleano | chave de `state` (`clickCount` vira `click_count`), lida pelo FluxStyle também |
+| `const` e globais nunca reatribuídas com literal | o valor entra direto onde é usado |
+| `function f(a, b)` | `fn f(a: int, b: int): int`, tipos deduzidos das chamadas e dos `return` |
+| `onclick="f()"`, `addEventListener('click', f)`, `el.onclick = f` | `on:click` no HTDL e `fn f(event: Event)` |
+| `() => {...}` e `function () {...}` como ouvintes | `fn on_<id>_click(event: Event)` |
+| `onclick="count++; show(); return false"` | `fn on_click_N(event: Event)` |
+| `DOMContentLoaded`, `load`, `window.onload` | chamadas no fim do `main` |
+| `document.getElementById('x')`, `querySelector('#x')` | `document::require_by_id("x")` |
+| `textContent`, `innerText`, `innerHTML` sem tags | `set_text`, `set_number`, `set_text_from(make_text()...)` |
+| `'a' + n`, `` `a ${n}` ``, `String(n)` | `make_text().add("a").add_number(n)` |
+| `hidden`, `disabled`, `style.display`, `setAttribute('hidden')` | `set_hidden`, `set_disabled` |
+| `checked`, `hidden`, `disabled` lidos; `focus()` | `is_checked()`, `is_hidden()`, `is_disabled()`, `focus()` |
+| `event.preventDefault()`, `event.target`, `this` no `onclick` | `event.prevent_default()`, `event.target()` |
+| `console.log/info/warn/error` | `console::log/warn/error` e `log_number`, um valor por linha |
+| `if`, `while`, `for (let i...)`, `break`, `continue`, `return`, `a ? b : c` | equivalentes |
+| `Math.floor/trunc/round/ceil/abs/min/max` | inteiros e funções `jsw_*` |
+| `(function () { ... })()` | o corpo roda no `main`; suas funções viram funções da página |
+
+Os elementos clicáveis viram `<div type=button>` (o HTDL só aceita
+`on:click` em botões e links): `<button>`, `<input type=button|submit|reset>`,
+`<a>` sem endereço e elementos com `role=button` que tenham ouvinte.
+Um `<p>` com botão dentro vira contêiner. Um elemento com `hidden`
+que o script procura pelo id fica no HTDL com `hidden=true`.
+
+Fica de fora (vira comentário): rede (`fetch`, `XMLHttpRequest`),
+`localStorage`, `setTimeout`/`setInterval`, `classList` e outros
+estilos, `createElement`/`innerHTML` com tags, seletores que não são
+`#id`, arrays, objetos, texto guardado entre eventos, números
+decimais, `alert`, closures que capturam variáveis, `switch`, `try` e
+eventos que não são clique (o host `webpage` entrega carregamento e
+clique). A página tem os limites do [perfil ASV3](ecossistema/PERFIL-PAGINA-ASV3.md):
+24 locais e 8 parâmetros por função, 16 `Text` por evento.
+
+`Script` (mesmo módulo) faz a conversão sem o HTML:
+`add_script(código)`, `add_onclick(código)` (devolve o número do
+trecho), `convert()`, `content()`, `inline_name(trecho)`,
+`handler_for(id)`, `dropped()`, `warnings()`.
+
+Os testes `tests/test-jsweb.py` convertem páginas, compilam o script
+para ASV3 e rodam no host `webpage`, com cliques.
+
 ### Linha de comando
 
 `exemplos/76_html_para_htdl.assis` usa `Page` para converter um
@@ -116,8 +179,9 @@ assis build exemplos/76_html_para_htdl.assis -o html-para-htdl
 ```
 
 Grava `saida.htdl` e, quando há estilo aproveitável, `saida.fs`, já
-ligada no head. Nada é baixado: folhas externas entram com `--css`
-(pode repetir).
+ligada no head. Quando a página tem JavaScript aproveitável, grava
+também `saida.assis`, ligada no head como script. Nada é baixado:
+folhas externas entram com `--css` (pode repetir).
 
 Os testes `tests/test-htmlpage.py` carregam o HTDL no catálogo e
 avaliam a folha em cada elemento, com HTML quebrado de propósito.

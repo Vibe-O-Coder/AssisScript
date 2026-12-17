@@ -5,7 +5,9 @@
 //   ./html-para-htdl pagina.html saida [--css estilo.css]... [--base https://site.org]
 //
 // Grava saida.htdl e, se a página tiver estilo aproveitável, saida.fs
-// (ligada no head do HTDL). Nada é baixado: folhas externas entram com --css.
+// (ligada no head do HTDL). Os scripts da página viram saida.assis, uma
+// página AssisWeb (compile com --target page-asv2). Nada é baixado: folhas
+// externas entram com --css.
 import "std/htmlstatic.assis";
 import "std/binary.assis";
 import "std/fs.assis";
@@ -52,6 +54,13 @@ fn main(): int {
         folha += saida;
         folha += ".fs";
         if (!fs::write_binary(folha, pagina.style())) { print("não consegui gravar", folha); return 1; }
+    }
+    if (len(pagina.script()) > 0) {
+        let script = new String();
+        script += saida;
+        script += ".assis";
+        if (!fs::write_binary(script, pagina.script())) { print("não consegui gravar", script); return 1; }
+        print("JavaScript: trechos sem equivalente", pagina.script_dropped(), "avisos", pagina.script_warnings());
     }
     print("texto visível", pagina.source_text(), "mantido", pagina.kept_text(), "elementos descartados", pagina.dropped_elements());
     print("blocos style", pagina.style_blocks(), "regras CSS sem uso", pagina.dropped_rules(), "declarações sem equivalente", pagina.dropped_declarations());
