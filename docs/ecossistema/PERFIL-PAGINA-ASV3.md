@@ -144,3 +144,50 @@ Ler ou mudar geometria, layout, posição, ambiente ou apresentação; montar
 HTML/HTDL a partir de texto; acessar rede, armazenamento, relógio, arquivos ou
 processos. Rede e armazenamento entram na fase 5, no AssisBrowser, com
 permissão por origem.
+
+## Rede e armazenamento (fase 5, contrato)
+
+A política fica no AssisBrowser (`motor/rede.assis`, `motor/armazenamento.assis`):
+mesma origem é livre; outra origem só com `<div type="permission" net="...">`
+no documento e a decisão da pessoa guardada no perfil. O `Page` só guarda os
+pedidos e entrega as respostas; ele nunca abre conexão nem arquivo.
+
+### Imports
+
+| Nº | Import | Args | Resultado |
+|---|---|---|---|
+| 61 | net_get | texto (URL) | pedido (> 0) |
+| 62 | net_post | texto (URL), Text (corpo) | pedido |
+| 63 | net_cancel | pedido | 0 |
+| 64 | event_request | evento | pedido do NetDone (0 em outros eventos) |
+| 65 | event_status | evento | status HTTP; -1 NotAllowed, -2 erro de rede, -3 cancelado |
+| 66 | event_body_to | evento, Text | bytes acrescentados ao Text (até 4096) |
+| 67 | storage_set_text | texto (chave), Text | 0 |
+| 68 | storage_get_text | texto (chave), Text | 1 se achou (o valor é acrescentado), 0 se não |
+| 69 | storage_set_int | texto (chave), int | 0 |
+| 70 | storage_get_int | texto (chave) | int (0 se não existe) |
+| 71 | storage_remove | texto (chave) | 0 |
+
+URL: até 2048 bytes, UTF-8, sem espaços; relativa resolve contra o documento.
+Chaves de armazenamento seguem a regra das chaves de `state`. Até 8 pedidos
+abertos por página (QuotaExceeded além disso).
+
+### Evento NetDone
+
+`EventKind.NetDone` (tag 10) chega pela mesma fila dos cliques e roda o handler
+passado no pedido: `net::get(url, on_done)` guarda o índice do handler
+(`fn(Event): void`, fase 4) junto com o pedido. Dentro dele,
+`event.request()`, `event.status()` e `event.body_to(t)` leem a resposta. O
+corpo só é lido dentro desse evento.
+
+### Interface do Page para o navegador
+
+- `pending_request(): int` devolve o próximo pedido novo (ou -1) e o marca como
+  entregue ao navegador; `request_method`, `request_url_size/byte`,
+  `request_body_size/byte` leem os dados.
+- `deliver_response(request, status, body)` enfileira o NetDone. Pedido
+  desconhecido, já respondido ou cancelado é ignorado (devolve 2).
+- Armazenamento: o navegador carrega os valores da origem com
+  `storage_put(key, value)` antes do `load`, e depois de cada `tick` lê
+  `storage_dirty_count()`/`storage_dirty_key(i)` para gravar no perfil (cota de
+  5 MiB por site no navegador; o `Page` guarda até 64 chaves com 4096 bytes).
