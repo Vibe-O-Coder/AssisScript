@@ -27,13 +27,22 @@ static bool page_pair_class(Class *c){
 }
 static bool page_pair_type(Type t){return !t.depth&&page_pair_class(page_class(t));}
 static int page_width(Type t){return page_pair_type(t)?2:1;}
-static bool page_type(Type t){return page_one_type(t)||page_pair_type(t);}
+/* Phase 4: a handler value fn(Event): void is one register holding its export index. */
+static bool page_handler_type(Type t){
+    if(!page_web||t.depth||t.kind!=TY_FN||!t.ref||t.ref->closure||t.ref->arguments.n!=1||!isvoid(*t.ref->result))return false;
+    Class *c=page_class(*(Type*)t.ref->arguments.v[0]);return c&&same(c->t->text,"Event");
+}
+static bool page_type(Type t){return page_one_type(t)||page_pair_type(t)||page_handler_type(t);}
+static bool page_exported(Function *f){
+    if(!page_web||f->owner||f==main_function||f->foreign||f->params.n!=1||!isvoid(f->result))return false;
+    Class *c=page_class(((Var*)f->params.v[0])->ty);return c&&same(c->t->text,"Event");
+}
 /* These names describe VM imports, never a native dynamic-library allowance. */
 static const char *page_web_imports[]={"document_find_by_id","node_set_text","node_set_number","node_set_hidden","node_set_disabled",
     "node_is_hidden","node_is_disabled","node_is_checked","node_focus","node_kind","event_kind","event_target","event_prevent_default",
-    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id","text_new","text_append","text_append_number","text_append_text","text_length","text_clear","node_set_text_from","text_equals"};
-/* Parameter shapes: i int/handle, b bool, t borrowed text. */
-static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t","","it","ii","ii","i","i","ii","it"};
+    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id","text_new","text_append","text_append_number","text_append_text","text_length","text_clear","node_set_text_from","text_equals","node_set_click","node_clear_click"};
+/* Parameter shapes: i int/handle, b bool, t borrowed text, h handler (export index). */
+static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t","","it","ii","ii","i","i","ii","it","ih","i"};
 #define PAGE_WEB_FIRST 32
 static int page_web_count(void){return (int)(sizeof(page_web_imports)/sizeof(page_web_imports[0]));}
 static int page_import(Function *f){
@@ -44,6 +53,7 @@ static int page_import(Function *f){
             const char *shape=page_web_shapes[i];if(f->params.n!=(int)strlen(shape))return 0;
             for(int j=0;j<f->params.n;j++){Var *p=f->params.v[j];
                 if(shape[j]=='t'){if(p->ownership!=2||!page_text_type(p->ty))return 0;}
+                else if(shape[j]=='h'){page_web=true;if(p->ownership||!page_handler_type(p->ty))return 0;}
                 else if(p->ownership||!equal_type(p->ty,shape[j]=='b'?type_bool:type_i64))return 0;}
             page_web=true;return PAGE_WEB_FIRST+i;
         }
@@ -87,6 +97,7 @@ static void page_check_node(Node *n){
         return;
     case N_INT:case N_BOOL:case N_NAME:case N_UNARY:case N_BINARY:case N_COND:case N_SELF:
         if(n->kind==N_NAME&&page_text_type(n->ty))break; /* a text local is one packed register */
+        if(n->kind==N_NAME&&n->fn&&!n->var){if(!page_exported(n->fn))error(n->t,"page-asv2: só handlers fn(event: Event) viram valores");break;}
         page_require_type(n->ty,n->t);break;
     case N_NEW:if(!page_scalar_class(n->cls)&&!page_pair_class(n->cls))error(n->t,"page-asv2: new só de value struct com um campo int/bool ou enum sem dados");
         page_require_type(n->ty,n->t);break;
@@ -155,6 +166,10 @@ static void page_binary(int op,int r,int right,Token *site){
 }
 static void page_scalar(IRExpr *v,Function *f,int r);
 static void page_value(BackendValue *v,Function *f,int r);
+static int page_export_index(Function *f,Token *site){
+    int at=0;for(int i=0;i<page_functions.n;i++){Function *g=((PageFunction*)page_functions.v[i])->ir->source;if(g==f)return at;if(page_exported(g))at++;}
+    error(site,"page-asv2: handler não exportado");return 0;
+}
 static void page_copy(int to,int from,int width){for(int i=0;i<width;i++)if(to+i!=from+i)page_op(16,to+i,from+i,0,0);}
 /* Arguments go to consecutive registers from r; a pair takes two. Returns the count. */
 static int page_arguments(Vec *arguments,Function *f,int r){
@@ -211,6 +226,7 @@ static void page_value(BackendValue *v,Function *f,int r){
         page_value(v->a,f,r);if(v->op=='!')page_op(15,r,r,0,0);else if(v->op=='-')page_op(25,r,r,0,0);else if(v->op=='~')page_op(24,r,r,0,0);
         else error(v->site,"page-asv2: operador fora do perfil");break;
     case BV_CAST:page_value(v->a,f,r);if(v->type.kind==TY_BOOL){page_op(15,r,r,0,0);page_op(15,r,r,0,0);}break;
+    case BV_FUNCTION:if(!page_exported(v->callee))error(v->site,"page-asv2: só handlers fn(event: Event) viram valores");page_constant(r,(uint64_t)page_export_index(v->callee,v->site));break;
     case BV_SELF:if(!page_receiver(f))error(v->site,"page-asv2: self fora de método");page_op(16,r,0,0,0);break;
     case BV_STRING:page_constant(r,page_text(v->text,v->length,v->site));break;
     case BV_UTF8:page_constant(r,page_text(v->text,v->length,v->site));break;
@@ -272,8 +288,7 @@ static void page_write(const char *path){
         int exports=0;Buffer table={0};
         for(int i=0;i<page_functions.n;i++){
             PageFunction *pf=page_functions.v[i];Function *source=pf->ir->source;
-            if(source->owner||source==main_function||source->params.n!=1||!isvoid(source->result))continue;
-            Class *c=page_class(((Var*)source->params.v[0])->ty);if(!c||!same(c->t->text,"Event"))continue;
+            if(!page_exported(source))continue;
             const char *name=source->t->text;size_t n=strlen(name);if(n>64)error(source->t,"page-asv2: nome de handler excede 64 bytes");
             if(exports==256)error(source->t,"page-asv2: limite de 256 handlers");
             u32(&table,(uint32_t)pf->start);u8(&table,(int)n);bytes(&table,name,n);exports++;
