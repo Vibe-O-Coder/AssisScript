@@ -11,6 +11,8 @@ import "std/web/text.assis";
 
 extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_set_text_from") fn assisweb_node_set_text_from(node:int,content:int):int;
+extern("assis_web_v1","assis_web_v1","node_set_click") fn assisweb_node_set_click(node:int,handler:fn(Event):void):int;
+extern("assis_web_v1","assis_web_v1","node_clear_click") fn assisweb_node_clear_click(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_set_number") fn assisweb_node_set_number(node:int,value:int):int;
 extern("assis_web_v1","assis_web_v1","node_set_hidden") fn assisweb_node_set_hidden(node:int,value:bool):int;
 extern("assis_web_v1","assis_web_v1","node_set_disabled") fn assisweb_node_set_disabled(node:int,value:bool):int;
@@ -31,6 +33,11 @@ value struct Node{
     fn set_text(self,borrow content:slice<byte>):void{unsafe{assisweb_node_set_text(self.handle,content);}}
     /// Replaces the text with a Text built at run time.
     fn set_text_from(self,content:Text):void{unsafe{assisweb_node_set_text_from(self.handle,content.handle);}}
+    /// Runs handler on click from now on, replacing on:click. The handler is
+    /// any fn name(event: Event) of the page.
+    fn on_click(self,handler:fn(Event):void):void{unsafe{assisweb_node_set_click(self.handle,handler);}}
+    /// Clicks do nothing from now on.
+    fn clear_click(self):void{unsafe{assisweb_node_clear_click(self.handle);}}
     /// Shows an integer in decimal.
     fn set_number(self,value:int):void{unsafe{assisweb_node_set_number(self.handle,value);}}
     fn set_hidden(self,value:bool):void{unsafe{assisweb_node_set_hidden(self.handle,value);}}

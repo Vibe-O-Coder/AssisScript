@@ -28,14 +28,17 @@ Exemplo completo: [web-counter.assis](../exemplos/pages/web-counter.assis) e
 ## Handlers
 
 `main` roda uma vez, no evento Load. Qualquer função `fn nome(event: Event)`
-pode ser ligada a um nó com `on:click="nome"`. Um `on:click` que não aponta
+pode ser ligada a um nó com `on:click="nome"` no HTDL, ou em tempo de execução
+com `node.on_click(nome)` (e desligada com `node.clear_click()`). Handlers são
+valores do tipo `fn(Event): void`; closures com captura não são aceitas, e o
+contexto fica em `state`. Um `on:click` que não aponta
 para um handler faz o host recusar a página ao carregar.
 
 ## Tipos (fora de namespace)
 
 | Tipo | Uso |
 |---|---|
-| `Node` | Um nó do documento. `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
+| `Node` | Um nó do documento. `on_click(handler)`, `clear_click()`, `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
 | `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()` |
 | `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility` (fase 1 entrega Load e Click) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
