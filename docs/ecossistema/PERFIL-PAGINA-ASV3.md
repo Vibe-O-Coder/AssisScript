@@ -145,7 +145,7 @@ HTML/HTDL a partir de texto; acessar rede, armazenamento, relógio, arquivos ou
 processos. Rede e armazenamento entram na fase 5, no AssisBrowser, com
 permissão por origem.
 
-## Rede e armazenamento (fase 5, contrato)
+## Rede e armazenamento (fase 5)
 
 A política fica no AssisBrowser (`motor/rede.assis`, `motor/armazenamento.assis`):
 mesma origem é livre; outra origem só com `<div type="permission" net="...">`

@@ -1,0 +1,19 @@
+namespace net;
+// Network for pages. The browser decides: same origin is allowed, another
+// origin only with <div type="permission" net="..."> and the person's consent.
+// The answer arrives later as a NetDone event that runs the handler you pass.
+extern("assis_web_v1","assis_web_v1","net_get") fn native_get(borrow url:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","net_post") fn native_post(borrow url:slice<byte>,body:int):int;
+extern("assis_web_v1","assis_web_v1","net_on_done") fn native_on_done(request:int,handler:fn(Event):void):int;
+extern("assis_web_v1","assis_web_v1","net_cancel") fn native_cancel(request:int):int;
+
+/// Starts a GET; on_done runs with a NetDone event. Returns the request id.
+public fn get(borrow url:slice<byte>,on_done:fn(Event):void):int{
+    unsafe{val request:int=native_get(url);native_on_done(request,on_done);return request;}
+}
+/// Starts a POST with a Text body (built in this event).
+public fn post(borrow url:slice<byte>,body:Text,on_done:fn(Event):void):int{
+    unsafe{val request:int=native_post(url,body.handle);native_on_done(request,on_done);return request;}
+}
+/// Its handler will not run. Already answered requests are not affected.
+public fn cancel(request:int):void{unsafe{native_cancel(request);}}

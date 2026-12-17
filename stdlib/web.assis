@@ -8,6 +8,8 @@ import "std/web/state.assis";
 import "std/web/console.assis";
 import "std/web/types.assis";
 import "std/web/text.assis";
+import "std/web/net.assis";
+import "std/web/storage.assis";
 
 extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_set_text_from") fn assisweb_node_set_text_from(node:int,content:int):int;
@@ -23,6 +25,9 @@ extern("assis_web_v1","assis_web_v1","node_focus") fn assisweb_node_focus(node:i
 extern("assis_web_v1","assis_web_v1","node_kind") fn assisweb_node_kind(node:int):NodeKind;
 extern("assis_web_v1","assis_web_v1","event_kind") fn assisweb_event_kind(event:int):EventKind;
 extern("assis_web_v1","assis_web_v1","event_target") fn assisweb_event_target(event:int):int;
+extern("assis_web_v1","assis_web_v1","event_request") fn assisweb_event_request(event:int):int;
+extern("assis_web_v1","assis_web_v1","event_status") fn assisweb_event_status(event:int):int;
+extern("assis_web_v1","assis_web_v1","event_body_to") fn assisweb_event_body_to(event:int,into:int):int;
 extern("assis_web_v1","assis_web_v1","event_prevent_default") fn assisweb_event_prevent_default(event:int):int;
 
 /// A node of this page's HTDL document. Using a node after it was removed or
@@ -56,6 +61,12 @@ value struct Event{
     fn kind(self):EventKind{unsafe{return assisweb_event_kind(self.handle);}}
     /// The node where the event happened.
     fn target(self):Node{unsafe{return new Node(assisweb_event_target(self.handle));}}
+    /// NetDone: the request id from net::get/post (0 for other events).
+    fn request(self):int{unsafe{return assisweb_event_request(self.handle);}}
+    /// NetDone: HTTP status; -1 not allowed, -2 network error.
+    fn status(self):int{unsafe{return assisweb_event_status(self.handle);}}
+    /// NetDone: appends the response body (up to 4096 bytes); returns its size.
+    fn body_to(self,into:Text):int{unsafe{return assisweb_event_body_to(self.handle,into.handle);}}
     /// Cancels the default action, like following a link or submitting a form.
     fn prevent_default(self):void{unsafe{assisweb_event_prevent_default(self.handle);}}
 }

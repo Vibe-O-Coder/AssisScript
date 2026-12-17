@@ -1,0 +1,16 @@
+namespace storage;
+// Values kept by the browser for this site, across visits. Keys follow the
+// rules of state keys; each value has at most 4096 bytes.
+extern("assis_web_v1","assis_web_v1","storage_set_text") fn native_set_text(borrow key:slice<byte>,value:int):int;
+extern("assis_web_v1","assis_web_v1","storage_get_text") fn native_get_text(borrow key:slice<byte>,into:int):int;
+extern("assis_web_v1","assis_web_v1","storage_set_int") fn native_set_int(borrow key:slice<byte>,value:int):int;
+extern("assis_web_v1","assis_web_v1","storage_get_int") fn native_get_int(borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","storage_remove") fn native_remove(borrow key:slice<byte>):int;
+
+public fn set_text(borrow key:slice<byte>,value:Text):void{unsafe{native_set_text(key,value.handle);}}
+/// Appends the stored value to into; false if the key is missing.
+public fn get_text(borrow key:slice<byte>,into:Text):bool{unsafe{return native_get_text(key,into.handle)!=0;}}
+public fn set_int(borrow key:slice<byte>,value:int):void{unsafe{native_set_int(key,value);}}
+/// 0 if the key is missing or does not hold a number.
+public fn get_int(borrow key:slice<byte>):int{unsafe{return native_get_int(key);}}
+public fn remove(borrow key:slice<byte>):void{unsafe{native_remove(key);}}

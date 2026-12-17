@@ -41,6 +41,14 @@ public final class Page{
     // Texts built by the page (Text). They live until the end of the event
     // that made them: 16 per event, 4096 bytes each.
     private own scratch:*byte;private own scratch_size:*int;private let scratch_total:int;
+    // Network requests (8 open): state 0 free, 1 new, 2 given to the browser,
+    // 3 answered (NetDone queued), 4 cancelled. The browser does the I/O.
+    private own net_id:*int;private own net_state:*int;private own net_method:*int;private own net_handler:*int;
+    private own net_url:*byte;private own net_url_size:*int;private own net_body:*byte;private own net_body_size:*int;
+    private own net_status:*int;private let net_last:int;
+    // Storage of this origin (64 keys, 4096-byte values), loaded and saved by the browser.
+    private own store_keys:*byte;private own store_key_size:*int;private own store_values:*byte;private own store_value_size:*int;
+    private own store_flags:*int;private let store_total:int;
 
     fn init(borrow mut self,instance:int,origin:int):void{
         if(instance<=0 || origin<=0){return;}
@@ -52,6 +60,15 @@ public final class Page{
         self.log_level=try_alloc<int>(64);self.log_at=try_alloc<int>(64);self.log_size=try_alloc<int>(64);self.log_text=try_alloc<byte>(16384);
         self.queue_request=try_alloc<int>(32);self.queue_kind=try_alloc<int>(32);self.queue_node=try_alloc<int>(32);
         self.scratch=try_alloc<byte>(16*4096);self.scratch_size=try_alloc<int>(16);if(self.scratch==null || self.scratch_size==null){return;}
+        self.net_id=try_alloc<int>(8);self.net_state=try_alloc<int>(8);self.net_method=try_alloc<int>(8);self.net_handler=try_alloc<int>(8);
+        self.net_url=try_alloc<byte>(8*2048);self.net_url_size=try_alloc<int>(8);self.net_body=try_alloc<byte>(8*4096);
+        self.net_body_size=try_alloc<int>(8);self.net_status=try_alloc<int>(8);
+        self.store_keys=try_alloc<byte>(64*64);self.store_key_size=try_alloc<int>(64);self.store_values=try_alloc<byte>(64*4096);
+        self.store_value_size=try_alloc<int>(64);self.store_flags=try_alloc<int>(64);
+        if(self.net_id==null || self.net_state==null || self.net_method==null || self.net_handler==null || self.net_url==null ||
+           self.net_url_size==null || self.net_body==null || self.net_body_size==null || self.net_status==null ||
+           self.store_keys==null || self.store_key_size==null || self.store_values==null || self.store_value_size==null || self.store_flags==null){return;}
+        for(let i:int=0;i<8;i++){self.net_state[i]=0;}
         if(self.kinds==null || self.flags==null || self.handlers==null || self.id_at==null || self.id_size==null || self.ids==null ||
            self.text_starts==null || self.text_sizes==null || self.texts==null || self.spare==null || self.state_keys==null ||
            self.state_key_size==null || self.state_values==null || self.log_level==null || self.log_at==null ||
@@ -107,6 +124,7 @@ public final class Page{
         self.text_used=0;self.state_total=0;self.log_total=0;self.log_used=0;self.failure_code=0;self.focus_index= -1;
         self.first=0;self.queued=1;self.last_request=1;self.running=false;self.prevented=false;
         self.queue_request[0]=1;self.queue_kind[0]=0;self.queue_node[0]=0;
+        for(let i:int=0;i<8;i++){self.net_state[i]=0;}
         return 0;
     }
 
@@ -307,7 +325,7 @@ public final class Page{
         if(id>=10 && id<=12){
             if(a!=self.event_request){self.failure_code=2;return 0;}
             if(id==10){return self.event_kind;}
-            if(id==11){return self.handle(self.event_node);}
+            if(id==11){if(self.event_kind==10){return self.handle(0);}return self.handle(self.event_node);}
             self.prevented=true;return 0;
         }
         if(id>=13 && id<=15){
@@ -329,6 +347,8 @@ public final class Page{
             self.state_key_size[s]=size;self.state_values[s]=b;self.state_total++;return 0;
         }
         if(id>=19 && id<=26){return self.text_answer(id,a,b);}
+        if(id>=29 && id<=35){return self.net_answer(id,a,b);}
+        if(id>=36 && id<=40){return self.store_answer(id,a,b);}
         if(id==27 || id==28){
             val n:int=self.node_of(a);if(n<0){return 0;}
             if(id==28){self.handlers[n]= -1;return 0;}
@@ -352,6 +372,10 @@ public final class Page{
             val request:int=self.queue_request[slot];val kind:int=self.queue_kind[slot];val node:int=self.queue_node[slot];
             let started:bool=false;
             if(kind==0){started=self.machine.begin_event(self.instance_id,self.origin_id,self.generation_id,request);}
+            else if(kind==10){
+                if(self.net_state[node]!=3){return 1;} /* cancelled after it was queued */
+                self.net_state[node]=5;started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.net_handler[node],request);
+            }
             else{started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.handlers[node],request);}
             if(!started){return -2;}
             self.event_request=request;self.event_kind=kind;self.event_node=node;self.running=true;self.prevented=false;self.scratch_total=0;
@@ -369,8 +393,137 @@ public final class Page{
             if(!self.machine.reply(self.instance_id,self.origin_id,self.generation_id,self.event_request,call,value)){return -2;}
             return 1;
         }
-        if(result==2){self.running=false;}if(result<0){self.running=false;self.queued=0;}return result;
+        if(result==2 || result<0){
+            self.running=false;
+            if(self.event_kind==10 && self.net_state[self.event_node]==5){self.net_state[self.event_node]=0;}
+        }
+        if(result<0){self.queued=0;}return result;
     }
+    // ---- network: the page side ----
+    private fn net_slot(borrow mut self,request:int):int{
+        for(let i:int=0;i<8;i++){if(self.net_state[i]!=0 && self.net_id[i]==request){return i;}}
+        self.failure_code=2;return -1;
+    }
+    private fn url_valid(borrow self,packed:int):bool{
+        if(!self.text_valid(packed,2048)){return false;}val size:int=self.machine.text_length(packed);if(size<1){return false;}
+        for(let i:int=0;i<size;i++){val c:int=self.machine.text_byte(packed,i);if(c<=32 || c==127){return false;}}return true;
+    }
+    private fn net_answer(borrow mut self,id:int,a:int,b:int):int{
+        if(id==29 || id==30){
+            if(!self.url_valid(a)){self.failure_code=4;return 0;}
+            let body:int= -1;if(id==30){body=self.scratch_of(b);if(body<0){return 0;}}
+            let slot:int= -1;for(let i:int=0;i<8;i++){if(self.net_state[i]==0){slot=i;break;}}
+            if(slot<0){self.failure_code=5;return 0;}
+            self.net_last++;self.net_id[slot]=self.net_last;self.net_state[slot]=1;self.net_method[slot]=id-29;self.net_handler[slot]= -1;
+            val size:int=self.machine.text_length(a);self.net_url_size[slot]=size;
+            for(let i:int=0;i<size;i++){self.net_url[slot*2048+i]=byte(self.machine.text_byte(a,i));}
+            self.net_body_size[slot]=0;
+            if(body>=0){val n:int=self.scratch_size[body];for(let i:int=0;i<n;i++){self.net_body[slot*4096+i]=self.scratch[body*4096+i];}self.net_body_size[slot]=n;}
+            return self.net_last;
+        }
+        if(id==31){
+            val slot:int=self.net_slot(a);if(slot<0){return 0;}
+            if(b<0 || b>=self.machine.export_count()){self.failure_code=4;return 0;}self.net_handler[slot]=b;return 0;
+        }
+        if(id==32){val slot:int=self.net_slot(a);if(slot<0){return 0;}if(self.net_state[slot]<=3){self.net_state[slot]=0;}return 0;}
+        if(a!=self.event_request){self.failure_code=2;return 0;}
+        if(self.event_kind!=10){if(id==33){return 0;}self.failure_code=3;return 0;}
+        val slot:int=self.event_node;
+        if(id==33){return self.net_id[slot];}
+        if(id==34){return self.net_status[slot];}
+        val into:int=self.scratch_of(b);if(into<0){return 0;}
+        val size:int=self.net_body_size[slot];
+        for(let i:int=0;i<size;i++){self.scratch_append(into,self.net_body[slot*4096+i]);}return size;
+    }
+    // ---- network: the browser side ----
+    /// Next request the page made (its id), or -1. Each request is returned once.
+    fn pending_request(borrow mut self):int{
+        for(let i:int=0;i<8;i++){if(self.net_state[i]==1){self.net_state[i]=2;return self.net_id[i];}}return -1;
+    }
+    private fn request_slot(borrow self,request:int):int{for(let i:int=0;i<8;i++){if(self.net_state[i]!=0 && self.net_id[i]==request){return i;}}return -1;}
+    /// 0 GET, 1 POST, -1 unknown request.
+    fn request_method(borrow self,request:int):int{val s:int=self.request_slot(request);if(s<0){return -1;}return self.net_method[s];}
+    fn request_url_size(borrow self,request:int):int{val s:int=self.request_slot(request);if(s<0){return -1;}return self.net_url_size[s];}
+    fn request_url_byte(borrow self,request:int,at:int):byte{val s:int=self.request_slot(request);assert(s>=0 && at>=0 && at<self.net_url_size[s]);return self.net_url[s*2048+at];}
+    fn request_body_size(borrow self,request:int):int{val s:int=self.request_slot(request);if(s<0){return -1;}return self.net_body_size[s];}
+    fn request_body_byte(borrow self,request:int,at:int):byte{val s:int=self.request_slot(request);assert(s>=0 && at>=0 && at<self.net_body_size[s]);return self.net_body[s*4096+at];}
+    /// Queues NetDone with the response (body cut at 4096 bytes). 0 queued,
+    /// 1 queue full, 2 unknown, already answered or cancelled request.
+    fn deliver_response(borrow mut self,request:int,status:int,borrow body:slice<byte>):int{
+        val s:int=self.request_slot(request);if(s<0 || self.net_state[s]!=2){return 2;}
+        if(self.queued==32){return 1;}
+        if(self.net_handler[s]<0){self.net_state[s]=0;return 0;}
+        let size:int=len(body);if(size>4096){size=4096;}
+        for(let i:int=0;i<size;i++){self.net_body[s*4096+i]=body[i];}self.net_body_size[s]=size;self.net_status[s]=status;self.net_state[s]=3;
+        self.last_request++;val slot:int=(self.first+self.queued)%32;
+        self.queue_request[slot]=self.last_request;self.queue_kind[slot]=10;self.queue_node[slot]=s;self.queued++;return 0;
+    }
+    // ---- storage ----
+    private fn store_slot(borrow self,packed:int):int{
+        val size:int=self.machine.text_length(packed);
+        for(let s:int=0;s<self.store_total;s++){
+            if(self.store_key_size[s]!=size || (self.store_flags[s]&2)!=0){continue;}let same:bool=true;
+            for(let i:int=0;i<size;i++){if(int(self.store_keys[s*64+i])!=self.machine.text_byte(packed,i)){same=false;break;}}
+            if(same){return s;}
+        }
+        return -1;
+    }
+    private fn store_new(borrow mut self,packed:int):int{
+        let slot:int=self.store_slot(packed);if(slot>=0){return slot;}
+        for(let s:int=0;s<self.store_total;s++){if((self.store_flags[s]&2)!=0 && (self.store_flags[s]&1)==0){slot=s;break;}}
+        if(slot<0){if(self.store_total==64){self.failure_code=5;return -1;}slot=self.store_total;self.store_total++;}
+        val size:int=self.machine.text_length(packed);self.store_key_size[slot]=size;
+        for(let i:int=0;i<size;i++){self.store_keys[slot*64+i]=byte(self.machine.text_byte(packed,i));}
+        self.store_flags[slot]=0;self.store_value_size[slot]=0;return slot;
+    }
+    private fn store_answer(borrow mut self,id:int,a:int,b:int):int{
+        if(!self.key_valid(a)){self.failure_code=4;return 0;}
+        if(id==36 || id==38){
+            let size:int=0;let source:int= -1;
+            if(id==36){source=self.scratch_of(b);if(source<0){return 0;}size=self.scratch_size[source];}
+            val slot:int=self.store_new(a);if(slot<0){return 0;}
+            if(id==36){for(let i:int=0;i<size;i++){self.store_values[slot*4096+i]=self.scratch[source*4096+i];}self.store_value_size[slot]=size;}
+            else{
+                let n:int=b;let count:int=1;let rest:int=n/10;while(rest!=0){count++;rest/=10;}
+                let at:int=0;if(n<0){self.store_values[slot*4096]=byte(45);at=1;}
+                for(let k:int=count-1;k>=0;k--){let d:int=n%10;if(d<0){d= -d;}self.store_values[slot*4096+at+k]=byte(48+d);n/=10;}
+                self.store_value_size[slot]=at+count;
+            }
+            self.store_flags[slot]=1;return 0;
+        }
+        val slot:int=self.store_slot(a);
+        if(id==40){if(slot>=0){self.store_flags[slot]=3;}return 0;}
+        if(id==37){
+            if(slot<0){return 0;}val into:int=self.scratch_of(b);if(into<0){return 0;}
+            for(let i:int=0;i<self.store_value_size[slot];i++){self.scratch_append(into,self.store_values[slot*4096+i]);}return 1;
+        }
+        if(slot<0){return 0;}
+        let value:int=0;let negative:bool=false;
+        for(let i:int=0;i<self.store_value_size[slot];i++){
+            val c:int=int(self.store_values[slot*4096+i]);
+            if(i==0 && c==45){negative=true;continue;}if(c<48 || c>57){return 0;}value=value*10+(c-48);
+        }
+        if(negative){return -value;}return value;
+    }
+    /// Loads a stored value of this origin, before load(). False if full or invalid.
+    fn storage_put(borrow mut self,borrow key:slice<byte>,borrow value:slice<byte>):bool{
+        if(len(key)<1 || len(key)>64 || len(value)>4096 || self.store_total==64){return false;}
+        for(let i:int=0;i<len(key);i++){if(!key_char(int(key[i]),i==0)){return false;}}
+        val slot:int=self.store_total;self.store_total++;
+        for(let i:int=0;i<len(key);i++){self.store_keys[slot*64+i]=key[i];}self.store_key_size[slot]=len(key);
+        for(let i:int=0;i<len(value);i++){self.store_values[slot*4096+i]=value[i];}self.store_value_size[slot]=len(value);
+        self.store_flags[slot]=0;return true;
+    }
+    /// Slots changed by the page since the last storage_clean(): bit 1 set, bit 2 removed.
+    fn storage_slots(borrow self):int{return self.store_total;}
+    fn storage_flags(borrow self,slot:int):int{if(slot<0 || slot>=self.store_total){return 0;}return self.store_flags[slot];}
+    fn storage_key_size(borrow self,slot:int):int{if(slot<0 || slot>=self.store_total){return -1;}return self.store_key_size[slot];}
+    fn storage_key_byte(borrow self,slot:int,at:int):byte{assert(slot>=0 && slot<self.store_total && at>=0 && at<self.store_key_size[slot]);return self.store_keys[slot*64+at];}
+    fn storage_value_size(borrow self,slot:int):int{if(slot<0 || slot>=self.store_total){return -1;}return self.store_value_size[slot];}
+    fn storage_value_byte(borrow self,slot:int,at:int):byte{assert(slot>=0 && slot<self.store_total && at>=0 && at<self.store_value_size[slot]);return self.store_values[slot*4096+at];}
+    /// After saving: clears the changed bits (removed slots become free).
+    fn storage_clean(borrow mut self):void{for(let s:int=0;s<self.store_total;s++){self.store_flags[s]&=2;}}
+
     /// Runs queued events until idle; false if the page stopped or exceeded the work budget.
     fn settle(borrow mut self,max_ticks:int):bool{
         for(let i:int=0;i<max_ticks;i++){val r:int=self.tick(64);if(r==0){return true;}if(r<0){return false;}}

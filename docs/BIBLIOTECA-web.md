@@ -39,8 +39,8 @@ para um handler faz o host recusar a página ao carregar.
 | Tipo | Uso |
 |---|---|
 | `Node` | Um nó do documento. `on_click(handler)`, `clear_click()`, `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
-| `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()` |
-| `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility` (fase 1 entrega Load e Click) |
+| `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()`; em `NetDone`: `request()`, `status()`, `body_to(Text): int` |
+| `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility`, `NetDone` (entregues hoje: Load, Click e NetDone) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
 | `Text` | Texto montado pela página: `add(literal)`, `add_number(int)`, `add_text(Text)`, `length()`, `clear()`, `equals(literal)`. Criado com `make_text()`; vale até o fim do evento |
 | `Option<T>` | `None` ou `Some(valor)` |
@@ -65,10 +65,36 @@ para `Link`.
 | `document` | `find_by_id(id): Option<Node>`, `require_by_id(id): Node` |
 | `state` | `get_int`, `set_int`, `get_bool`, `set_bool`, `remove` |
 | `console` | `log`, `warn`, `error`, `log_number` |
+| `net` | `get(url, handler): int`, `post(url, body: Text, handler): int`, `cancel(request)` |
+| `storage` | `set_text(key, Text)`, `get_text(key, into: Text): bool`, `set_int`, `get_int` (0 se faltar), `remove` |
 
 O estado é lido pelo FluxStyle (`input x = state("count", 0)`); o SansSCript
 anima a mudança. A página não mexe em geometria nem em estilo: ela muda
 estado, texto e marcações, e o FS/SSC decidem a aparência e o movimento.
+
+## Rede e armazenamento
+
+```assis
+fn main() {
+    storage::set_int("visits", storage::get_int("visits") + 1);
+    net::get("/data.txt", loaded);
+}
+
+fn loaded(event: Event) {
+    if (event.status() == 200) {
+        let body = make_text();
+        event.body_to(body);
+        document::require_by_id("out").set_text_from(body);
+    }
+}
+```
+
+O navegador decide se o pedido sai (permissões por origem); recusado, o
+handler recebe `status()` -1. -2 é erro de rede. A resposta chega como evento
+`NetDone` e o corpo tem até 4096 bytes. No máximo 8 pedidos abertos e URLs de
+até 2048 bytes; passar disso para a página (`QuotaExceeded`, `InvalidValue`).
+`storage` é da origem da página: até 64 chaves de até 4096 bytes, e o
+navegador grava as mudanças depois de cada evento.
 
 ## Erros, Option e Result
 

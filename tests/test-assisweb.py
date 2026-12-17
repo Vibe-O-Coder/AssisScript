@@ -49,6 +49,22 @@ safe fn console(borrow p:webpage::Page):void{
     }
 }
 safe fn click(borrow mut p:webpage::Page,borrow id:slice<byte>):int{return p.click(p.find(id));}
+safe fn request(borrow p:webpage::Page,r:int):void{
+    val size:int=p.request_url_size(r);own url:*byte=try_alloc<byte>(size+1);assert(url!=null);
+    for(let i:int=0;i<size;i++){url[i]=p.request_url_byte(r,i);}
+    val n:int=p.request_body_size(r);own body:*byte=try_alloc<byte>(n+1);assert(body!=null);
+    for(let i:int=0;i<n;i++){body[i]=p.request_body_byte(r,i);}
+    print(r,p.request_method(r),slice_of(url,0,size),slice_of(body,0,n));
+}
+safe fn stored(borrow p:webpage::Page):void{
+    for(let s:int=0;s<p.storage_slots();s++){
+        val k:int=p.storage_key_size(s);own key:*byte=try_alloc<byte>(k+1);assert(key!=null);
+        for(let i:int=0;i<k;i++){key[i]=p.storage_key_byte(s,i);}
+        val n:int=p.storage_value_size(s);own value:*byte=try_alloc<byte>(n+1);assert(value!=null);
+        for(let i:int=0;i<n;i++){value[i]=p.storage_value_byte(s,i);}
+        print(p.storage_flags(s),slice_of(key,0,k),slice_of(value,0,n));
+    }
+}
 fn main():int{
     own file:File=file_open(PATH,0);assert(file!=null);
     own code:*byte=try_alloc<byte>(200000);own block:*byte=try_alloc<byte>(4096);assert(code!=null && block!=null);
@@ -79,7 +95,7 @@ class AssisWeb(backend.PageBackend):
         file=self.source(program,'host.assis');binary=self.temp/'host'
         built=self.invoke('build',file,'-o',binary);self.assertEqual(built.returncode,0,built.stderr)
         ran=subprocess.run([str(binary)],capture_output=True,text=True,timeout=60)
-        self.assertEqual((ran.returncode,ran.stdout,ran.stderr),(0,expected,''))
+        self.assertEqual((ran.returncode,ran.stdout,ran.stderr),(0,expected,""),ran.stdout+ran.stderr)
 
     def test_counter_runs_handlers_by_name_and_keeps_state(self):
         for flags in ((),('--no-opt',)):
@@ -224,6 +240,92 @@ fn second(event: Event) {
                 file=self.source(source,'page.assis')
                 r=self.invoke('build',file,'--target','page-asv2','-o',self.temp/'x.asv3')
                 self.assertNotEqual(r.returncode,0);self.assertIn(message,r.stderr)
+
+    def test_network_requests_go_through_the_browser_and_answer_as_events(self):
+        code='''import "std/web.assis";
+fn main() {
+    net::get("/data.txt", loaded);
+    let body = make_text().add("name=assis");
+    net::post("https://other.example/api", body, posted);
+    let dropped = net::get("/never", loaded);
+    net::cancel(dropped);
+    net::get("/quiet", loaded);
+}
+fn loaded(event: Event) {
+    match (event.kind()) { NetDone { console::log("done"); } _ { console::error("bad"); } }
+    console::log_number(event.request());
+    console::log_number(event.status());
+    let t = make_text();
+    console::log_number(event.body_to(t));
+    document::require_by_id("out").set_text_from(t);
+}
+fn posted(event: Event) { console::log_number(event.status()); }
+fn press(event: Event) { console::log_number(event.request()); }
+'''
+        body='<div type="paragraph" id="out">-</div><div type="button" id="go" on:click="press">Go</div>'
+        steps=('assert(p.settle(1000));'
+            'let r:int=p.pending_request();while(r>=0){request(p,r);r=p.pending_request();}'
+            'print(p.deliver_response(1,200,utf8("hello web")));print(p.deliver_response(2,-1,utf8("")));'
+            'print(p.deliver_response(3,200,utf8("x")));print(p.deliver_response(1,200,utf8("again")));'
+            'print(p.deliver_response(9,200,utf8("x")));'
+            'assert(p.settle(1000));print(p.failure());show(p,utf8("out"));console(p);'
+            'print(p.deliver_response(4,500,utf8("late")));assert(p.settle(1000));'
+            'assert(click(p,utf8("go"))==0);assert(p.settle(1000));print(p.failure());show(p,utf8("out"));print(p.console_level(p.console_count()-1));')
+        expected=('1 0 /data.txt \n2 1 https://other.example/api name=assis\n4 0 /quiet \n'
+            '0\n0\n2\n2\n2\n0\nhello web\n0 done\n0 1\n0 200\n0 9\n0 -1\n0\n0\nlate\n0\n')
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,steps,expected,flags)
+
+    def test_network_limits_stop_the_page(self):
+        for failure,code in [
+                (4,'''import "std/web.assis";
+fn main() { net::get("bad url", done); }
+fn done(event: Event) {}
+fn press(event: Event) {}
+'''),
+                (4,'''import "std/web.assis";
+fn main() { net::get("", done); }
+fn done(event: Event) {}
+fn press(event: Event) {}
+'''),
+                (5,'''import "std/web.assis";
+fn main() { let i = 0; while (i < 9) { net::get("/a", done); i = i + 1; } }
+fn done(event: Event) {}
+fn press(event: Event) {}
+'''),
+                (3,'''import "std/web.assis";
+fn main() {}
+fn press(event: Event) { event.body_to(make_text()); }
+''')]:
+            with self.subTest(code=code):
+                self.run_host(code,'<div type="button" id="go" on:click="press">Go</div>',
+                    'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("go"))==0);p.settle(1000);}print(p.failure());',f'{failure}\n')
+
+    def test_storage_keeps_values_per_origin_and_marks_changes(self):
+        code='''import "std/web.assis";
+fn main() {
+    storage::set_int("visits", storage::get_int("visits") + 1);
+    storage::set_text("last", make_text().add("hello"));
+    let saved = make_text();
+    if (storage::get_text("last", saved)) { console::log_number(saved.length()); }
+    if (!storage::get_text("missing", saved)) { console::log("missing"); }
+    console::log_number(storage::get_int("missing"));
+    console::log_number(storage::get_int("name"));
+    storage::remove("old");
+    storage::set_int("neg", -42);
+    console::log_number(storage::get_int("neg"));
+}
+'''
+        steps=('assert(p.storage_put(utf8("visits"),utf8("4")));assert(p.storage_put(utf8("old"),utf8("x")));'
+            'assert(p.storage_put(utf8("name"),utf8("ana")));assert(!p.storage_put(utf8("1bad"),utf8("x")));'
+            'assert(p.settle(1000));print(p.failure());console(p);stored(p);p.storage_clean();stored(p);')
+        expected=('0\n0 5\n0 missing\n0 0\n0 0\n0 -42\n'
+            '1 visits 5\n3 old x\n0 name ana\n1 last hello\n1 neg -42\n'
+            '0 visits 5\n2 old x\n0 name ana\n0 last hello\n0 neg -42\n')
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,'<div type="paragraph" id="x">x</div>',steps,expected,flags)
 
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()
