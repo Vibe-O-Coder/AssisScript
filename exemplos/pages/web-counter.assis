@@ -26,5 +26,8 @@ fn reset(event: Event) {
 }
 
 fn show_count() {
-    document::require_by_id("count").set_number(state::get_int("count"));
+    let count = state::get_int("count");
+    document::require_by_id("count").set_number(count);
+    // Text built at run time lasts until this event ends.
+    document::require_by_id("summary").set_text_from(make_text().add("Clicked ").add_number(count).add(" times"));
 }
