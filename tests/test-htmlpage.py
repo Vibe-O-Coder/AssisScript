@@ -278,7 +278,8 @@ class HTMLPage(unittest.TestCase):
         result = subprocess.run([COMPILER, "build", ROOT / "exemplos" / "76_html_para_htdl.assis", "-o", tool],
                                 cwd=ROOT, capture_output=True, timeout=120)
         self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
-        (work / "p.html").write_bytes(b"<title>Oi</title><p class=x>texto</p><a href='/a'>a</a>")
+        (work / "p.html").write_bytes(b"<title>Oi</title><p class=x>texto</p><a href='/a'>a</a>"
+                                     b"<button onclick='n++'>mais</button><script>let n = 0;</script>")
         (work / "s.css").write_bytes(b":root{--c:#123456}.x{color:var(--c)}")
         result = subprocess.run([tool, work / "p.html", work / "saida", "--css", work / "s.css",
                                  "--base", "https://site.org"], capture_output=True, timeout=60)
@@ -287,6 +288,10 @@ class HTMLPage(unittest.TestCase):
         self.assertIn('src="saida.fs" language=fluxstyle', document)
         self.assertIn('href="https://site.org/a"', document)
         self.assertIn("color: #123456ff;", (work / "saida.fs").read_text(encoding="utf-8"))
+        self.assertIn('<div type=script src="./saida.assis" format=source></div>', document)
+        self.assertIn('<div type=button on:click="on_click_0">mais</div>', document)
+        script = (work / "saida.assis").read_text(encoding="utf-8")
+        self.assertIn('state::set_int("n", state::get_int("n") + 1);', script)
         self.assertEqual(subprocess.run([tool], capture_output=True, timeout=60).returncode, 2)
 
     def test_capacity(self):

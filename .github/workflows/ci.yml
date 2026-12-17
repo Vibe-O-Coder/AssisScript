@@ -52,6 +52,7 @@ jobs:
           python3 tests/test-page-backend.py
           python3 tests/test-page-compiler.py
           python3 tests/test-assisweb.py
+          python3 tests/test-jsweb.py
           python3 tools/prepare-page-sdk.py --check
           python3 tools/generate-ssc-coefficients.py --check
           python3 tools/report-ecosystem-progress.py --check
