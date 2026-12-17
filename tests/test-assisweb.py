@@ -194,6 +194,37 @@ fn press(event: Event) {}
                 self.run_host(code,'<div type="button" id="go" on:click="press">Go</div>',
                     'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("go"))==0);p.settle(1000);}print(p.failure());',f'{steps}\n')
 
+    def test_handlers_are_values_bound_at_run_time(self):
+        code='''import "std/web.assis";
+fn main() {
+    let start: fn(Event): void = first;
+    document::require_by_id("go").on_click(start);
+}
+fn first(event: Event) {
+    console::log("first");
+    event.target().on_click(second);
+}
+fn second(event: Event) {
+    console::log("second");
+    event.target().clear_click();
+}
+'''
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,'<div type="button" id="go">Go</div>',
+                    'assert(p.settle(1000));assert(click(p,utf8("go"))==0);assert(p.settle(1000));'
+                    'assert(click(p,utf8("go"))==0);assert(p.settle(1000));print(click(p,utf8("go")));console(p);',
+                    '2\n0 first\n0 second\n',flags)
+
+    def test_handler_values_are_only_exported_handlers(self):
+        for source,message in [
+                ('import "std/web.assis";\nfn press(event: Event) {}\nfn main(){ let h: fn(Event): void = press; unsafe { h(new Event(0)); } }','somente chamada direta'),
+                ('import "std/web.assis";\nfn main(){ document::require_by_id("x").on_click(closure[](event: Event):void{}); }','closure')]:
+            with self.subTest(source=source):
+                file=self.source(source,'page.assis')
+                r=self.invoke('build',file,'--target','page-asv2','-o',self.temp/'x.asv3')
+                self.assertNotEqual(r.returncode,0);self.assertIn(message,r.stderr)
+
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()
         self.assertEqual(data[:4],b'ASV3')
@@ -274,7 +305,7 @@ fn main() {
         for source,message in [
                 ('import "std/web.assis";\nclass Box{let v:int;}\nfn main(){}','value struct com um campo'),
                 ('import "std/web.assis";\nvalue struct Pair{let a:int;let b:int;}\nfn main(){}','value struct com um campo'),
-                ('import "std/web.assis";\nfn main(){ let s = "a" + "b"; console::log(s); }','perfil'),
+                ('import "std/web.assis";\nfn main(){ let s = "a" + "b"; console::log(s); }','page-asv2'),
                 ('import "std/web.assis";\nenum Two{ A(int,int); B; }\nfn main(){}','enum com um campo'),
                 ('import "std/web.assis";\nfn pick(): Option<slice<byte>> { return new Option<slice<byte>>.None(); }\nfn main(){}','Copy'),
                 ('import "std/web.assis";\nfn main(): Option<int> { return new Option<int>.None(); }','assinatura'),

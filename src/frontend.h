@@ -739,6 +739,8 @@ static void c_signature(Function *f,bool callback){
     for(int i=0;i<f->params.n;i++){Var *v=f->params.v[i];
         /* AssisWeb page imports receive borrowed text as (offset,length) of page memory; never a native ABI. */
         if(page_web&&v->ownership==2&&slice_type(v->ty)&&equal_type(slice_element(v->ty),type_u8))continue;
+        /* ...and handler values fn(Event): void as the handler's export index. */
+        if(page_web&&!v->ownership&&!v->ty.depth&&v->ty.kind==TY_FN&&v->ty.ref&&!v->ty.ref->closure)continue;
         if(!c_scalar(v->ty)||v->ownership==1||(callback&&v->ownership)||(!v->ty.depth&&v->ownership))error(v->t,"ABI C exige escalares ou ponteiros; own e agregados por valor não são suportados");}
 }
 static void signature(Function *f){

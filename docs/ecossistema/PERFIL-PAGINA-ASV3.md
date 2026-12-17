@@ -96,6 +96,8 @@ Os imports ASV2 (1..8, `htdl_v1`) continuam iguais. A API web usa os números
 | 56 | text_clear | Text | 0 |
 | 57 | node_set_text_from | nó, Text | 0 |
 | 58 | text_equals | Text, texto | bool |
+| 59 | node_set_click | nó, handler | 0 (fase 4) |
+| 60 | node_clear_click | nó | 0 |
 
 O host valida cada texto (faixa dentro do segmento e UTF-8) antes de usá-lo.
 Um nó é `geração * 2048 + índice + 1`; depois de recarregar a página, nós
@@ -118,6 +120,16 @@ Um `Text` vale até o fim do evento (ou do `main`) que o criou: o handle é
 `requisição * 16 + posição + 1`, e usar um handle de outro evento para a
 página com NodeGone. Para guardar algo entre eventos, use `state`. A memória
 da VM continua só com os textos literais.
+
+## Handlers como valores (fase 4)
+
+Um handler `fn nome(event: Event)` pode ser usado como valor do tipo
+`fn(Event): void`: guardado em local, passado como argumento e entregue ao host
+com `node.on_click(handler)`. O valor é um registrador com o índice do handler
+na tabela de exports; o host recusa índice fora da tabela (InvalidValue). A
+página não chama um valor de função diretamente, e closures com captura não
+entram no perfil: o que a closure capturaria fica em `state` ou num `Text` do
+evento. Assim o contexto de cada handler continua visível ao FluxStyle.
 
 ## Limites
 
