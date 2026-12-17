@@ -84,19 +84,23 @@ static void memory_access(Var *v,Token *t,bool write,bool whole){
     if(c)error(t,"borrow incompatível: proprietário possui borrow mut ativo: %s",c->t->text);
     if(write&&(h->ownership==2||loan_conflict(v,true,whole)))error(t,"mutação exige acesso exclusivo; há borrow ativo");
 }
+static bool memory_pinned(Var *v){if(v->pinned)return true;for(int i=0;i<memory_places.n;i++){Var *p=memory_places.v[i];if(p->pinned&&descendant(p,v))return true;}return false;}
 static void loan_add(Var *v,int mode,Token *t,bool temporary){
     if(!v||v->deferred)error(t,"borrow exige o nome de um own ou borrow gerenciado");
     Var *h=memory_handle(v);memory_alive(v,t,true);
-    if(loan_conflict(v,mode==3,true)||(mode==3&&h->ownership==2))error(t,"borrow incompatível com empréstimo ativo");
+    if(loan_conflict(v,mode==3,true)||(mode==3&&(h->ownership==2||memory_pinned(v))))error(t,"borrow incompatível com empréstimo ativo");
     if(mode==2)v->shared++;else v->exclusive=true;
     if(temporary){push(&memory_temps,v);push(&memory_temps,(void*)(intptr_t)mode);}
 }
 static void loans_end(int from){
-    while(memory_temps.n>from){int mode=(int)(intptr_t)memory_temps.v[--memory_temps.n];Var *v=memory_temps.v[--memory_temps.n];if(mode==2)v->shared--;else v->exclusive=false;}
+    while(memory_temps.n>from){int mode=(int)(intptr_t)memory_temps.v[--memory_temps.n];Var *v=memory_temps.v[--memory_temps.n];if(mode==2)v->shared--;else if(mode==4)v->pinned--;else v->exclusive=false;}
 }
+/* The address an assignment stores into only needs its holder to stay alive
+ * and in place: the right side may still borrow mut or move a sibling field
+ * (`self.n = self.b.usa(self.a)`, `self.a = move(self.b)`). */
 static void reserve_address(Var *v,Token *t){
-    memory_access(v,t,false,false);v->shared++;
-    push(&memory_temps,v);push(&memory_temps,(void*)(intptr_t)2);
+    memory_access(v,t,false,false);v->pinned++;
+    push(&memory_temps,v);push(&memory_temps,(void*)(intptr_t)4);
 }
 static void no_escape(Node *n){
     Var *v=managed_origin(n);
@@ -128,7 +132,7 @@ static void memory_consume(Var *v,Token *t,bool whole){
      * as long as it puts one back before every exit (see receiver_restored). */
     for(Var *parent=v->parent;parent;parent=parent->parent){Class *c=object(parent->ty)?find_class(parent->ty.name):NULL;if(c&&(c->closure||find_method(c,"drop",NULL))&&!(checking->owner==c&&(same(checking->t->text,"drop")||(!c->closure&&parent==checking->receiver))))error(t,"campo de classe com drop ou captura de closure não pode ser consumido parcialmente");}
     memory_alive(v,t,whole);Var *h=memory_handle(v);
-    if(loan_conflict(v,true,true))error(t,"não é possível mover/liberar proprietário com borrow ativo");
+    if(loan_conflict(v,true,true)||memory_pinned(v))error(t,"não é possível mover/liberar proprietário com borrow ativo");
     if(h->loop<memory_loop)error(t,"não é possível consumir proprietário externo dentro de laço");
     v->moved=true;
 }

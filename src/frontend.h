@@ -12,7 +12,7 @@ typedef struct { Token *t; DefId id; Type bound; Token *bound_at; } TypeParamete
 static DefId next_definition;
 static Vec type_identities,type_parameters;
 typedef struct Class Class;typedef struct Function Function;typedef struct Var Var;typedef struct Node Node;typedef struct IRExpr IRExpr;typedef struct IROperation IROperation;
-struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use,string_temp;Vec capture_roots;Token *literal; };
+struct Var { Token *t;Type ty;int slot,length_slot,ownership,shared,loop,reg,uses;bool moved,exclusive,deferred,address_taken,immutable,constant,static_text;Var *root,*parent;int field_slot,implicit_mode;bool lambda_temp,loan_released,last_use,string_temp;Vec capture_roots;Token *literal;int pinned; };
 typedef struct { Token *t;Type ty;int slot,offset;Class *owner;bool private,owned,borrowed; } Field;
 typedef struct { Token *t;Vec fields;int tag; } Variant;
 enum { N_INT,N_STR,N_BOOL,N_NULL,N_NAME,N_SELF,N_UNARY,N_BINARY,N_CALL,N_MEMBER,N_INDEX,N_NEW,N_BUILTIN,N_BLOCK,N_LET,N_ASSIGN,N_IF,N_WHILE,N_RETURN,N_PRINT,N_FREE,N_BREAK,N_CONTINUE,N_EXPR,N_ARRAY,N_DEFER,N_UNSAFE,N_MATCH,N_ARM,N_IS,N_CAST,N_COND };
