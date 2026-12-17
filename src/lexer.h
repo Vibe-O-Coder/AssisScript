@@ -41,7 +41,7 @@ static bool diagnostic_has(const char *message,const char *const *words){
     return false;
 }
 static const char *diagnostic_code(const char *message){
-    static const char *const syntax[]={"caractere inesperado","no topo use","aninhad","literal de texto não terminad","comentário não terminad","interpolação",NULL};
+    static const char *const syntax[]={"caractere inesperado","no topo use","aninhad","literal de texto não terminad","literal de bytes","comentário não terminad","interpolação",NULL};
     static const char *const safety[]={"safe","pure","unsafe","efeito",NULL};
     static const char *const ownership[]={"borrow","own ","own,","own)","empréstimo","emprestad","movid","liberad","exclusiv","escapar","captura","proprietário",NULL};
     static const char *const names[]={"desconhecid","não declarad","inexistente","módulo não encontrado","importação","duplicad","privad","alias de pacote",NULL};
@@ -55,6 +55,7 @@ static const char *diagnostic_code(const char *message){
 }
 static const char *diagnostic_hint(const char *message){
     const char *code=diagnostic_code(message);
+    if(strstr(message,"borrow(static)"))return "Uma função borrow(static) devolve texto que vive o programa inteiro: um literal \"...\", utf8(\"...\"), b\"...\", um val com literal ou outra função borrow(static).";
     if(strstr(message,"módulo não encontrado"))return "Confira o caminho relativo ao arquivo importador e as bibliotecas instaladas. Use -I pasta para bibliotecas externas.";
     if(strstr(message,"texto montado"))return "Declare antes: val texto = \"...${x}...\"; e use texto na condição. Assim o texto é montado uma vez, na ordem certa.";
     if(strstr(message,"interpolação"))return "Cada ${ precisa de um } na mesma linha, com uma expressão dentro: \"total: ${n}\". Para escrever ${ literal use \\${.";
@@ -134,6 +135,16 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested);
 static void lex(void){char *p=source;int line=1,col=1;lex_tokens(&p,&line,&col,false);
     Token *t=mem(sizeof(*t));t->kind=T_EOF;t->text="fim do arquivo";t->line=line;t->col=col;t->at=p;t->file=current_source;push(&tokens,t);}
 static int lex_nesting;
+/* Adjacent literals join at compile time, as in C: "abc" "def" is "abcdef".
+ * Only whole literals join; interpolation pieces are always followed by , or ). */
+static bool lex_join_literal(Token *t){
+    if(!tokens.n)return false;Token *last=tokens.v[tokens.n-1];
+    if(last->kind!=T_STR||last->file!=t->file||!last->text||!(last->text[0]=='"'||(last->text[0]=='b'&&last->text[1]=='"')))return false;
+    char *joined=mem(last->len+t->len+1);memcpy(joined,last->str,last->len);memcpy(joined+last->len,t->str,t->len);joined[last->len+t->len]=0;
+    last->str=joined;last->len+=t->len;
+    bool raw=last->text[0]!='b'&&t->text[0]=='b';size_t a=strlen(last->text),b=strlen(t->text);char *text=mem(a+b+3),*o=text;if(raw)*o++='b';memcpy(o,last->text,a);o[a]=' ';memcpy(o+a+1,t->text,b);o[a+b+1]=0;last->text=text;
+    return true;
+}
 static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
     char *p=*pp;int line=*line_io,col=*col_io,braces=0;
     while(*p) {
@@ -152,7 +163,27 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
             }
             if(depth)error(t,"comentário de bloco sem fechamento */");free(t);continue;
         }
-        if(ascii_alpha((unsigned char)*p)||*p=='_') {
+                if(p[0]=='b'&&p[1]=='"') {
+            /* b"..." is a byte literal: \xHH writes the raw byte HH, never a code point. */
+            char *begin=p;p+=2;col+=2;size_t cap=64,n=0;char *str=mem(cap);
+            while(*p&&*p!='"') {
+                if(*p=='\n'||*p=='\r')error(t,"literal de bytes sem fechamento; use \\n");
+                unsigned char c=(unsigned char)*p++;col++;
+                if(c=='\\') {
+                    if(!*p)error(t,"escape incompleto");c=(unsigned char)*p++;col++;
+                    if(c=='n')c='\n';else if(c=='r')c='\r';else if(c=='t')c='\t';else if(c=='0')c=0;
+                    else if(c=='"'||c=='\\'||c=='$'){}
+                    else if(c=='x'){unsigned v=0;for(int i=0;i<2;i++){if(!*p||digit((unsigned char)*p)<0)error(t,"escape de byte exige dois dígitos hexadecimais");v=v*16+(unsigned)digit((unsigned char)*p++);col++;}c=(unsigned char)v;}
+                    else if(c=='u')error(t,"literal de bytes não aceita \\u; use \\xHH por byte ou um texto \"...\"");
+                    else error(t,"escape desconhecido");
+                }
+                if(n+2>cap){cap*=2;str=realloc(str,cap);if(!str)fatal("memória insuficiente");}
+                str[n++]=(char)c;
+            }
+            if(*p!='"')error(t,"literal de bytes sem aspas de fechamento");p++;col++;str[n]=0;
+            t->kind=T_STR;t->str=str;t->len=n;t->text=copy(begin,(size_t)(p-begin));
+            if(lex_join_literal(t))continue;
+        } else if(ascii_alpha((unsigned char)*p)||*p=='_') {
             char *begin=p;while(ascii_alpha((unsigned char)*p)||ascii_digit((unsigned char)*p)||*p=='_'){p++;col++;}
             t->text=copy(begin,(size_t)(p-begin));t->kind=T_ID;
             for(int i=0;words[i].name;i++)if(same(words[i].name,t->text)){t->kind=words[i].kind;break;}
@@ -233,6 +264,7 @@ static void lex_tokens(char **pp,int *line_io,int *col_io,bool nested) {
                 t->kind=')';t->text=copy(")",1);push(&tokens,t);continue;
             }
             t->kind=T_STR;t->str=str;t->len=n;t->text=copy(begin,(size_t)(p-begin));
+            if(lex_join_literal(t))continue;
         } else {
             static const Word ops[]={{"<<=",T_SHLSET},{"..",T_DOTDOT},{">>=",T_SHRSET},{"++",T_INC},{"--",T_DEC},{"==",T_EQ},{"=>",T_ARROW},{"!=",T_NE},{"<=",T_LE},{">=",T_GE},{"&&",T_AND},{"||",T_OR},{"<<",T_SHL},{">>",T_SHR},{"+=",T_ADDSET},{"-=",T_SUBSET},{"*=",T_MULSET},{"/=",T_DIVSET},{"%=",T_MODSET},{"&=",T_ANDSET},{"|=",T_ORSET},{"^=",T_XORSET},{NULL,0}};
             int length=1;t->kind=(unsigned char)*p;

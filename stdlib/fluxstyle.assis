@@ -627,7 +627,7 @@ public final class Program{
         val bad:int=unicode::error(input);if(bad>=0){self.fail(101,bad,bad+1);return;}
         for(let i:int=0;i<len(input);i++){if(input[i]<32 && !htdl::space(int(input[i]))){self.fail(101,i,i+1);return;}}
         self.nodes=try_alloc<int>(2048*16);self.marks=try_alloc<int>(2048);
-        self.values=try_alloc<int>(2048);self.definitions=try_alloc<int>(256);self.flows=try_alloc<int>(64*4);
+        self.values=try_alloc<int>(2048);self.definitions=try_alloc<int>(256);self.flows=try_alloc<int>(64*6);
         self.bindings=try_alloc<int>(128*6);self.outputs=try_alloc<int>(480*4);self.pending=try_alloc<int>(64);self.simples=try_alloc<int>(1024*6);
         if(self.source==null || self.nodes==null || self.marks==null || self.values==null || self.definitions==null ||
            self.flows==null || self.bindings==null || self.outputs==null || self.pending==null || self.simples==null){self.fail(401,0,0);return;}

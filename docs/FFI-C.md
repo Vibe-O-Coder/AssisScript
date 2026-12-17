@@ -36,6 +36,26 @@ ABI de destino. Funções variádicas só podem ser especializadas para argument
 inteiros/ponteiros representados nos slots C; não há promoções automáticas,
 varargs reais, `va_list`, long double, vetores ou structs C por valor.
 
+## Endereço de um buffer: `address_of`
+
+Estruturas C às vezes guardam o endereço de outro bloco de memória (por
+exemplo, `lpszClassName` dentro de `WNDCLASSEXW`). `address_of(buffer)` devolve
+esse endereço como `u64` e só é aceito dentro de `unsafe { ... }`:
+
+```assis
+extern("libc.so.6", "msvcrt.dll", "strlen") fn c_strlen(p: u64): u64;
+fn main() {
+    own nome = alloc<byte>(8);
+    nome[0] = byte(65); nome[1] = byte(66); nome[2] = byte(0);
+    unsafe { print(c_strlen(address_of(nome))); }
+}
+```
+
+O argumento precisa ser um buffer (`*T`) vivo, como `alloc<byte>(n)`. O número
+devolvido não carrega posse nem empréstimo: ele só vale enquanto o dono do
+buffer existir e não for movido, e garantir isso é responsabilidade de quem
+escreve o bloco `unsafe`.
+
 ## Carregamento e dependências
 
 Windows: imports PE por DLL, preservando KERNEL32/SHELL32, ASLR, relocations e

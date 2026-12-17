@@ -1,0 +1,2 @@
+pure fn zera(borrow mut s: slice<byte>): int { return 0; }
+fn main() { }
