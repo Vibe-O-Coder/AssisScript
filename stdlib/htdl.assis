@@ -41,6 +41,31 @@ public final class Libraries{
         let most:int=0;for(let i:int=0;i<self.count;i++){val n:int=self.bounds[i*2+1]-self.bounds[i*2];if(n>most){most=n;}}return most;
     }
 }
+/// HTDL 0.6: caller-owned list of the src values of a page's components links,
+/// in page order (up to 8 values, `capacity` bytes in all), from library_links.
+public final class Links{
+    private own data:*byte;private own bounds:*int;
+    private let capacity:int;private let used:int;private let count:int;
+    fn init(borrow mut self,capacity:int):void{
+        if(capacity<0 || capacity>1048576){return;}
+        self.bounds=try_alloc<int>(16);if(self.bounds==null){return;}
+        self.data=try_alloc<byte>(capacity+1);if(self.data==null){return;}self.capacity=capacity;
+    }
+    fn is_ready(borrow self):bool{return self.data!=null;}
+    fn size(borrow self):int{return self.count;}
+    fn reset(borrow mut self):void{self.count=0;self.used=0;}
+    fn get(borrow self,index:int):borrow(self) slice<byte>{
+        assert(index>=0 && index<self.count);return slice_of(self.data,self.bounds[index*2],self.bounds[index*2+1]-self.bounds[index*2]);
+    }
+    fn begin(borrow mut self):bool{
+        if(self.data==null || self.count==8){return false;}
+        self.bounds[self.count*2]=self.used;self.bounds[self.count*2+1]=self.used;self.count++;return true;
+    }
+    fn push(borrow mut self,value:byte):bool{
+        if(self.used==self.capacity){return false;}
+        self.data[self.used]=value;self.used++;self.bounds[self.count*2-1]=self.used;return true;
+    }
+}
 /// A library is UTF-8 text without control characters, at most 256 KB.
 safe fn library_text(borrow source:slice<byte>):bool{
     if(len(source)>262144 || unicode::error(source)>=0){return false;}
@@ -1371,6 +1396,20 @@ final class Parser{
             c=next;
         }
     }
+    /// Syntax only: copies the src of every components element of the head.
+    fn links(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>,borrow mut out:Links):int{
+        self.parse_tree(d,s,true,new doctree::NodeId());if(self.code!=0){return -1;}
+        val root:doctree::NodeId=d.nodes().root();if(doctree::absent(root)){return -1;}
+        val head:doctree::NodeId=first_element(d.nodes(),root);
+        if(doctree::absent(head) || kind(d.nodes(),head)!=2){return 0;}
+        let total:int=0;let c:doctree::NodeId=first_element(d.nodes(),head);
+        while(!doctree::absent(c)){
+            if(kind(d.nodes(),c)==68){
+                total++;val src:doctree::NodeId=attribute(d.nodes(),c,13);
+                if(out.begin()){for(let i:int=0;i<value_size(d.nodes(),src);i++){if(!out.push(value_byte(d.nodes(),src,i))){return -1;}}}
+            }c=next_element(d.nodes(),c);
+        }return total;
+    }
     /// Standalone check of a .htdc source; spans are positions in the library.
     fn check(borrow mut self,borrow mut d:documents::Document,borrow s:slice<byte>):Diagnostic{
         val lib:doctree::NodeId=self.parse_tree(d,s,true,new doctree::NodeId());
@@ -1536,6 +1575,24 @@ public safe fn stage_catalog_with(borrow mut store:documents::Store,instance:int
 public safe fn load_catalog_with(borrow mut store:documents::Store,instance:int,borrow source:slice<byte>,borrow libraries:Libraries):Diagnostic{
     val result:Diagnostic=stage_catalog_with(store,instance,source,libraries,0);
     if(result.code==0){assert(store.commit(instance));}return result;
+}
+/// HTDL 0.6: src of each components link of the page's head, in order, for the
+/// browser to fetch before load_catalog_with. Syntax only (no catalog rules),
+/// so it works when the page uses components that only exist in libraries.
+/// Returns how many links there are (only the first 8 are copied), or -1 on a
+/// syntax error, a store failure or when `out` runs out of bytes. Never activates anything.
+public safe fn library_links(borrow mut store:documents::Store,instance:int,borrow source:slice<byte>,borrow mut out:Links):int{
+    out.reset();
+    if(!out.is_ready() || len(source)>1048576 || unicode::error(source)>=0){return -1;}
+    for(let i:int=0;i<len(source);i++){val c:int=int(source[i]);if(c<32 && c!=9 && c!=10 && c!=13){return -1;}}
+    if(store.begin_reserved(instance,source,workspace_bytes(len(source)))!=0){return -1;}
+    let result:int= -1;
+    {
+        let ids:int=len(source)/11+1;if(ids>20000){ids=20000;}
+        own parser:Parser=try_new Parser(len(source)+16,ids);
+        if(parser!=null){borrow mut d:documents::Document=store.candidate();result=parser.links(d,source,out);}
+    }
+    assert(store.abort(instance));return result;
 }
 /// HTDL 0.6: checks one .htdc on its own (editor use). Spans are positions in
 /// the library source. Never activates anything: the candidate is always aborted.
