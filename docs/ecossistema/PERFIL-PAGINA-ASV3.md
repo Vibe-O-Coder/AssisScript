@@ -190,5 +190,39 @@ corpo só é lido dentro desse evento.
   desconhecido, já respondido ou cancelado é ignorado (devolve 2).
 - Armazenamento: o navegador carrega os valores da origem com
   `storage_put(key, value)` antes do `load`, e depois de cada `tick` lê
-  `storage_dirty_count()`/`storage_dirty_key(i)` para gravar no perfil (cota de
+  `storage_slots()`/`storage_flags(i)` para gravar no perfil (cota de
   5 MiB por site no navegador; o `Page` guarda até 64 chaves com 4096 bytes).
+
+## Classes, estado por nó, listas e temporizadores (fase 6a)
+
+Com `std/web` o perfil aceita até 256 funções (128 no ASV2), porque o SDK
+já ocupa perto de 100.
+
+| Nº | Import | Args | Resultado |
+|---|---|---|---|
+| 73 | node_add_class | nó, texto (classe) | 0 |
+| 74 | node_remove_class | nó, texto | 0 |
+| 75 | node_toggle_class | nó, texto | 1 se ficou, 0 se saiu |
+| 76 | node_has_class | nó, texto | 1/0 |
+| 77 | node_state_get | nó, texto (chave) | int (0 se não existe) |
+| 78 | node_state_select | nó, texto (chave) | entrada, válida só no evento (cria se faltar) |
+| 79 | node_state_write | entrada, int | 0 |
+| 80 | node_state_remove | nó, texto (chave) | 0 |
+| 81 | document_query_all | texto (`.classe`, `#id` ou `*`) | lista, válida só no evento |
+| 82 | list_length | lista | int |
+| 83 | list_at | lista, índice | nó |
+| 84 | timer_after | ms, handler | id do temporizador |
+| 85 | timer_every | ms (≥ 16), handler | id |
+| 86 | timer_cancel | id | 0 |
+
+Classe: `[a-z0-9_-]`, 1 a 32 bytes; 256 nomes por página e 16 por nó. Estado
+por nó: chaves com a regra de `state`, 8 por nó e 512 por página. Listas: 4
+por evento, até 256 nós, na ordem do documento. Temporizadores: 16 ao mesmo
+tempo, até 24 h. `EventKind.Timer` (tag 11) roda o handler; `event.request()`
+devolve o id e `event.target()` o documento. Índice fora da lista, nome
+inválido e seletor desconhecido param a página com InvalidValue; limites, com
+QuotaExceeded.
+
+O `Page` expõe ao navegador `class_count/size/byte(n, i)`, `classes_changed(n)`,
+`node_state(n, chave)`, `node_state_changed(n)`, `clean_changes()`,
+`advance(agora_ms)` (enfileira os `Timer` vencidos) e `timer_count()`.

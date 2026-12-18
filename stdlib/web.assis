@@ -10,6 +10,7 @@ import "std/web/types.assis";
 import "std/web/text.assis";
 import "std/web/net.assis";
 import "std/web/storage.assis";
+import "std/web/timers.assis";
 
 extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(node:int,borrow content:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_set_text_from") fn assisweb_node_set_text_from(node:int,content:int):int;
@@ -23,6 +24,16 @@ extern("assis_web_v1","assis_web_v1","node_is_disabled") fn assisweb_node_is_dis
 extern("assis_web_v1","assis_web_v1","node_is_checked") fn assisweb_node_is_checked(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_focus") fn assisweb_node_focus(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_kind") fn assisweb_node_kind(node:int):NodeKind;
+extern("assis_web_v1","assis_web_v1","node_add_class") fn assisweb_node_add_class(node:int,borrow name:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_remove_class") fn assisweb_node_remove_class(node:int,borrow name:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_toggle_class") fn assisweb_node_toggle_class(node:int,borrow name:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_has_class") fn assisweb_node_has_class(node:int,borrow name:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_state_get") fn assisweb_node_state_get(node:int,borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_state_select") fn assisweb_node_state_select(node:int,borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_state_write") fn assisweb_node_state_write(slot:int,value:int):int;
+extern("assis_web_v1","assis_web_v1","node_state_remove") fn assisweb_node_state_remove(node:int,borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","list_length") fn assisweb_list_length(list:int):int;
+extern("assis_web_v1","assis_web_v1","list_at") fn assisweb_list_at(list:int,index:int):int;
 extern("assis_web_v1","assis_web_v1","event_kind") fn assisweb_event_kind(event:int):EventKind;
 extern("assis_web_v1","assis_web_v1","event_target") fn assisweb_event_target(event:int):int;
 extern("assis_web_v1","assis_web_v1","event_request") fn assisweb_event_request(event:int):int;
@@ -53,6 +64,26 @@ value struct Node{
     /// Asks for focus. Only focusable controls, only during a user event.
     fn focus(self):void{unsafe{assisweb_node_focus(self.handle);}}
     fn kind(self):NodeKind{unsafe{return assisweb_node_kind(self.handle);}}
+    /// Classes are what FluxStyle selectors (.name) match: [a-z0-9_-], up to
+    /// 32 bytes, 16 per node.
+    fn add_class(self,borrow name:slice<byte>):void{unsafe{assisweb_node_add_class(self.handle,name);}}
+    fn remove_class(self,borrow name:slice<byte>):void{unsafe{assisweb_node_remove_class(self.handle,name);}}
+    /// Adds the class if missing, removes it otherwise; true if it is now set.
+    fn toggle_class(self,borrow name:slice<byte>):bool{unsafe{return assisweb_node_toggle_class(self.handle,name)!=0;}}
+    fn has_class(self,borrow name:slice<byte>):bool{unsafe{return assisweb_node_has_class(self.handle,name)!=0;}}
+    /// State of this node (0 if missing), read by FluxStyle with
+    /// state(key, default, scope: node). 8 keys per node.
+    fn get_state(self,borrow key:slice<byte>):int{unsafe{return assisweb_node_state_get(self.handle,key);}}
+    fn set_state(self,borrow key:slice<byte>,value:int):void{unsafe{assisweb_node_state_write(assisweb_node_state_select(self.handle,key),value);}}
+    fn remove_state(self,borrow key:slice<byte>):void{unsafe{assisweb_node_state_remove(self.handle,key);}}
+}
+
+/// Nodes found by document::query_all, valid until the end of the event.
+value struct NodeList{
+    let handle:int;
+    fn length(self):int{unsafe{return assisweb_list_length(self.handle);}}
+    /// The node at index (0 .. length()-1); outside that stops the page.
+    fn at(self,index:int):Node{unsafe{return new Node(assisweb_list_at(self.handle,index));}}
 }
 
 /// The event being handled. Valid only during its handler.
@@ -61,7 +92,8 @@ value struct Event{
     fn kind(self):EventKind{unsafe{return assisweb_event_kind(self.handle);}}
     /// The node where the event happened.
     fn target(self):Node{unsafe{return new Node(assisweb_event_target(self.handle));}}
-    /// NetDone: the request id from net::get/post (0 for other events).
+    /// NetDone: the request id from net::get/post; Timer: the timer id;
+    /// 0 for other events.
     fn request(self):int{unsafe{return assisweb_event_request(self.handle);}}
     /// NetDone: HTTP status; -1 not allowed, -2 network error.
     fn status(self):int{unsafe{return assisweb_event_status(self.handle);}}

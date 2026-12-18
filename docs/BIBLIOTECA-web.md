@@ -66,9 +66,10 @@ para um handler faz o host recusar a página ao carregar.
 
 | Tipo | Uso |
 |---|---|
-| `Node` | Um nó do documento. `on_click(handler)`, `clear_click()`, `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind` |
-| `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()`; em `NetDone`: `request()`, `status()`, `body_to(Text): int` |
-| `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility`, `NetDone` (entregues hoje: Load, Click e NetDone) |
+| `Node` | Um nó do documento. `on_click(handler)`, `clear_click()`, `set_text(texto)`, `set_number(int)`, `set_hidden(bool)`, `set_disabled(bool)`, `is_hidden()`, `is_disabled()`, `is_checked()`, `focus()`, `kind(): NodeKind`; classes: `add_class`, `remove_class`, `toggle_class(): bool`, `has_class(): bool`; estado do nó: `set_state(chave, int)`, `get_state(chave): int`, `remove_state(chave)` |
+| `NodeList` | Resultado de `document::query_all`: `length()`, `at(i): Node`. Vale até o fim do evento |
+| `Event` | O evento atual, válido só dentro do handler. `kind(): EventKind`, `target(): Node`, `prevent_default()`; em `NetDone`: `request()`, `status()`, `body_to(Text): int`; em `Timer`: `request()` é o id |
+| `EventKind` | `Load`, `Click`, `Input`, `Change`, `Submit`, `Key`, `Focus`, `Blur`, `Toggle`, `Visibility`, `NetDone`, `Timer` (entregues hoje: Load, Click, NetDone e Timer) |
 | `NodeKind` | Tipos semânticos do HTDL 0.1 e 0.2 (`Button`, `Paragraph`, `Input`...); `Other` para tipos desconhecidos |
 | `Text` | Texto montado pela página: `add(literal)`, `add_number(int)`, `add_text(Text)`, `length()`, `clear()`, `equals(literal)`. Criado com `make_text()`; vale até o fim do evento |
 | `Option<T>` | `None` ou `Some(valor)` |
@@ -90,10 +91,11 @@ para `Link`.
 
 | Namespace | Funções |
 |---|---|
-| `document` | `find_by_id(id): Option<Node>`, `require_by_id(id): Node` |
+| `document` | `find_by_id(id): Option<Node>`, `require_by_id(id): Node`, `query_all(".classe" \| "#id" \| "*"): NodeList` |
 | `state` | `get_int`, `set_int`, `get_bool`, `set_bool`, `remove` |
 | `console` | `log`, `warn`, `error`, `log_number` |
 | `net` | `get(url, handler): int`, `post(url, body: Text, handler): int`, `cancel(request)` |
+| `timers` | `after(ms, handler): int`, `every(ms, handler): int` (ms ≥ 16), `cancel(id)` |
 | `storage` | `set_text(key, Text)`, `get_text(key, into: Text): bool`, `set_int`, `get_int` (0 se faltar), `remove` |
 
 O estado é lido pelo FluxStyle (`input x = state("count", 0)`); o SansSCript
@@ -123,6 +125,28 @@ handler recebe `status()` -1. -2 é erro de rede. A resposta chega como evento
 até 2048 bytes; passar disso para a página (`QuotaExceeded`, `InvalidValue`).
 `storage` é da origem da página: até 64 chaves de até 4096 bytes, e o
 navegador grava as mudanças depois de cada evento.
+
+## Classes, estado por nó e temporizadores
+
+```assis
+// lista.aw
+timers.every(1000, tick);
+
+function select(event) {
+    const items = document.queryAll(".item");
+    for (let i = 0; i < items.length(); i++) { items.at(i).removeClass("selected"); }
+    event.target().addClass("selected");
+    event.target().setState("clicks", event.target().getState("clicks") + 1);
+}
+
+function tick(event) { state.setInt("seconds", state.getInt("seconds") + 1); }
+```
+
+As classes são as mesmas que os seletores `.nome` do FluxStyle usam, e o
+estado do nó é lido com `state(chave, padrão, scope: node)`. A página não
+muda estilo: o FS decide a aparência a partir das classes e do estado.
+Limites: 16 classes e 8 chaves de estado por nó, 4 listas por evento, 16
+temporizadores ([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)).
 
 ## Erros, Option e Result
 

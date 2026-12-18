@@ -56,6 +56,14 @@ safe fn request(borrow p:webpage::Page,r:int):void{
     for(let i:int=0;i<n;i++){body[i]=p.request_body_byte(r,i);}
     print(r,p.request_method(r),slice_of(url,0,size),slice_of(body,0,n));
 }
+safe fn classes(borrow p:webpage::Page,borrow id:slice<byte>):void{
+    val n:int=p.find(id);
+    for(let c:int=0;c<p.class_count(n);c++){
+        val k:int=p.class_size(n,c);own name:*byte=try_alloc<byte>(k+1);assert(name!=null);
+        for(let i:int=0;i<k;i++){name[i]=p.class_byte(n,c,i);}print(slice_of(name,0,k));
+    }
+    print(p.classes_changed(n),p.node_state(n,utf8("clicks")),p.node_state_changed(n));
+}
 safe fn stored(borrow p:webpage::Page):void{
     for(let s:int=0;s<p.storage_slots();s++){
         val k:int=p.storage_key_size(s);own key:*byte=try_alloc<byte>(k+1);assert(key!=null);
@@ -80,6 +88,8 @@ fn main():int{
     return 0;
 }
 '''
+
+SIX='timers.every(100, tick);\nconst once = timers.after(250, later);\nconsole.logNumber(document.queryAll(".item").length());\n\nfunction select(event) {\n    const items = document.queryAll(".item");\n    for (let i = 0; i < items.length(); i++) { items.at(i).removeClass("selected"); }\n    const node = event.target();\n    node.addClass("selected");\n    node.setState("clicks", node.getState("clicks") + 1);\n    console.logNumber(node.getState("clicks"));\n    if (node.toggleClass("extra")) { console.log("extra on"); } else { console.log("extra off"); }\n}\n\nfunction tick(event) {\n    state.setInt("ticks", state.getInt("ticks") + 1);\n    if (state.getInt("ticks") === 3) { timers.cancel(event.request()); }\n}\n\nfunction later(event) { console.log("later"); console.logNumber(document.queryAll("#b").length()); }\n'
 
 class AssisWeb(backend.PageBackend):
     def compile_web(self,code,flags=(),name='page.assis'):
@@ -387,6 +397,37 @@ fn show_count() { document.requireById("count").set_number(state.getInt("count")
                 result=self.invoke('build',source,'-o',self.temp/'bad.asv3')
                 self.assertNotEqual(result.returncode,0)
                 self.assertIn(message,result.stdout+result.stderr)
+
+    def test_classes_node_state_query_all_and_timers(self):
+        code=SIX
+        body=('<div type="button" id="a" class="item first" on:click="select">A</div>'
+              '<div type="button" id="b" class="item" on:click="select">B</div>'
+              '<div type="paragraph" id="c" class="note">C</div>')
+        steps=('assert(p.settle(1000));classes(p,utf8("a"));p.clean_changes();'
+            'assert(click(p,utf8("a"))==0);assert(click(p,utf8("b"))==0);assert(click(p,utf8("b"))==0);assert(p.settle(1000));'
+            'classes(p,utf8("a"));classes(p,utf8("b"));print(p.timer_count());'
+            'for(let t:int=50;t<=600;t+=50){print(t,p.advance(t));assert(p.settle(1000));}'
+            'print(p.state(utf8("ticks")),p.timer_count(),p.failure());console(p);')
+        expected=('item\nfirst\nfalse 0 false\n'
+            'item\nfirst\nextra\ntrue 1 true\nitem\nselected\ntrue 2 true\n2\n'
+            '50 0\n100 1\n150 0\n200 1\n250 1\n300 1\n350 0\n400 0\n450 0\n500 0\n550 0\n600 0\n'
+            '3 0 0\n0 2\n0 1\n0 extra on\n0 1\n0 extra on\n0 2\n0 extra off\n0 later\n0 1\n')
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,steps,expected,flags,name='six.aw')
+
+    def test_structure_limits_stop_the_page(self):
+        for failure,code in [
+                (4,'function press(event) { event.target().addClass("Bad"); }\n'),
+                (4,'function press(event) { document.queryAll("button"); }\n'),
+                (4,'function press(event) { document.queryAll("*").at(50); }\n'),
+                (5,'function press(event) { let i = 0; while (i < 5) { document.queryAll("*"); i = i + 1; } }\n'),
+                (5,'function press(event) { let i = 0; while (i < 17) { timers.after(10, press); i = i + 1; } }\n'),
+                (4,'function press(event) { timers.every(5, press); }\n'),
+                (5,'function press(event) { const n = event.target(); n.setState("a", 1); n.setState("b", 1); n.setState("c", 1); n.setState("d", 1); n.setState("e", 1); n.setState("f", 1); n.setState("g", 1); n.setState("h", 1); n.setState("i", 1); }\n')]:
+            with self.subTest(code=code):
+                self.run_host(code,'<div type="button" id="go" on:click="press">Go</div>',
+                    'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("go"))==0);p.settle(1000);}print(p.failure());',f'{failure}\n',name='bad.aw')
 
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()

@@ -9,7 +9,7 @@ enum Result<T,E>{ Ok(T); Err(E); }
 enum WebError{ NotFound; NodeGone; WrongKind; InvalidValue; QuotaExceeded; NotAllowed; }
 
 /// Host codes are the declaration order (Load is 0).
-enum EventKind{ Load; Click; Input; Change; Submit; Key; Focus; Blur; Toggle; Visibility; NetDone; }
+enum EventKind{ Load; Click; Input; Change; Submit; Key; Focus; Blur; Toggle; Visibility; NetDone; Timer; }
 /// The tag is the HTDL semantic type number (Other is 0 for unknown types).
 enum NodeKind{ Other; Document; Head; Title; Body; Container; Paragraph; Text; Heading; Button;
     Meta; Script; Main; Section; Header; Footer; Nav; Link; List; Item; Label; Input; Form; Image;
