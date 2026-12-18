@@ -86,12 +86,18 @@ public safe fn matrix(frequency:int,damping:int):Matrix{
 // END SSC GENERATOR
 
 /// Channels (axes): 1 offsetX, 2 offsetY, 3 scale, 4 rotate (degrees), 5 opacity. FS style ids 14, 15, 27, 28, 29.
+/// SSC 0.4 (3D, FS 0.5): 6 x, 7 y, 8 z, 9 rotateX, 10 rotateY, 11 rotateZ, 12 scaleX, 13 scaleY, 14 scaleZ = FS 30..38.
+public const AXES:int=14;
 public pure fn style_property(axis:int):int{
-    if(axis==1){return 14;}if(axis==2){return 15;}if(axis==3){return 27;}if(axis==4){return 28;}if(axis==5){return 29;}return 0;
+    if(axis==1){return 14;}if(axis==2){return 15;}if(axis==3){return 27;}if(axis==4){return 28;}if(axis==5){return 29;}
+    if(axis>=6 && axis<=14){return axis+24;}return 0;
 }
 /// Rest thresholds in Q16: |x| below the first and |v| below the second for three steps.
-pure fn rest_position(axis:int):int{if(axis==3){return 16;}if(axis==5){return 64;}return 1024;}
-pure fn rest_speed(axis:int):int{if(axis==3 || axis==5){return 512;}return 32768;}
+/// Positions and rotations rest like offsets and rotate; scales like scale.
+pure fn rest_position(axis:int):int{if(axis==3 || axis>=12){return 16;}if(axis==5){return 64;}return 1024;}
+pure fn rest_speed(axis:int):int{if(axis==3 || axis==5 || axis>=12){return 512;}return 32768;}
+/// Largest target a spring follows; beyond it the channel snaps with 401. Scene positions (6..8) reach FS's ±30000.
+pure fn reach(axis:int):int{if(axis>=6 && axis<=8){return 1966080000;}return 268435456;}
 
 /// Checked int64 product with Q16 scaling. Physical velocity is wider than Q32.
 public pure fn product(a:int,b:int):fluxstyle::Number{
@@ -103,11 +109,11 @@ public pure fn product(a:int,b:int):fluxstyle::Number{
 }
 final class Channel{
     private let matrix:Matrix;private let target:int;private let position:int;private let velocity:int;
-    private let calm:int;private let resting:bool;private let active:bool;private let still:int;private let slow:int;
+    private let calm:int;private let resting:bool;private let active:bool;private let still:int;private let slow:int;private let far:int;
     fn init(borrow mut self,axis:int,frequency:int,damping:int,target:int):void{
         self.matrix=matrix(frequency,damping);
         if(self.matrix.code!=0 || !fluxstyle::in_range(target) || style_property(axis)==0){return;}
-        self.still=rest_position(axis);self.slow=rest_speed(axis);
+        self.still=rest_position(axis);self.slow=rest_speed(axis);self.far=reach(axis);
         self.target=target;self.position=target;self.resting=true;self.active=true;
     }
     fn is_open(borrow self):bool{return self.active;}
@@ -129,7 +135,7 @@ final class Channel{
     fn retarget(borrow mut self,target:int):int{
         if(!fluxstyle::in_range(target)){return 401;}
         if(target==self.target){return 0;}self.target=target;self.calm=0;self.resting=false;
-        if(target< -268435456 || target>268435456){self.snap();return 401;}return 0;
+        if(target< -self.far || target>self.far){self.snap();return 401;}return 0;
     }
     fn step(borrow mut self):int{
         if(!self.active){return 403;}if(self.resting){return 0;}
@@ -147,43 +153,38 @@ final class Channel{
     }
 }
 
-/// One node, up to five channels (one per axis). Aggregate page/channel quota belongs to the host.
+/// One node, up to fourteen channels (one per axis). Aggregate page/channel quota belongs to the host.
 public final class Motion{
-    private own x:Channel;private own y:Channel;private own s:Channel;private own r:Channel;private own o:Channel;
+    private own c1:Channel;private own c2:Channel;private own c3:Channel;private own c4:Channel;private own c5:Channel;private own c6:Channel;private own c7:Channel;private own c8:Channel;private own c9:Channel;private own c10:Channel;private own c11:Channel;private own c12:Channel;private own c13:Channel;private own c14:Channel;
     private let bound:doctree::NodeId;
     private let revision:int;private let mask:int;private let code:int;private let remainder:int;
     private let tab_paused:bool;private let node_hidden:bool;private let protected:bool;private let active:bool;
     /// Created by Program.attach, which then adds one channel per bound axis with `add`.
     fn init(borrow mut self,node:doctree::NodeId,version:int,mask:int,status:int):void{
         self.code=status;if(status!=0){return;}
-        if(version<=0 || doctree::absent(node) || mask<0 || mask>31){self.code=403;return;}
+        if(version<=0 || doctree::absent(node) || mask<0 || mask>16383){self.code=403;return;}
         self.bound=node;self.revision=version;self.mask=mask;self.active=true;
     }
     fn add(borrow mut self,axis:int,frequency:int,damping:int,target:int):void{
-        if(!self.active || axis<1 || axis>5 || (self.mask&(1<<(axis-1)))==0){return;}
+        if(!self.active || axis<1 || axis>AXES || (self.mask&(1<<(axis-1)))==0){return;}
         own channel:Channel=try_new Channel(axis,frequency,damping,target);
         if(channel==null || !channel.is_open()){self.code=403;self.close();return;}
-        if(target< -268435456 || target>268435456){self.code=401;}
-        if(axis==1){self.x=move(channel);}else if(axis==2){self.y=move(channel);}else if(axis==3){self.s=move(channel);}
-        else if(axis==4){self.r=move(channel);}else{self.o=move(channel);}
+        if(target< -reach(axis) || target>reach(axis)){self.code=401;}
+        if(axis==1){self.c1=move(channel);return;}if(axis==2){self.c2=move(channel);return;}if(axis==3){self.c3=move(channel);return;}if(axis==4){self.c4=move(channel);return;}if(axis==5){self.c5=move(channel);return;}if(axis==6){self.c6=move(channel);return;}if(axis==7){self.c7=move(channel);return;}if(axis==8){self.c8=move(channel);return;}if(axis==9){self.c9=move(channel);return;}if(axis==10){self.c10=move(channel);return;}if(axis==11){self.c11=move(channel);return;}if(axis==12){self.c12=move(channel);return;}if(axis==13){self.c13=move(channel);return;}if(axis==14){self.c14=move(channel);return;}
     }
     fn is_open(borrow self):bool{return self.active;}
     fn status(borrow self):int{return self.code;}
     fn version(borrow self):int{return self.revision;}
     fn axes(borrow self):int{if(!self.active){return 0;}return self.mask;}
-    fn channels(borrow self):int{if(!self.active){return 0;}return int(self.x!=null)+int(self.y!=null)+int(self.s!=null)+int(self.r!=null)+int(self.o!=null);}
+    fn channels(borrow self):int{if(!self.active){return 0;}return int(self.c1!=null)+int(self.c2!=null)+int(self.c3!=null)+int(self.c4!=null)+int(self.c5!=null)+int(self.c6!=null)+int(self.c7!=null)+int(self.c8!=null)+int(self.c9!=null)+int(self.c10!=null)+int(self.c11!=null)+int(self.c12!=null)+int(self.c13!=null)+int(self.c14!=null);}
     private fn snap_all(borrow mut self):void{
-        if(self.x!=null){self.x.snap();}if(self.y!=null){self.y.snap();}if(self.s!=null){self.s.snap();}
-        if(self.r!=null){self.r.snap();}if(self.o!=null){self.o.snap();}
+        if(self.c1!=null){self.c1.snap();}if(self.c2!=null){self.c2.snap();}if(self.c3!=null){self.c3.snap();}if(self.c4!=null){self.c4.snap();}if(self.c5!=null){self.c5.snap();}if(self.c6!=null){self.c6.snap();}if(self.c7!=null){self.c7.snap();}if(self.c8!=null){self.c8.snap();}if(self.c9!=null){self.c9.snap();}if(self.c10!=null){self.c10.snap();}if(self.c11!=null){self.c11.snap();}if(self.c12!=null){self.c12.snap();}if(self.c13!=null){self.c13.snap();}if(self.c14!=null){self.c14.snap();}
     }
     private fn freeze_all(borrow mut self):void{
-        if(self.x!=null){self.x.freeze();}if(self.y!=null){self.y.freeze();}if(self.s!=null){self.s.freeze();}
-        if(self.r!=null){self.r.freeze();}if(self.o!=null){self.o.freeze();}
+        if(self.c1!=null){self.c1.freeze();}if(self.c2!=null){self.c2.freeze();}if(self.c3!=null){self.c3.freeze();}if(self.c4!=null){self.c4.freeze();}if(self.c5!=null){self.c5.freeze();}if(self.c6!=null){self.c6.freeze();}if(self.c7!=null){self.c7.freeze();}if(self.c8!=null){self.c8.freeze();}if(self.c9!=null){self.c9.freeze();}if(self.c10!=null){self.c10.freeze();}if(self.c11!=null){self.c11.freeze();}if(self.c12!=null){self.c12.freeze();}if(self.c13!=null){self.c13.freeze();}if(self.c14!=null){self.c14.freeze();}
     }
     private fn step_all(borrow mut self):void{
-        if(self.x!=null){val c:int=self.x.step();if(c!=0){self.code=c;}}if(self.y!=null){val c:int=self.y.step();if(c!=0){self.code=c;}}
-        if(self.s!=null){val c:int=self.s.step();if(c!=0){self.code=c;}}if(self.r!=null){val c:int=self.r.step();if(c!=0){self.code=c;}}
-        if(self.o!=null){val c:int=self.o.step();if(c!=0){self.code=c;}}
+        if(self.c1!=null){val c:int=self.c1.step();if(c!=0){self.code=c;}}if(self.c2!=null){val c:int=self.c2.step();if(c!=0){self.code=c;}}if(self.c3!=null){val c:int=self.c3.step();if(c!=0){self.code=c;}}if(self.c4!=null){val c:int=self.c4.step();if(c!=0){self.code=c;}}if(self.c5!=null){val c:int=self.c5.step();if(c!=0){self.code=c;}}if(self.c6!=null){val c:int=self.c6.step();if(c!=0){self.code=c;}}if(self.c7!=null){val c:int=self.c7.step();if(c!=0){self.code=c;}}if(self.c8!=null){val c:int=self.c8.step();if(c!=0){self.code=c;}}if(self.c9!=null){val c:int=self.c9.step();if(c!=0){self.code=c;}}if(self.c10!=null){val c:int=self.c10.step();if(c!=0){self.code=c;}}if(self.c11!=null){val c:int=self.c11.step();if(c!=0){self.code=c;}}if(self.c12!=null){val c:int=self.c12.step();if(c!=0){self.code=c;}}if(self.c13!=null){val c:int=self.c13.step();if(c!=0){self.code=c;}}if(self.c14!=null){val c:int=self.c14.step();if(c!=0){self.code=c;}}
     }
     /// Trusted coordinator: preserve dynamics when rebuilding the same binding.
     /// A different identity/channel profile starts at its own current target.
@@ -192,43 +193,30 @@ public final class Motion{
            self.bound.instance!=previous.bound.instance || self.bound.slot!=previous.bound.slot ||
            self.bound.generation!=previous.bound.generation){return false;}
         // Compare every axis before changing any channel.
-        if(self.x!=null && !self.x.compatible(previous.x)){return false;}if(self.y!=null && !self.y.compatible(previous.y)){return false;}
-        if(self.s!=null && !self.s.compatible(previous.s)){return false;}if(self.r!=null && !self.r.compatible(previous.r)){return false;}
-        if(self.o!=null && !self.o.compatible(previous.o)){return false;}
-        if(self.x!=null){self.x.inherit(previous.x);}if(self.y!=null){self.y.inherit(previous.y);}
-        if(self.s!=null){self.s.inherit(previous.s);}if(self.r!=null){self.r.inherit(previous.r);}
-        if(self.o!=null){self.o.inherit(previous.o);}
+        if(self.c1!=null && !self.c1.compatible(previous.c1)){return false;}if(self.c2!=null && !self.c2.compatible(previous.c2)){return false;}if(self.c3!=null && !self.c3.compatible(previous.c3)){return false;}if(self.c4!=null && !self.c4.compatible(previous.c4)){return false;}if(self.c5!=null && !self.c5.compatible(previous.c5)){return false;}if(self.c6!=null && !self.c6.compatible(previous.c6)){return false;}if(self.c7!=null && !self.c7.compatible(previous.c7)){return false;}if(self.c8!=null && !self.c8.compatible(previous.c8)){return false;}if(self.c9!=null && !self.c9.compatible(previous.c9)){return false;}if(self.c10!=null && !self.c10.compatible(previous.c10)){return false;}if(self.c11!=null && !self.c11.compatible(previous.c11)){return false;}if(self.c12!=null && !self.c12.compatible(previous.c12)){return false;}if(self.c13!=null && !self.c13.compatible(previous.c13)){return false;}if(self.c14!=null && !self.c14.compatible(previous.c14)){return false;}
+        if(self.c1!=null){self.c1.inherit(previous.c1);}if(self.c2!=null){self.c2.inherit(previous.c2);}if(self.c3!=null){self.c3.inherit(previous.c3);}if(self.c4!=null){self.c4.inherit(previous.c4);}if(self.c5!=null){self.c5.inherit(previous.c5);}if(self.c6!=null){self.c6.inherit(previous.c6);}if(self.c7!=null){self.c7.inherit(previous.c7);}if(self.c8!=null){self.c8.inherit(previous.c8);}if(self.c9!=null){self.c9.inherit(previous.c9);}if(self.c10!=null){self.c10.inherit(previous.c10);}if(self.c11!=null){self.c11.inherit(previous.c11);}if(self.c12!=null){self.c12.inherit(previous.c12);}if(self.c13!=null){self.c13.inherit(previous.c13);}if(self.c14!=null){self.c14.inherit(previous.c14);}
         self.remainder=previous.remainder;self.tab_paused=previous.tab_paused;
         self.node_hidden=previous.node_hidden;self.protected=previous.protected;return true;
     }
     fn at(borrow self,axis:int):fluxstyle::Number{
         if(!self.active){return new fluxstyle::Number(403,0);}
-        if(axis==1 && self.x!=null){return new fluxstyle::Number(0,self.x.value());}
-        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.value());}
-        if(axis==3 && self.s!=null){return new fluxstyle::Number(0,self.s.value());}
-        if(axis==4 && self.r!=null){return new fluxstyle::Number(0,self.r.value());}
-        if(axis==5 && self.o!=null){return new fluxstyle::Number(0,self.o.value());}
+        if(axis==1 && self.c1!=null){return new fluxstyle::Number(0,self.c1.value());}if(axis==2 && self.c2!=null){return new fluxstyle::Number(0,self.c2.value());}if(axis==3 && self.c3!=null){return new fluxstyle::Number(0,self.c3.value());}if(axis==4 && self.c4!=null){return new fluxstyle::Number(0,self.c4.value());}if(axis==5 && self.c5!=null){return new fluxstyle::Number(0,self.c5.value());}if(axis==6 && self.c6!=null){return new fluxstyle::Number(0,self.c6.value());}if(axis==7 && self.c7!=null){return new fluxstyle::Number(0,self.c7.value());}if(axis==8 && self.c8!=null){return new fluxstyle::Number(0,self.c8.value());}if(axis==9 && self.c9!=null){return new fluxstyle::Number(0,self.c9.value());}if(axis==10 && self.c10!=null){return new fluxstyle::Number(0,self.c10.value());}if(axis==11 && self.c11!=null){return new fluxstyle::Number(0,self.c11.value());}if(axis==12 && self.c12!=null){return new fluxstyle::Number(0,self.c12.value());}if(axis==13 && self.c13!=null){return new fluxstyle::Number(0,self.c13.value());}if(axis==14 && self.c14!=null){return new fluxstyle::Number(0,self.c14.value());}
         return new fluxstyle::Number(302,0);
     }
     fn speed(borrow self,axis:int):fluxstyle::Number{
         if(!self.active){return new fluxstyle::Number(403,0);}
-        if(axis==1 && self.x!=null){return new fluxstyle::Number(0,self.x.speed());}
-        if(axis==2 && self.y!=null){return new fluxstyle::Number(0,self.y.speed());}
-        if(axis==3 && self.s!=null){return new fluxstyle::Number(0,self.s.speed());}
-        if(axis==4 && self.r!=null){return new fluxstyle::Number(0,self.r.speed());}
-        if(axis==5 && self.o!=null){return new fluxstyle::Number(0,self.o.speed());}
+        if(axis==1 && self.c1!=null){return new fluxstyle::Number(0,self.c1.speed());}if(axis==2 && self.c2!=null){return new fluxstyle::Number(0,self.c2.speed());}if(axis==3 && self.c3!=null){return new fluxstyle::Number(0,self.c3.speed());}if(axis==4 && self.c4!=null){return new fluxstyle::Number(0,self.c4.speed());}if(axis==5 && self.c5!=null){return new fluxstyle::Number(0,self.c5.speed());}if(axis==6 && self.c6!=null){return new fluxstyle::Number(0,self.c6.speed());}if(axis==7 && self.c7!=null){return new fluxstyle::Number(0,self.c7.speed());}if(axis==8 && self.c8!=null){return new fluxstyle::Number(0,self.c8.speed());}if(axis==9 && self.c9!=null){return new fluxstyle::Number(0,self.c9.speed());}if(axis==10 && self.c10!=null){return new fluxstyle::Number(0,self.c10.speed());}if(axis==11 && self.c11!=null){return new fluxstyle::Number(0,self.c11.speed());}if(axis==12 && self.c12!=null){return new fluxstyle::Number(0,self.c12.speed());}if(axis==13 && self.c13!=null){return new fluxstyle::Number(0,self.c13.speed());}if(axis==14 && self.c14!=null){return new fluxstyle::Number(0,self.c14.speed());}
         return new fluxstyle::Number(302,0);
     }
     fn asleep(borrow self):bool{
-        return self.active && (self.x==null || self.x.asleep()) && (self.y==null || self.y.asleep()) && (self.s==null || self.s.asleep()) &&
-            (self.r==null || self.r.asleep()) && (self.o==null || self.o.asleep());
+        return self.active && (self.c1==null || self.c1.asleep()) && (self.c2==null || self.c2.asleep()) && (self.c3==null || self.c3.asleep()) && (self.c4==null || self.c4.asleep()) && (self.c5==null || self.c5.asleep()) && (self.c6==null || self.c6.asleep()) && (self.c7==null || self.c7.asleep()) && (self.c8==null || self.c8.asleep()) && (self.c9==null || self.c9.asleep()) && (self.c10==null || self.c10.asleep()) && (self.c11==null || self.c11.asleep()) && (self.c12==null || self.c12.asleep()) && (self.c13==null || self.c13.asleep()) && (self.c14==null || self.c14.asleep());
     }
     /// Whether another timer sample can advance dynamics. Protected/hidden and
     /// paused states keep no scheduling debt and do not request busy redraws.
     fn moving(borrow self):bool{return self.active && !self.tab_paused && !self.node_hidden && !self.protected && !self.asleep();}
     fn close(borrow mut self):void{
-        self.active=false;self.remainder=0;own x:Channel=move(self.x);own y:Channel=move(self.y);
-        own s:Channel=move(self.s);own r:Channel=move(self.r);own o:Channel=move(self.o);
+        self.active=false;self.remainder=0;
+        own c1:Channel=move(self.c1);own c2:Channel=move(self.c2);own c3:Channel=move(self.c3);own c4:Channel=move(self.c4);own c5:Channel=move(self.c5);own c6:Channel=move(self.c6);own c7:Channel=move(self.c7);own c8:Channel=move(self.c8);own c9:Channel=move(self.c9);own c10:Channel=move(self.c10);own c11:Channel=move(self.c11);own c12:Channel=move(self.c12);own c13:Channel=move(self.c13);own c14:Channel=move(self.c14);
     }
     private fn live(borrow self,borrow document:documents::Document):bool{
         return self.active && document.is_open() && document.nodes().contains(self.bound);
@@ -237,14 +225,10 @@ public final class Motion{
         if(!self.live(document)){self.close();return 403;}
         val node:doctree::NodeId=style.node();
         if(node.instance!=self.bound.instance || node.slot!=self.bound.slot || node.generation!=self.bound.generation || style.version()<=self.revision){return 403;}
-        for(let axis:int=1;axis<=5;axis++){if((self.mask&(1<<(axis-1)))==0){continue;}
+        for(let axis:int=1;axis<=AXES;axis++){if((self.mask&(1<<(axis-1)))==0){continue;}
             if(!style.has(style_property(axis))){return 302;}if(!fluxstyle::in_range(style.value(style_property(axis)))){return 401;}}
         let status:int=0;
-        if(self.x!=null){val c:int=self.x.retarget(style.value(14));if(c!=0){status=c;}}
-        if(self.y!=null){val c:int=self.y.retarget(style.value(15));if(c!=0){status=c;}}
-        if(self.s!=null){val c:int=self.s.retarget(style.value(27));if(c!=0){status=c;}}
-        if(self.r!=null){val c:int=self.r.retarget(style.value(28));if(c!=0){status=c;}}
-        if(self.o!=null){val c:int=self.o.retarget(style.value(29));if(c!=0){status=c;}}
+        if(self.c1!=null){val c:int=self.c1.retarget(style.value(style_property(1)));if(c!=0){status=c;}}if(self.c2!=null){val c:int=self.c2.retarget(style.value(style_property(2)));if(c!=0){status=c;}}if(self.c3!=null){val c:int=self.c3.retarget(style.value(style_property(3)));if(c!=0){status=c;}}if(self.c4!=null){val c:int=self.c4.retarget(style.value(style_property(4)));if(c!=0){status=c;}}if(self.c5!=null){val c:int=self.c5.retarget(style.value(style_property(5)));if(c!=0){status=c;}}if(self.c6!=null){val c:int=self.c6.retarget(style.value(style_property(6)));if(c!=0){status=c;}}if(self.c7!=null){val c:int=self.c7.retarget(style.value(style_property(7)));if(c!=0){status=c;}}if(self.c8!=null){val c:int=self.c8.retarget(style.value(style_property(8)));if(c!=0){status=c;}}if(self.c9!=null){val c:int=self.c9.retarget(style.value(style_property(9)));if(c!=0){status=c;}}if(self.c10!=null){val c:int=self.c10.retarget(style.value(style_property(10)));if(c!=0){status=c;}}if(self.c11!=null){val c:int=self.c11.retarget(style.value(style_property(11)));if(c!=0){status=c;}}if(self.c12!=null){val c:int=self.c12.retarget(style.value(style_property(12)));if(c!=0){status=c;}}if(self.c13!=null){val c:int=self.c13.retarget(style.value(style_property(13)));if(c!=0){status=c;}}if(self.c14!=null){val c:int=self.c14.retarget(style.value(style_property(14)));if(c!=0){status=c;}}
         self.revision=style.version();self.code=status;return status;
     }
     fn advance(borrow mut self,borrow document:documents::Document,elapsed_ms:int,tab_visible:bool,node_visible:bool,protected:bool,reduced:bool):int{
@@ -427,7 +411,7 @@ public final class World{
 public final class Program{
     private own source:*byte;private own motions:*int;private own channels:*int;private own bindings:*int;private own presets:*int;
     private own worlds:*int;private own templates:*int;private let world_count:int;private let template_count:int;
-    private let preset_count:int;private let v2:bool;private let v3:bool;
+    private let preset_count:int;private let v2:bool;private let v3:bool;private let v4:bool;
     private let length:int;private let cursor:int;private let begin:int;private let end:int;private let token:int;
     private let value:int;private let unit:int;private let motion_count:int;private let channel_count:int;private let binding_count:int;
     private let code:int;private let first:int;private let last:int;private let work:int;private let active:bool;
@@ -439,6 +423,13 @@ public final class Program{
         if(b-a!=d-c){return false;}for(let i:int=0;i<b-a;i++){if(self.source[a+i]!=self.source[c+i]){return false;}}return true;
     }
     private fn word(borrow self,borrow value:slice<byte>):bool{return self.token==1 && self.eq(self.begin,self.end,value);}
+    /// 1-based position of the current word in a space-separated list, 0 when absent.
+    private fn word_index(borrow self,borrow names:slice<byte>):int{
+        if(self.token!=1){return 0;}let at:int=0;let index:int=1;
+        while(at<len(names)){let stop:int=at;while(stop<len(names) && names[stop]!=32){stop++;}
+            if(self.eq(self.begin,self.end,slice_of(names,at,stop-at))){return index;}at=stop+1;index++;}
+        return 0;
+    }
     private fn letter(borrow self,c:int):bool{return (c>=65 && c<=90) || (c>=97 && c<=122) || c==95;}
     private fn digit(borrow self,c:int):bool{return c>=48 && c<=57;}
     private fn next(borrow mut self):void{
@@ -479,6 +470,7 @@ public final class Program{
     private fn axis(borrow mut self):int{
         let axis:int=0;if(self.word(utf8("offsetX"))){axis=1;}if(self.word(utf8("offsetY"))){axis=2;}
         if(self.v2){if(self.word(utf8("scale"))){axis=3;}if(self.word(utf8("rotate"))){axis=4;}if(self.word(utf8("opacity"))){axis=5;}}
+        if(self.v4){val space:int=self.word_index(utf8("x y z rotateX rotateY rotateZ scaleX scaleY scaleZ"));if(space>0){axis=5+space;}}
         if(axis==0){self.fail(203,self.begin,self.end);return 0;}self.next();return axis;
     }
     /// Built-in presets (SSC 0.2): gentle 2Hz/1, snappy 6Hz/0.9, bouncy 4Hz/0.4, slow 1Hz/1. 0 when unknown.
@@ -644,8 +636,8 @@ public final class Program{
         self.next();
         // Optional header `ssc 0.2;` enables presets and the scale/rotate/opacity channels; `ssc 0.1;` is the default.
         if(self.word(utf8("ssc"))){self.next();
-            if(self.token!=2 || self.unit!=2 || (self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
-            else{self.v2=self.value!=6554;self.v3=self.value==19661;self.next();self.expect(59);}}
+            if(self.token!=2 || self.unit!=2 || (self.value!=26214 && self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
+            else{self.v2=self.value!=6554;self.v4=self.value==26214;self.v3=self.value==19661 || self.v4;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}
             else if(self.v2 && self.word(utf8("preset"))){self.preset();}else if(self.v3 && self.word(utf8("world"))){self.world_declaration();}else{self.fail(101,self.begin,self.end);}}
         if(self.code==0){self.resolve_channels();}
