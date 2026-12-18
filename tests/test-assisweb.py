@@ -82,14 +82,15 @@ fn main():int{
 '''
 
 class AssisWeb(backend.PageBackend):
-    def compile_web(self,code,flags=()):
-        source=self.source(code,'page.assis');out=self.temp/'page.asv3'
-        result=self.invoke('build',source,'--target','page-asv2','-o',out,*flags)
+    def compile_web(self,code,flags=(),name='page.assis'):
+        source=self.source(code,name);out=self.temp/'page.asv3'
+        target=() if name.endswith('.aw') else ('--target','page-asv2')
+        result=self.invoke('build',source,*target,'-o',out,*flags)
         self.assertEqual((result.returncode,result.stderr),(0,''),code)
         return out
 
-    def run_host(self,code,body,steps,expected,flags=()):
-        out=self.compile_web(code,flags)
+    def run_host(self,code,body,steps,expected,flags=(),name='page.assis'):
+        out=self.compile_web(code,flags,name)
         program=(HOST.replace('PATH',json.dumps(str(out))).replace('DOCUMENT',json.dumps(document(body)))
                  .replace('BODY',steps))
         file=self.source(program,'host.assis');binary=self.temp/'host'
@@ -112,11 +113,13 @@ class AssisWeb(backend.PageBackend):
         example=base.ROOT/'exemplos/pages'
         page=(example/'web-counter.htdl').read_text(encoding='utf-8')
         body=page[page.index('<div type="body">')+len('<div type="body">'):page.rindex('</div>',0,page.rindex('</div>'))]
-        self.run_host((example/'web-counter.assis').read_text(encoding='utf-8'),' '.join(body.split()),
-            'assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);'
-            'assert(click(p,utf8("reset"))==0);assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
-            'show(p,utf8("count"));show(p,utf8("summary"));show(p,utf8("status"));console(p);',
-            '1\nClicked 1 times\nCounter was reset.\n0 counter reset\n')
+        for name in ('web-counter.assis','web-counter.aw'):
+            with self.subTest(name=name):
+                self.run_host((example/name).read_text(encoding='utf-8'),' '.join(body.split()),
+                    'assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);'
+                    'assert(click(p,utf8("reset"))==0);assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
+                    'show(p,utf8("count"));show(p,utf8("summary"));show(p,utf8("status"));console(p);',
+                    '1\nClicked 1 times\nCounter was reset.\n0 counter reset\n',name='page'+name[11:])
 
     def test_option_result_and_question_mark_use_two_registers(self):
         code='''import "std/web.assis";
@@ -327,6 +330,64 @@ fn main() {
             with self.subTest(flags=flags):
                 self.run_host(code,'<div type="paragraph" id="x">x</div>',steps,expected,flags)
 
+    def test_assisweb_files_are_scripts_with_camel_case_api(self):
+        code='''const START = 0;
+const STEP = 1;
+state.setInt("count", START);
+net.get("/hello.txt", loaded);
+console.logNumber(-START - 7);
+
+function increment(event) {
+    state.setInt("count", state.getInt("count") + STEP);
+    document.requireById("count").setNumber(state.getInt("count"));
+    if (state.getInt("count") === 2) { console.log("two"); }
+    if (state.getInt("count") !== 2) { console.log("not two"); }
+}
+
+function double(n: int): int { return n * 2; }
+
+function loaded(e) {
+    const body = makeText();
+    e.bodyTo(body);
+    document.requireById("out").setTextFrom(body);
+    console.logNumber(double(e.status()));
+    match (document.findById("missing")) { Some(node) { node.setHidden(true); } None { console.log("none"); } }
+}
+'''
+        body=('<div type="paragraph" id="count">-</div><div type="paragraph" id="out">-</div>'
+              '<div type="button" id="add" on:click="increment">Add</div>')
+        steps=('assert(p.settle(1000));val r:int=p.pending_request();request(p,r);'
+            'assert(p.deliver_response(r,200,utf8("hi"))==0);assert(p.settle(1000));'
+            'assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
+            'print(p.failure());show(p,utf8("count"));show(p,utf8("out"));console(p);')
+        expected='1 0 /hello.txt \n0\n2\nhi\n0 -7\n0 400\n0 none\n0 not two\n0 two\n'
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,steps,expected,flags,name='app.aw')
+
+    def test_assisweb_files_keep_an_explicit_main_and_page_assis_names(self):
+        code='''import "std/web.assis";
+fn main() { state::set_int("count", 0); show_count(); }
+function increment(event: Event) { state.setInt("count", state.getInt("count") + 1); show_count(); }
+function reset(ev) { state::set_int("count", 0); show_count(); }
+fn show_count() { document.requireById("count").set_number(state.getInt("count")); }
+'''
+        self.run_host(code,BODY,
+            'assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(click(p,utf8("add"))==0);'
+            'assert(p.settle(1000));show(p,utf8("count"));assert(click(p,utf8("reset"))==0);assert(p.settle(1000));show(p,utf8("count"));',
+            '2\n0\n',name='app.aw')
+
+    def test_assisweb_files_explain_what_is_not_javascript(self):
+        for code,message in [
+                ('function add(a, b) { }\n','dê um tipo ao parâmetro a'),
+                ('var x = 1;\n','use let'),
+                ('state.setInt("x", 1);\nfn main() {}\n','já roda no carregamento')]:
+            with self.subTest(code=code):
+                source=self.source(code,'bad.aw')
+                result=self.invoke('build',source,'-o',self.temp/'bad.asv3')
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn(message,result.stdout+result.stderr)
+
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()
         self.assertEqual(data[:4],b'ASV3')
@@ -432,6 +493,14 @@ fn main() {
         request=b'ASC1'+struct.pack('<I',len(COUNTER.encode()))+b'\0\0\0\0'+COUNTER.encode()
         r=subprocess.run([str(base.COMPILER),'page-compile-worker'],input=request,capture_output=True,timeout=30)
         self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(r.stdout,struct.pack('<I',len(out))+out)
+        page='state.setInt("count", 0);\nfunction increment(event) { state.setInt("count", state.getInt("count") + 1); }\n'
+        out=self.compile_web(page,name='page.aw').read_bytes()
+        for flag,ok in ((1,True),(0,False),(2,False)):
+            with self.subTest(flag=flag):
+                request=b'ASC1'+struct.pack('<I',len(page.encode()))+bytes([0,flag,0,0])+page.encode()
+                r=subprocess.run([str(base.COMPILER),'page-compile-worker'],input=request,capture_output=True,timeout=30)
+                if ok:self.assertEqual(r.returncode,0,r.stderr);self.assertEqual(r.stdout,struct.pack('<I',len(out))+out)
+                else:self.assertNotEqual(r.returncode,0);self.assertEqual(r.stdout,b'')
 
     def test_value_struct_methods_in_native_programs(self):
         self.accepted('value struct Meters{let value:int;\n fn double(self):Meters{return new Meters(self.value*2);}\n'

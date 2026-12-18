@@ -86,7 +86,7 @@ static char *resolve_module(Token *where){
 }
 static char *read_module_text(const char *path,bool from_stdin){
     if(page_compile_worker||(target_page&&page_sdk_text(path))){
-        const char *input=page_compile_worker&&same(path,"page.assis")?page_stream_source:page_sdk_text(path);
+        const char *input=page_compile_worker&&(same(path,"page.assis")||same(path,"page.aw"))?page_stream_source:page_sdk_text(path);
         if(!input)fatal("page-compile-worker: módulo não embutido");
         size_t n=strlen(input);source_bytes+=n;
         if(source_bytes>65536)fatal("page-asv2: fonte e SDK excedem 64 KiB");
@@ -137,6 +137,7 @@ static void load_module(const char *path,Token *where,bool from_stdin,Vec *out,i
     SourceFile *file=mem(sizeof(*file));file->path=absolute;file->text=read_module_text(absolute,from_stdin);file->digest=last_source_digest;file->state=1;push(&source_files,file);
     Vec previous=tokens;SourceFile *previous_file=current_source;
     current_source=file;filename=file->path;source=file->text;tokens=(Vec){0};lex();Vec raw=tokens;tokens=previous;
+    if(assisweb_file(file->path))assisweb_rewrite(&raw);
     int braces=0;
     for(int i=0;i<raw.n-1;i++){
         Token *t=raw.v[i];
