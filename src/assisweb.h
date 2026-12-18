@@ -7,7 +7,7 @@
  *  - `function` = `fn`, `===`/`!==` = `==`/`!=`, top-level
  *    `const NAME = 5;` is a global constant (int or bool), other `const`
  *    are `val`;
- *  - `document.x`, `state.x`, `console.x`, `net.x`, `storage.x` = `ns::x`;
+ *  - `document.x`, `state.x`, `console.x`, `net.x`, `storage.x`, `timers.x` = `ns::x`;
  *  - camelCase API names (requireById, setText...) = the snake_case ones;
  *  - an untyped parameter named event/e/ev/evt is `Event`. */
 static bool assisweb_file(const char *path){size_t n=strlen(path);return n>3&&same(path+n-3,".aw");}
@@ -16,8 +16,8 @@ static bool aw_is(Token *t,int kind,const char *text){return t->kind==kind&&(!te
 static const char *const assisweb_api[]={
     "add_number","add_text","body_to","clear_click","find_by_id","get_bool","get_int","get_text","is_checked","is_disabled","is_hidden",
     "log_number","make_text","on_click","prevent_default","require_by_id","set_bool","set_disabled","set_hidden","set_int","set_number",
-    "set_text","set_text_from",NULL};
-static const char *const assisweb_namespaces[]={"document","state","console","net","storage",NULL};
+    "set_text","set_text_from","add_class","remove_class","toggle_class","has_class","get_state","set_state","remove_state","query_all",NULL};
+static const char *const assisweb_namespaces[]={"document","state","console","net","storage","timers",NULL};
 /* camelCase of an API name (requireById), or NULL. */
 static const char *assisweb_snake(const char *text){
     for(int i=0;assisweb_api[i];i++){

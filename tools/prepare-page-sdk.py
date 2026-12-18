@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ['page.assis', 'web.assis', 'web/document.assis', 'web/state.assis', 'web/console.assis', 'web/types.assis', 'web/text.assis', 'web/net.assis', 'web/storage.assis']
+FILES = ['page.assis', 'web.assis', 'web/document.assis', 'web/state.assis', 'web/console.assis', 'web/types.assis', 'web/text.assis', 'web/net.assis', 'web/storage.assis', 'web/timers.assis']
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--check', action='store_true')
 args = parser.parse_args()

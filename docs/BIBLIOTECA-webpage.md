@@ -21,6 +21,9 @@ Depende de `pagevm` e `htdl`.
 | `deliver_response(request, status, body)` | Enfileira `NetDone`: 0 ok, 1 fila cheia, 2 pedido desconhecido, já respondido ou cancelado. Status -1 = recusado pelas permissões. |
 | `storage_put(key, value)` | Carrega um valor salvo da origem (antes de rodar a página). |
 | `storage_slots`, `storage_flags`, `storage_key_*`, `storage_value_*`, `storage_clean()` | Leitura das mudanças: bit 1 mudou, bit 2 removido; `storage_clean` limpa depois de salvar. |
+| `class_count(n)`, `class_size(n, i)`, `class_byte(n, i, at)` | Classes atuais do nó, para os seletores do FluxStyle. |
+| `classes_changed(n)`, `node_state(n, chave)`, `node_state_changed(n)`, `clean_changes()` | O que a página mudou desde o último `clean_changes`. |
+| `advance(agora_ms)`, `timer_count()` | Passa o relógio e enfileira os `Timer` vencidos (devolve quantos). |
 
 O documento do chamador só é lido durante `load`; toda mudança fica nas
 tabelas da própria `Page`. Recarregar aumenta a geração e invalida nós antigos.

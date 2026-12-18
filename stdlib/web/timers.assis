@@ -1,0 +1,13 @@
+namespace timers;
+// Timer events. The browser passes the clock to the page host; a page in a
+// background tab may get it more slowly. At most 16 timers at a time.
+extern("assis_web_v1","assis_web_v1","timer_after") fn native_after(ms:int,handler:fn(Event):void):int;
+extern("assis_web_v1","assis_web_v1","timer_every") fn native_every(ms:int,handler:fn(Event):void):int;
+extern("assis_web_v1","assis_web_v1","timer_cancel") fn native_cancel(timer:int):int;
+
+/// Runs handler once, ms milliseconds from now. Returns the timer id
+/// (event.request() inside the handler).
+public fn after(ms:int,handler:fn(Event):void):int{unsafe{return native_after(ms,handler);}}
+/// Runs handler every ms milliseconds (at least 16) until cancel.
+public fn every(ms:int,handler:fn(Event):void):int{unsafe{return native_every(ms,handler);}}
+public fn cancel(timer:int):void{unsafe{native_cancel(timer);}}

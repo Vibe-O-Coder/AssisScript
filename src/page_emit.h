@@ -40,9 +40,9 @@ static bool page_exported(Function *f){
 /* These names describe VM imports, never a native dynamic-library allowance. */
 static const char *page_web_imports[]={"document_find_by_id","node_set_text","node_set_number","node_set_hidden","node_set_disabled",
     "node_is_hidden","node_is_disabled","node_is_checked","node_focus","node_kind","event_kind","event_target","event_prevent_default",
-    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id","text_new","text_append","text_append_number","text_append_text","text_length","text_clear","node_set_text_from","text_equals","node_set_click","node_clear_click","net_get","net_post","net_on_done","net_cancel","event_request","event_status","event_body_to","storage_set_text","storage_get_text","storage_set_int","storage_get_int","storage_remove"};
+    "state_get","state_set","state_remove","console_write","console_write_number","document_query_by_id","text_new","text_append","text_append_number","text_append_text","text_length","text_clear","node_set_text_from","text_equals","node_set_click","node_clear_click","net_get","net_post","net_on_done","net_cancel","event_request","event_status","event_body_to","storage_set_text","storage_get_text","storage_set_int","storage_get_int","storage_remove","node_add_class","node_remove_class","node_toggle_class","node_has_class","node_state_get","node_state_select","node_state_write","node_state_remove","document_query_all","list_length","list_at","timer_after","timer_every","timer_cancel"};
 /* Parameter shapes: i int/handle, b bool, t borrowed text, h handler (export index). */
-static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t","","it","ii","ii","i","i","ii","it","ih","i","t","ti","ih","i","i","i","ii","ti","ti","ti","t","t"};
+static const char *page_web_shapes[]={"t","it","ii","ib","ib","i","i","i","i","i","i","i","i","t","ti","t","it","ii","t","","it","ii","ii","i","i","ii","it","ih","i","t","ti","ih","i","i","i","ii","ti","ti","ti","t","t","it","it","it","it","it","it","ii","it","t","i","ii","ih","ih","i"};
 #define PAGE_WEB_FIRST 32
 static int page_web_count(void){return (int)(sizeof(page_web_imports)/sizeof(page_web_imports[0]));}
 static int page_import(Function *f){
@@ -119,8 +119,8 @@ static bool page_receiver(Function *f){return f->owner&&f->receiver_mode;}
 static void page_check_profile(void){
     for(int i=0;i<all_functions.n;i++)if(((Function*)all_functions.v[i])->foreign)page_import(all_functions.v[i]);
     /* Generic enums are allowed for AssisWeb: each instance (Option<Node>) is checked as its own class. */
-    if(source_bytes>65536||tokens.n>16384||source_files.n+source_aliases.n>16||all_functions.n>128||generic_functions.n||(generic_classes.n&&!page_web))
-        fatal("page-asv2: limite do perfil (64 KiB/16384 tokens/16 módulos/128 funções, sem generics)");
+    if(source_bytes>65536||tokens.n>16384||source_files.n+source_aliases.n>16||all_functions.n>(page_web?256:128)||generic_functions.n||(generic_classes.n&&!page_web))
+        fatal("page-asv2: limite do perfil (64 KiB/16384 tokens/16 módulos/128 funções, 256 com std/web; sem generics)");
     for(int i=0;i<classes.n;i++){Class *c=classes.v[i];if(c->type_params.n&&page_web)continue;if(!page_scalar_class(c)&&!page_pair_class(c))error(c->t,page_web?"page-asv2: só value struct com um campo int/bool, enum sem dados ou enum com um campo int/bool/Node por variante":"page-asv2: só value struct com um campo int/bool ou enum sem dados");}
     /* ASV3 frames have 32 registers; AssisWeb pages may use 24 of them for locals. */
     int max_locals=page_web?24:8;
