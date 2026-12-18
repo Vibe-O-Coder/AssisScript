@@ -96,6 +96,7 @@ public final class Session{
         if(self.phase==0){return 0;}
         if(self.phase==6){
             val polled:int=self.compilation.poll(now);if(polled<0){return self.candidate_failure(polled);}if(polled==0){return 0;}
+            if(self.compilation.format()!=2){return self.candidate_failure(-15);} // ASV3 runs on webpage::Page
             own compiled:pagecompiler::Task=move(self.compilation);own source:*byte=move(self.source);own path:*byte=move(self.compile_path);
             self.compilation=try_new pagecompiler::Task(utf8(""),utf8(""),false,0,0,0,0);
             self.source=try_alloc<byte>(0);self.compile_path=try_alloc<byte>(0);
