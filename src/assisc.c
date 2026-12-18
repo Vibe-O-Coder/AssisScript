@@ -152,6 +152,8 @@ static void protect_output(const char *path){
 
 #include "lexer.h"
 
+#include "assisweb.h"
+
 #include "modules.h"
 
 #include "frontend.h"
@@ -1009,7 +1011,7 @@ static void help(void){
          "  assis version                     mostra a versão\n"
          "  assis help                        mostra esta ajuda\n"
          "\nSem fonte, procura assis.assis no diretório atual.\n"
-         "build: --target windows-x64, linux-x64, macos-x64, linux-arm64, macos-arm64, page-asv2 (experimental).\n"
+         "build: --target windows-x64, linux-x64, macos-x64, linux-arm64, macos-arm64, page-asv2 (experimental; arquivos .aw usam page-asv2).\n"
          "Aliases: criar, compilar, executar, verificar.\n"
          "O compilador não chama Python, GCC, Clang, assembler ou linker.");
 }
@@ -1132,6 +1134,7 @@ static int compiler_main(int argc,char **argv){
         else if(argv[i][0]=='-')fatal("opção desconhecida: %s",argv[i]);
         else if(!input)input=argv[i];else fatal("informe apenas um arquivo fonte");
     }
+    if(input&&assisweb_file(input)&&!target_windows&&!target_macos&&!target_arm64)target_page=true;
     if(target_page&&(run||bundle_app||debug_symbols))fatal("page-asv2 exige build sem --app/--symbols; execute os bytes pelo host pagevm");
     if(run){
         if(target_arm64==!!HOST_RUN_X64)fatal("run/test exige a arquitetura nativa do host; use build para compilar para outra arquitetura");

@@ -73,8 +73,10 @@ compartilhados com `pageworker`, thread principal obrigatória. Herança mínima
 ambiente sem segredos e ausência de shell preservados. Close/kill/reap é
 síncrono; Windows pode aguardar até 5 s. Não é garantia de UI em tempo real.
 
-ASC1/1: pedido `ASC1`, u32 LE comprimento, u32 flags (0 otimizado, 1 referência),
-fonte. Uma resposta contém u32 LE comprimento seguido por ASV2 (24..131088 bytes).
+ASC1/1: pedido `ASC1`, u32 LE comprimento, u32 flags (byte 0: 0 otimizado,
+1 referência; byte 1: 0 AssisScript de página, 1 AssisWeb `.aw`), fonte. `Task.assisweb()`, antes do primeiro `poll`, marca o byte 1. Uma resposta contém u32 LE comprimento seguido por ASV2 ou ASV3 (24..131088 bytes);
+`Task.format()` diz qual (2 para `pagereader`/`pageworker`, 3 para `webpage::Page`).
+`pagereader` e `frameworker` recusam ASV3 com -15.
 Cabeçalho inválido, excesso, versão e instrução desconhecidas são recusados.
 Processo por compilação delimita a identidade; não há multiplexação ou pointer.
 Resposta parcial não publica bytes. O host valida novamente ao carregar a VM.

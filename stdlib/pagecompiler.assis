@@ -27,7 +27,12 @@ public final class Task{
         unsafe{self.failure=open_native(file,len(file),mib,cpu_seconds,token);}
         if(self.failure!=0){return;}self.token=token[0];self.deadline=now+timeout;self.clock=now;
     }
+    /// Compile the source as AssisWeb (.aw: script at the top, camelCase API)
+    /// instead of page AssisScript. Call before the first poll.
+    fn assisweb(borrow mut self):void{if(self.input!=null && self.sent==0){self.input[9]=byte(1);}}
     fn status(borrow self):int{if(self.complete){return 1;}return self.failure;}
+    /// 2 for ASV2 (pagereader/pageworker), 3 for ASV3 (webpage::Page); 0 before ready.
+    fn format(borrow self):int{if(!self.complete){return 0;}return int(self.output[7])-48;}
     fn is_open(borrow self):bool{return self.token>0;}
     fn ready(borrow self):bool{return self.complete;}
     fn code(borrow self):borrow(self) slice<byte>{assert(self.complete);return slice_of(self.output,4,self.expected-4);}
@@ -57,11 +62,14 @@ public final class Task{
         }
         if(self.received>=4 && self.expected==0){
             let size:int=0;for(let i:int=0;i<4;i++){size+=int(self.output[i])<<(8*i);}
-            if(size<24 || size>131088 || (size-16)%8!=0){return self.fail(-22);}self.expected=4+size;
+            if(size<24 || size>131088){return self.fail(-22);}self.expected=4+size;
         }
         if(self.expected>0 && self.received>self.expected){return self.fail(-22);}
         if(self.expected==0 || self.received<self.expected){return 0;}
-        if(self.sent!=len(self.input) || self.output[7]!=50){return self.fail(-22);}
+        // ASV2 (std/page) is a whole number of 8-byte instructions after its
+        // 16-byte header; ASV3 (std/web, .aw) adds a text segment and handler names.
+        val asv:int=int(self.output[7]);
+        if(self.sent!=len(self.input) || (asv!=50 && asv!=51) || (asv==50 && (self.expected-20)%8!=0)){return self.fail(-22);}
         own checked:pagevm::Instance=try_new pagevm::Instance(1,1,1,slice_of(self.output,4,self.expected-4),65536,1,1,0);
         if(checked==null || checked.status()==-4){return self.fail(-4);}if(checked.status()!=0){return self.fail(-22);}
         val observed:Usage=self.usage();self.stop();self.complete=true;self.failure=0;return 1;

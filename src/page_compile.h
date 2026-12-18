@@ -28,13 +28,13 @@ static int page_compile_stream(int argc,char **argv){
     page_compile_worker=true;target_page=true;target_windows=false;target_macos=false;target_arm64=false;
     json_diagnostics=true;
     unsigned char header[12];
-    if(fread(header,1,12,stdin)!=12||memcmp(header,"ASC1",4)||header[8]>1||header[9]||header[10]||header[11])fatal("page-compile-worker: protocolo inválido");
+    if(fread(header,1,12,stdin)!=12||memcmp(header,"ASC1",4)||header[8]>1||header[9]>1||header[10]||header[11])fatal("page-compile-worker: protocolo inválido");
     optimize=header[8]==0;
     uint32_t n=0;for(int i=0;i<4;i++)n|=(uint32_t)header[4+i]<<(8*i);
     if(!n||n>65536)fatal("page-compile-worker: limite de fonte");
     page_stream_source=mem((size_t)n+1);
     if(fread(page_stream_source,1,n,stdin)!=n||memchr(page_stream_source,0,n))fatal("page-compile-worker: fonte truncada/nula");
-    Vec expanded={0};load_module("page.assis",NULL,false,&expanded,0);tokens=expanded;
+    Vec expanded={0};load_module(header[9]?"page.aw":"page.assis",NULL,false,&expanded,0);tokens=expanded;
     scan_platforms();scan_namespaces();parse();bind_namespaces();check();check_ownership();check_safety();page_check_profile();
     prepare_ir();prepare_ranges();prepare_registers();prepare_backend_ir();discard_frontend_ast();page_write(NULL);
     return 0;

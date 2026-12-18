@@ -72,9 +72,9 @@ class PageCompiler(unittest.TestCase):
             if n<0:self.assertEqual(n,-5);return bytes(result)
             result.extend(chunk.raw[:n]);time.sleep(.001)
         self.fail('compiler did not terminate within supervision deadline')
-    def execute(self,body):
+    def execute(self,body,imports=''):
         source=self.temp/'host.assis';binary=self.temp/('host.exe' if os.name=='nt' else 'host')
-        source.write_text('import "std/pagecompiler.assis";import "std/pagereader.assis";'
+        source.write_text('import "std/pagecompiler.assis";import "std/pagereader.assis";'+imports+
             'safe fn cells(borrow s:slice<byte>):int{return len(s);}'
             'safe fn main():int{'+body+'return 0;}',encoding='utf-8')
         mode=['--no-opt'] if os.environ.get('ASSIS_WORKER_NO_OPT')=='1' else []
@@ -82,9 +82,10 @@ class PageCompiler(unittest.TestCase):
         self.assertEqual(r.returncode,0,r.stderr)
         r=subprocess.run([str(binary)],capture_output=True,text=True,env=self.env,timeout=20,cwd=ROOT)
         self.assertEqual((r.returncode,r.stdout,r.stderr),(0,'',''))
-    def task(self,source='safe fn main():int{return 42;}',name='t',path=None,timeout=3000):
+    def task(self,source='safe fn main():int{return 42;}',name='t',path=None,timeout=3000,assisweb=False):
         literal=worker.HOST.parser.literal
-        return ('own '+name+':pagecompiler::Task=try_new pagecompiler::Task('+literal(str(path or base.COMPILER))+','+literal(source)+',false,128,3,monotonic_ms(),'+str(timeout)+');assert('+name+'!=null && '+name+'.status()==0);')
+        return ('own '+name+':pagecompiler::Task=try_new pagecompiler::Task('+literal(str(path or base.COMPILER))+','+literal(source)+',false,128,3,monotonic_ms(),'+str(timeout)+');assert('+name+'!=null && '+name+'.status()==0);'
+            +(name+'.assisweb();' if assisweb else ''))
     def test_stream_matches_file_backend_in_both_modes_and_sdk_is_embedded(self):
         for source in ['safe fn main():int{return 42;}',
                 'safe fn f(n:int):int{if(n<=1){return 1;}return n*f(n-1);}safe fn main():int{return f(8);}',
@@ -150,6 +151,24 @@ class PageCompiler(unittest.TestCase):
             'assert(s.prepare('+literal(str(self.worker))+','+literal(doc)+',t.code(),'+('true')+',300,200,16,cells,new pagereader::Limits(0,16,100000,1000,3000),new pagereader::Grants(true,false),monotonic_ms())==0);'
             'for(let i:int=0;i<5000 && !s.ready();i++){assert(s.advance(monotonic_ms())>=0);sleep_ms(1);}assert(s.ready() && s.commit());'
             'for(let i:int=0;i<5000 && s.result().state!=42;i++){assert(s.advance(monotonic_ms())>=0);sleep_ms(1);}assert(s.result().state==42);s.close();t.close();assert(!t.ready());')
+    def test_task_compiles_assisweb_pages_for_webpage_and_readers_refuse_them(self):
+        literal=worker.HOST.parser.literal
+        doc='<div type="document" version="0.1" lang="en"><div type="head"><div type="title">T</div></div><div type="body"><div type="paragraph" id="count">0</div></div></div>'
+        aw='state.setInt("count", 41);\ndocument.requireById("count").setNumber(state.getInt("count") + 1);\n'
+        self.execute(self.task(aw,assisweb=True)+
+            'for(let i:int=0;i<5000 && !t.ready();i++){assert(t.poll(monotonic_ms())>=0);sleep_ms(1);}assert(t.ready() && t.format()==3);'
+            'own store:documents::Store=try_new documents::Store(32000000,250000,1000);assert(store!=null);'
+            'assert(htdl::load_catalog(store,1,'+literal(doc)+').code==0);'
+            'own p:webpage::Page=try_new webpage::Page(7,11);assert(p!=null);'
+            'assert(p.load(store.active_document(),t.code(),16,200000,2000)==0);assert(p.settle(1000));assert(p.state(utf8("count"))==41);'
+            'assert(p.text_size(p.find(utf8("count")))==2);'+
+            self.task('import "std/page.assis";safe fn main():int{return 0;}',name='a')+
+            'for(let i:int=0;i<5000 && !a.ready();i++){assert(a.poll(monotonic_ms())>=0);sleep_ms(1);}assert(a.format()==2);'
+            'own s:pagereader::Session=try_new pagereader::Session(32000000,250000,7,11,19);assert(s!=null && s.is_open());'
+            'assert(s.prepare_source('+literal(str(base.COMPILER))+','+literal(str(self.worker))+','+literal(worker.DOC.decode())+','+literal('import "std/web.assis";fn main(){}')+
+            ',false,128,3,true,300,200,16,cells,new pagereader::Limits(0,16,100000,1000,3000),new pagereader::Grants(true,false),monotonic_ms())==0);'
+            'let status:int=0;for(let i:int=0;i<5000 && status==0;i++){status=s.advance(monotonic_ms());sleep_ms(1);}assert(status== -15);s.close();',
+            imports='import "std/webpage.assis";')
     def test_deadline_cancel_drop_and_failed_source_keep_neighbor_live(self):
         self.execute(self.task(name='a')+self.task(name='b')+
             'assert(a.poll(monotonic_ms()+3000)== -20 && !a.is_open());a.close();assert(a.status()== -9);'

@@ -1,20 +1,20 @@
 # std/web — AssisWeb API v1 para scripts de página
 
-Biblioteca opcional para páginas do AssisBrowser. Compile com
-`--target page-asv2`; a saída é ASV3 ([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)).
-O compilador usa sempre a cópia embutida do SDK. Nomes em inglês, snake_case.
+Biblioteca para páginas do AssisBrowser. Há dois jeitos de escrever uma
+página, e os dois geram o mesmo ASV3 ([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)):
+
+- **AssisWeb (`.aw`)**, o jeito recomendado: um script parecido com JS,
+  sem `fn main` e com a API em camelCase.
+- **AssisScript de página (`.assis`)**: `import "std/web.assis"`, `fn main`
+  e nomes snake_case. Continua aceito.
 
 ```assis
-import "std/web.assis";
+// contador.aw — o código no topo roda quando a página carrega.
+state.setInt("count", 0);
 
-fn main() {
-    state::set_int("count", 0);
-    document::require_by_id("count").set_number(0);
-}
-
-fn increment(event: Event) {
-    state::set_int("count", state::get_int("count") + 1);
-    document::require_by_id("count").set_number(state::get_int("count"));
+function increment(event) {
+    state.setInt("count", state.getInt("count") + 1);
+    document.requireById("count").setNumber(state.getInt("count"));
 }
 ```
 
@@ -22,8 +22,36 @@ fn increment(event: Event) {
 <div type="button" on:click="increment">Add one</div>
 ```
 
-Exemplo completo: [web-counter.assis](../exemplos/pages/web-counter.assis) e
+`assis build contador.aw -o contador.asv3` já compila para página (o
+`--target page-asv2` é implícito). Exemplos completos:
+[web-counter.aw](../exemplos/pages/web-counter.aw),
+[web-counter.assis](../exemplos/pages/web-counter.assis) e
 [web-counter.htdl](../exemplos/pages/web-counter.htdl).
+
+## AssisWeb (`.aw`)
+
+O compilador traduz o `.aw` para AssisScript de página antes de analisar,
+então tipos, limites e falhas são os mesmos. O que muda:
+
+| AssisWeb | Equivale a |
+|---|---|
+| código no topo do arquivo | corpo de `fn main` (evento Load); ter os dois é erro |
+| `function f(a: int): int` | `fn f(a: int): int` |
+| `function h(event)` (também `e`, `ev`, `evt`) | `fn h(event: Event)`; outros parâmetros pedem tipo |
+| `const x = ...` dentro de funções e no topo | `val x = ...` |
+| `const LIMIT = 5;` ou `= true;` no topo | constante global `int` ou `bool`, vista pelas funções |
+| `===`, `!==` | `==`, `!=` |
+| `document.requireById(id)`, `state.getInt(k)`, `console.log(t)`, `net.get(...)`, `storage.setInt(...)` | `document::require_by_id(id)`... |
+| métodos em camelCase: `setText`, `setTextFrom`, `onClick`, `bodyTo`, `preventDefault`, `makeText`, `addNumber`... | os nomes snake_case abaixo |
+| `import "std/web.assis"` | implícito |
+
+`var` não existe (use `let` ou `const`). Valores que precisam durar entre
+eventos ficam em `state`, como no resto da API: um `let` no topo é local do
+carregamento. Ficam de fora, como no `.assis`: closures com captura,
+objetos, arrays, `this`, `async` e `try`.
+
+As tabelas abaixo usam os nomes snake_case; no `.aw` cada um vale também
+em camelCase (`require_by_id` → `requireById`).
 
 ## Handlers
 
