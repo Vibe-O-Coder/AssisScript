@@ -16,7 +16,14 @@ Depende de `pagevm` e `htdl`.
 | `state(key)` | Valor de estado para o FluxStyle. |
 | `console_count`, `console_level`, `console_size`, `console_byte` | Console da aba. |
 | `failure()`, `focused()`, `default_prevented()`, `close()` | Falha de contrato, foco e encerramento. |
+| `pending_request()` | Próximo pedido de rede feito pela página (id), ou -1. Cada pedido sai uma vez. |
+| `request_method`, `request_url_size/byte`, `request_body_size/byte` | Método (0 GET, 1 POST), URL e corpo do pedido. |
+| `deliver_response(request, status, body)` | Enfileira `NetDone`: 0 ok, 1 fila cheia, 2 pedido desconhecido, já respondido ou cancelado. Status -1 = recusado pelas permissões. |
+| `storage_put(key, value)` | Carrega um valor salvo da origem (antes de rodar a página). |
+| `storage_slots`, `storage_flags`, `storage_key_*`, `storage_value_*`, `storage_clean()` | Leitura das mudanças: bit 1 mudou, bit 2 removido; `storage_clean` limpa depois de salvar. |
 
 O documento do chamador só é lido durante `load`; toda mudança fica nas
 tabelas da própria `Page`. Recarregar aumenta a geração e invalida nós antigos.
+A `Page` não abre conexões nem arquivos: quem busca a resposta e grava o
+armazenamento é o navegador, depois de checar as permissões da origem.
 O teste de referência é `tests/test-assisweb.py`.
