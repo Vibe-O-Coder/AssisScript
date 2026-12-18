@@ -27,6 +27,9 @@ public final class Task{
         unsafe{self.failure=open_native(file,len(file),mib,cpu_seconds,token);}
         if(self.failure!=0){return;}self.token=token[0];self.deadline=now+timeout;self.clock=now;
     }
+    /// Compile the source as AssisWeb (.aw: script at the top, camelCase API)
+    /// instead of page AssisScript. Call before the first poll.
+    fn assisweb(borrow mut self):void{if(self.input!=null && self.sent==0){self.input[9]=byte(1);}}
     fn status(borrow self):int{if(self.complete){return 1;}return self.failure;}
     fn is_open(borrow self):bool{return self.token>0;}
     fn ready(borrow self):bool{return self.complete;}
