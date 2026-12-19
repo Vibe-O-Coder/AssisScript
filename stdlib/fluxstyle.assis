@@ -78,31 +78,36 @@ public final class Inputs{
 /// Caller-owned last valid author outputs for one live semantic node.
 public final class Style{
     private own data:*int;private let mask:int;private let revision:int;private let bound:doctree::NodeId;
-    fn init(borrow mut self):void{self.data=try_alloc<int>(38);}
+    fn init(borrow mut self):void{self.data=try_alloc<int>(50);}
     fn is_ready(borrow self):bool{return self.data!=null;}
     fn version(borrow self):int{return self.revision;}
     fn node(borrow self):doctree::NodeId{return self.bound;}
-    fn has(borrow self,property:int):bool{return property>=1 && property<=38 && (self.mask&(1<<(property-1)))!=0;}
+    fn has(borrow self,property:int):bool{return property>=1 && property<=50 && (self.mask&(1<<(property-1)))!=0;}
     fn value(borrow self,property:int):int{assert(self.has(property));return self.data[property-1];}
     /// Trusted host operation; copies all values before exposing the new version.
     fn commit(borrow mut self,node:doctree::NodeId,version:int,mask:int,borrow values:slice<int>):bool{
-        if(!self.is_ready() || version<=self.revision || (len(values)!=15 && len(values)!=26 && len(values)!=29 && len(values)!=38)){return false;}
+        if(!self.is_ready() || version<=self.revision || (len(values)!=15 && len(values)!=26 && len(values)!=29 && len(values)!=38 && len(values)!=50)){return false;}
         if(self.revision>0 && (self.bound.instance!=node.instance || self.bound.slot!=node.slot || self.bound.generation!=node.generation)){return false;}
-        for(let i:int=0;i<38;i++){self.data[i]=0;if(i<len(values)){self.data[i]=values[i];}}
-        if(len(values)==15){mask&=32767;}if(len(values)==26){mask&=67108863;}if(len(values)==29){mask&=536870911;}
+        for(let i:int=0;i<50;i++){self.data[i]=0;if(i<len(values)){self.data[i]=values[i];}}
+        if(len(values)==15){mask&=32767;}if(len(values)==26){mask&=67108863;}if(len(values)==29){mask&=536870911;}if(len(values)==38){mask&=274877906943;}
         self.bound=node;self.mask=mask;self.revision=version;return true;
     }
 }
 
 /// Closed, bounded parser/type graph/evaluator. No effects or final geometry inputs.
+const OVERRIDES:int=256;const OVERRIDE_BYTES:int=544;
+
 public final class Program{
     private own source:*byte;private own nodes:*int;private own marks:*int;private own values:*int;
     private own definitions:*int;private own flows:*int;private own bindings:*int;private own outputs:*int;private own pending:*int;
-    private own simples:*int;private let simple_count:int;private let v2:bool;private let v3:bool;private let v4:bool;private let v5:bool;
+    private own simples:*int;private let simple_count:int;private let v2:bool;private let v3:bool;private let v4:bool;private let v5:bool;private let v6:bool;
     private let length:int;private let cursor:int;private let token:int;private let begin:int;private let end:int;
     private let literal:int;private let literal_type:int;private let count:int;private let definition_count:int;
     private let flow_count:int;private let binding_count:int;private let output_count:int;private let current_flow:int;
     private let code:int;private let first:int;private let last:int;private let work:int;private let active:bool;
+    // Classes given by the page script (host), in place of the class attribute: up to
+    // 256 nodes, each a space-separated list of up to 544 bytes. Allocated on first use.
+    private own override_ids:*int;private own override_names:*byte;private own override_sizes:*int;private let override_count:int;
 
     private fn fail(borrow mut self,code:int,start:int,end:int):void{
         if(self.code==0){self.code=code;self.first=start;self.last=end;}
@@ -334,7 +339,8 @@ public final class Program{
         self.expect(59);val index:int=self.make(3,source,0,0,value,type,start,self.begin);
         self.nodes[index*16+13]=key_start;self.nodes[index*16+14]=key_end;self.nodes[index*16+15]=scope;self.define(index,start,end);
     }
-    /// Output properties 1..15 are FS 0.1; 16..26 need FS 0.2; 27..29 (target.scale/rotate/opacity) need FS 0.3; 30..38 (target.x/y/z, rotateX/Y/Z, scaleX/Y/Z) need FS 0.5.
+    /// Output properties 1..15 are FS 0.1; 16..26 need FS 0.2; 27..29 (target.scale/rotate/opacity) need FS 0.3; 30..38 (target.x/y/z, rotateX/Y/Z, scaleX/Y/Z) need FS 0.5;
+    /// 39..50 (material.*, light.*, camera.*, scene.background) need FS 0.6.
     private fn property(borrow self,a:int,b:int,c:int,d:int):int{
         let result:int=0;
         if(self.eq(a,b,utf8("layout"))){
@@ -354,6 +360,12 @@ public final class Program{
             if(self.eq(c,d,utf8("scale"))){result=27;}if(self.eq(c,d,utf8("rotate"))){result=28;}if(self.eq(c,d,utf8("opacity"))){result=29;}
             // FS 0.5: 3D transforms of scene nodes (scene units, degrees, multipliers).
             val space:int=self.word_index(utf8("x y z rotateX rotateY rotateZ scaleX scaleY scaleZ"),c,d);if(space>0){result=29+space;}}
+        // FS 0.6: appearance of scene nodes (material of a model, light, camera, scene background).
+        if(self.eq(a,b,utf8("material"))){val m:int=self.word_index(utf8("color emissive roughness"),c,d);if(m>0){result=38+m;}}
+        if(self.eq(a,b,utf8("light"))){val l:int=self.word_index(utf8("color intensity range angle"),c,d);if(l>0){result=41+l;}}
+        if(self.eq(a,b,utf8("camera"))){val k:int=self.word_index(utf8("fov near far active"),c,d);if(k>0){result=45+k;}}
+        if(self.eq(a,b,utf8("scene")) && self.eq(c,d,utf8("background"))){result=50;}
+        if(result>38 && !self.v6){return 0;}
         if(result>29 && !self.v5){return 0;}
         if(result>15 && !self.v2){return 0;}if(result>26 && !self.v3){return 0;}return result;
     }
@@ -376,7 +388,7 @@ public final class Program{
     }
     private fn property_type(borrow self,property:int):int{
         if(property==4){return 9;}if(property==5 || property==13 || property==25){return 7;}if(property==6){return 8;}
-        if(property==7 || property==8 || property==23){return 6;}if(property==10 || property==12 || property==21 || property==24 || property>=27){return 2;}
+        if(property==7 || property==8 || property==23 || property==39 || property==40 || property==42 || property==50){return 6;}if(property==49){return 1;}if(property==10 || property==12 || property==21 || property==24 || property>=27){return 2;}
         if(property==26){return 1;}return 3;
     }
     /// Flow record (6 ints): name span, base name span (-1 without extends), resolved base index, reserved.
@@ -659,8 +671,8 @@ public final class Program{
         self.next();
         // Optional header `fluxstyle 0.2;`/`0.3;`/`0.4;`/`0.5;` enables the extensions; `fluxstyle 0.1;` is the default.
         if(self.word(utf8("fluxstyle"))){self.next();
-            if(self.token!=2 || self.literal_type!=2 || (self.literal!=32768 && self.literal!=26214 && self.literal!=19661 && self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
-            else{self.v2=self.literal!=6554;self.v5=self.literal==32768;self.v4=self.literal==26214 || self.v5;self.v3=self.literal==19661 || self.v4;self.next();self.expect(59);}}
+            if(self.token!=2 || self.literal_type!=2 || (self.literal!=39322 && self.literal!=32768 && self.literal!=26214 && self.literal!=19661 && self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
+            else{self.v2=self.literal!=6554;self.v6=self.literal==39322;self.v5=self.literal==32768 || self.v6;self.v4=self.literal==26214 || self.v5;self.v3=self.literal==19661 || self.v4;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){
             if(self.word(utf8("flow"))){self.flow_declaration();}
             else if(self.word(utf8("bind"))){self.binding();}
@@ -707,6 +719,32 @@ public final class Program{
         if(self.nodes[p]!=3){return -1;}val source:int=self.nodes[p+1];
         if(source==5 || source==6 || source==12){return -1;}return source;
     }
+    /// `state(key, default)` input at `index`: 1 page scope, 2 `scope: node`, 0 not a state input.
+    /// The host may supply its value in Inputs like any other input (bool, or int as Q16).
+    fn input_state_scope(borrow self,index:int):int{
+        if(!self.active || index<0 || index>=self.count){return 0;}val p:int=index*16;
+        if(self.nodes[p]!=3 || self.nodes[p+1]!=12){return 0;}return 1+self.nodes[p+15];
+    }
+    /// The key of a state input (empty if `index` is not one).
+    fn input_state_key(borrow self,index:int):borrow(self) slice<byte>{
+        if(self.input_state_scope(index)==0){return slice_of(self.source,0,0);}val p:int=index*16;
+        return slice_of(self.source,self.nodes[p+13],self.nodes[p+14]-self.nodes[p+13]);
+    }
+    /// Classes of `node` as the page script left them (space-separated names), used by
+    /// `.class` selectors in place of the class attribute until clear_class_overrides.
+    /// false when the table (256 nodes, 544 bytes each) is full or memory is short.
+    fn override_classes(borrow mut self,node:doctree::NodeId,borrow names:slice<byte>):bool{
+        if(!self.active || len(names)>OVERRIDE_BYTES){return false;}
+        if(self.override_ids==null){
+            self.override_ids=try_alloc<int>(OVERRIDES*3);self.override_names=try_alloc<byte>(OVERRIDES*OVERRIDE_BYTES);self.override_sizes=try_alloc<int>(OVERRIDES);
+            if(self.override_ids==null || self.override_names==null || self.override_sizes==null){return false;}}
+        let o:int=self.override_of(node);
+        if(o<0){if(self.override_count>=OVERRIDES){return false;}o=self.override_count;self.override_count++;
+            self.override_ids[o*3]=node.instance;self.override_ids[o*3+1]=node.slot;self.override_ids[o*3+2]=node.generation;}
+        for(let i:int=0;i<len(names);i++){self.override_names[o*OVERRIDE_BYTES+i]=names[i];}self.override_sizes[o]=len(names);
+        return true;
+    }
+    fn clear_class_overrides(borrow mut self):void{self.override_count=0;}
     /// FS type of the input at `index` (1 bool, 2 int, 3 length, ...), or 0.
     fn input_type(borrow self,index:int):int{
         if(!self.active || index<0 || index>=self.count){return 0;}val p:int=index*16;
@@ -731,7 +769,23 @@ public final class Program{
         if(self.nodes[p+5]==2 && value%65536!=0){return new Number(201,0);}return new Number(0,value);
     }
     private fn tick(borrow mut self):bool{self.work++;if(self.work>1000000){self.fail(401,0,0);return false;}return true;}
+    private fn override_of(borrow self,node:doctree::NodeId):int{
+        for(let i:int=0;i<self.override_count;i++){
+            if(self.override_ids[i*3]==node.instance && self.override_ids[i*3+1]==node.slot && self.override_ids[i*3+2]==node.generation){return i;}}
+        return -1;
+    }
     private fn has_class(borrow mut self,borrow tree:doctree::Tree,node:doctree::NodeId,start:int,end:int):bool{
+        val o:int=self.override_of(node);
+        if(o>=0){
+            val base:int=o*OVERRIDE_BYTES;val size:int=self.override_sizes[o];let at:int=0;
+            while(at<size){let stop:int=at;while(stop<size && self.override_names[base+stop]!=32){stop++;}
+                if(!self.tick()){return false;}
+                if(stop-at==end-start){let same:bool=true;
+                    for(let i:int=0;i<end-start;i++){if(self.override_names[base+at+i]!=self.source[start+i]){same=false;break;}}
+                    if(same){return true;}}
+                at=stop+1;}
+            return false;
+        }
         val attribute:doctree::NodeId=htdl::attribute(tree,node,6);if(doctree::absent(attribute)){return false;}
         let at:int=0;while(at<htdl::value_size(tree,attribute)){
             let stop:int=at;while(stop<htdl::value_size(tree,attribute) && htdl::value_byte(tree,attribute,stop)!=32){
@@ -883,6 +937,12 @@ public final class Program{
                     if((property==28 || (property>=33 && property<=35)) && (value< -3600*65536 || value>3600*65536)){self.fail(404,start,end);}
                     if(property>=30 && property<=32 && (value< -30000*65536 || value>30000*65536)){self.fail(404,start,end);}
                     if(property>=36 && property<=38 && (value<0 || value>16*65536)){self.fail(404,start,end);}
+                    if(property==41 && (value<0 || value>65536)){self.fail(404,start,end);}
+                    if(property==43 && (value<0 || value>16*65536)){self.fail(404,start,end);}
+                    if(property==44 && (value<0 || value>30000*65536)){self.fail(404,start,end);}
+                    if(property==45 && (value<65536 || value>179*65536)){self.fail(404,start,end);}
+                    if(property==46 && (value<10*65536 || value>170*65536)){self.fail(404,start,end);}
+                    if((property==47 || property==48) && (value<=0 || value>30000*65536)){self.fail(404,start,end);}
                     if((property==11 || property==24) && value<=0){self.fail(404,start,end);}
                     if(property==21 && value<0){self.fail(404,start,end);}
                     if(property==12 && (value<100*65536 || value>900*65536 || value%65536!=0)){self.fail(404,start,end);}
@@ -892,7 +952,7 @@ public final class Program{
                 chain|=produced;flow=self.base(flow);
             }
         }
-        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,38))){self.fail(204,0,0);}
+        if(self.code==0 && !output.commit(node,version,mask,slice_of(self.pending,0,50))){self.fail(204,0,0);}
         return self.diagnostic();
     }
 }
