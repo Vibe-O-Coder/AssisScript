@@ -406,12 +406,236 @@ public final class World{
     }
 }
 
+/// SSC 0.5: a physical world inside an HTDL 0.7 scene (3D, Q16 scene units, y up). Bodies are scene models: spheres
+/// and axis-aligned boxes (the model's rotation does not change its collider); planes are fixed slabs under their
+/// surface. Record (20 ints): node (3), position x/y/z, half sizes x/y/z, shape (1 box, 2 sphere, 3 plane),
+/// velocity x/y/z, restitution, friction, flags (1 draggable, 2 held, 4 protected, 8 fixed), 4 spare.
+const S_REST:int=19661;          // 0.3 unit/s: slower hits do not bounce
+const S_CALM:int=2621;           // 0.04 unit/s: below this a body counts as still
+const S_SPEED:int=6553600;       // 100 units/s
+const S_FAR:int=1966080000;      // 30000 units
+const S_SLAB:int=32768;          // half thickness of a plane collider
+pure fn s_speed(v:int):int{if(v>S_SPEED){return S_SPEED;}if(v< -S_SPEED){return -S_SPEED;}return v;}
+pure fn s_far(v:int):int{if(v>S_FAR){return S_FAR;}if(v< -S_FAR){return -S_FAR;}return v;}
+pure fn s_min(a:int,b:int):int{if(a<b){return a;}return b;}
+pure fn s_max(a:int,b:int):int{if(a>b){return a;}return b;}
+/// Integer square root (floor) of n >= 0.
+public pure fn s_root(n:int):int{
+    if(n<=0){return 0;}let x:int=n;let y:int=(x+1)/2;
+    while(y<x){x=y;y=(x+n/x)/2;}return x;
+}
+/// Length of a Q16 vector, reduced first so the squares fit in 64 bits.
+public pure fn s_length(x:int,y:int,z:int):int{
+    let a:int=x;let b:int=y;let c:int=z;let k:int=0;
+    while(a>1073741824 || a< -1073741824 || b>1073741824 || b< -1073741824 || c>1073741824 || c< -1073741824){a=a/2;b=b/2;c=c/2;k++;}
+    return s_root(a*a+b*b+c*c)<<k;
+}
+public final class Space{
+    private own data:*int;private let count:int;private let gx:int;private let gy:int;private let gz:int;
+    private let bx:int;private let by:int;private let bz:int;private let floor:int;
+    private let remainder:int;private let calm:int;private let sleeping:bool;private let grabbed:int;
+    private let px:int;private let py:int;private let pz:int;private let hx:int;private let hy:int;private let hz:int;
+    private let reduced:bool;private let tab_paused:bool;private let code:int;private let active:bool;private let touched:bool;
+    private let solo:int;
+    fn init(borrow mut self,gx:int,gy:int,gz:int,bx:int,by:int,bz:int,floor:int):void{
+        if(bx<=0 || by<=0 || bz<=0 || bx>S_FAR || by>S_FAR || bz>S_FAR || floor< -by || floor>=by ||
+           gx< -65536000 || gx>65536000 || gy< -65536000 || gy>65536000 || gz< -65536000 || gz>65536000){self.code=403;return;}
+        self.data=try_alloc<int>(64*20);if(self.data==null){self.code=403;return;}
+        self.gx=gx;self.gy=gy;self.gz=gz;self.bx=bx;self.by=by;self.bz=bz;self.floor=floor;self.grabbed= -1;self.solo= -1;self.active=true;
+    }
+    fn is_open(borrow self):bool{return self.active;}
+    fn status(borrow self):int{return self.code;}
+    fn bodies(borrow self):int{return self.count;}
+    fn asleep(borrow self):bool{return self.active && self.sleeping;}
+    fn moving(borrow self):bool{return self.active && !self.tab_paused && !self.reduced && (!self.sleeping || self.grabbed>=0);}
+    fn close(borrow mut self):void{self.active=false;self.count=0;self.grabbed= -1;own data:*int=move(self.data);}
+    private fn find(borrow self,node:doctree::NodeId):int{
+        for(let i:int=0;i<self.count;i++){val p:int=i*20;
+            if(self.data[p]==node.instance && self.data[p+1]==node.slot && self.data[p+2]==node.generation){return i;}}
+        return -1;
+    }
+    /// Held, protected or fixed: an immovable obstacle for the others.
+    private fn fixed(borrow self,i:int):bool{if(self.solo>=0){return i!=self.solo;}return (self.data[i*20+15]&14)!=0;}
+    private fn wake(borrow mut self):void{self.sleeping=false;self.calm=0;}
+    /// Adds a body. 301 duplicate, 401 bad size or value, 403 quota.
+    fn add(borrow mut self,node:doctree::NodeId,x:int,y:int,z:int,hx:int,hy:int,hz:int,shape:int,restitution:int,friction:int,draggable:bool,fixed:bool):int{
+        if(!self.active){return 403;}if(self.find(node)>=0){return 301;}if(self.count==64){return 403;}
+        if(shape<1 || shape>3 || hx<0 || hy<0 || hz<0 || hx>S_FAR || hy>S_FAR || hz>S_FAR || (shape!=3 && (hx==0 || hy==0 || hz==0))){return 401;}
+        if(x< -S_FAR || x>S_FAR || y< -S_FAR || y>S_FAR || z< -S_FAR || z>S_FAR){return 401;}
+        if(restitution<0 || restitution>65536 || friction<0 || friction>131072){return 401;}
+        val p:int=self.count*20;self.data[p]=node.instance;self.data[p+1]=node.slot;self.data[p+2]=node.generation;
+        self.data[p+3]=x;self.data[p+4]=y;self.data[p+5]=z;
+        // A sphere collides with its largest radius on every axis.
+        if(shape==2){val r:int=s_max(hx,s_max(hy,hz));self.data[p+6]=r;self.data[p+7]=r;self.data[p+8]=r;}
+        else{self.data[p+6]=hx;self.data[p+7]=hy;self.data[p+8]=hz;}
+        self.data[p+9]=shape;for(let k:int=10;k<20;k++){self.data[p+k]=0;}self.data[p+13]=restitution;self.data[p+14]=friction;
+        if(draggable){self.data[p+15]|=1;}if(fixed || shape==3){self.data[p+15]|=8;}self.count++;self.wake();return 0;
+    }
+    /// Presentation position of a body (axis 1 x, 2 y, 3 z; Q16 scene units); 302 when the node is no body.
+    fn position(borrow self,node:doctree::NodeId,axis:int):fluxstyle::Number{
+        if(!self.active){return new fluxstyle::Number(403,0);}val i:int=self.find(node);
+        if(i<0 || axis<1 || axis>3){return new fluxstyle::Number(302,0);}return new fluxstyle::Number(0,self.data[i*20+2+axis]);
+    }
+    fn speed(borrow self,node:doctree::NodeId,axis:int):fluxstyle::Number{
+        if(!self.active){return new fluxstyle::Number(403,0);}val i:int=self.find(node);
+        if(i<0 || axis<1 || axis>3){return new fluxstyle::Number(302,0);}return new fluxstyle::Number(0,self.data[i*20+9+axis]);
+    }
+    /// Collider bounds on `axis` (0..2): low (side 0) or high (side 1) face. A plane is a slab under its surface.
+    private fn face(borrow self,i:int,axis:int,side:int):int{
+        val p:int=i*20;let c:int=self.data[p+3+axis];let h:int=self.data[p+6+axis];
+        if(self.data[p+9]==3 && axis==1){c-=S_SLAB;h=S_SLAB;}
+        if(side==0){return c-h;}return c+h;
+    }
+    /// Normal response against a wall on `axis`: restitution, resting cut-off and Coulomb friction on the other two.
+    private fn wall(borrow mut self,i:int,axis:int):void{
+        val p:int=i*20;val vn:int=self.data[p+10+axis];val speed:int=w_abs(vn);
+        let out:int= -w_mul(self.data[p+13],vn);if(speed<S_REST){out=0;}
+        val impulse:int=speed+w_mul(self.data[p+13],speed);self.data[p+10+axis]=out;
+        val drop:int=w_mul(self.data[p+14],impulse);
+        for(let k:int=0;k<3;k++){if(k==axis){continue;}let vt:int=self.data[p+10+k];
+            if(vt>0){vt-=drop;if(vt<0){vt=0;}}else if(vt<0){vt+=drop;if(vt>0){vt=0;}}self.data[p+10+k]=vt;}
+    }
+    private fn walls(borrow mut self,i:int):void{
+        val p:int=i*20;if((self.data[p+15]&8)!=0){return;}val held:bool=self.fixed(i);
+        for(let k:int=0;k<3;k++){
+            let low:int= -self.bx;let high:int=self.bx;if(k==1){low=self.floor;high=self.by;}if(k==2){low= -self.bz;high=self.bz;}
+            val a:int=self.data[p+3+k]-self.data[p+6+k];val b:int=self.data[p+3+k]+self.data[p+6+k];
+            if(a<low){self.data[p+3+k]+=low-a;if(!held && self.data[p+10+k]<0){self.wall(i,k);}}
+            else if(b>high){self.data[p+3+k]-=b-high;if(!held && self.data[p+10+k]>0){self.wall(i,k);}}
+        }
+    }
+    /// Contact between bodies i and j along the unit normal (nx,ny,nz) from i to j, with penetration `depth`.
+    private fn resolve(borrow mut self,i:int,j:int,nx:int,ny:int,nz:int,depth:int):void{
+        val a:int=i*20;val b:int=j*20;val fa:bool=self.fixed(i);val fb:bool=self.fixed(j);
+        let ma:int=32768;let mb:int=32768;if(fa){ma=0;mb=65536;}else if(fb){ma=65536;mb=0;}
+        self.data[a+3]-=w_mul(w_mul(nx,depth),ma);self.data[a+4]-=w_mul(w_mul(ny,depth),ma);self.data[a+5]-=w_mul(w_mul(nz,depth),ma);
+        self.data[b+3]+=w_mul(w_mul(nx,depth),mb);self.data[b+4]+=w_mul(w_mul(ny,depth),mb);self.data[b+5]+=w_mul(w_mul(nz,depth),mb);
+        val rx:int=self.data[b+10]-self.data[a+10];val ry:int=self.data[b+11]-self.data[a+11];val rz:int=self.data[b+12]-self.data[a+12];
+        val vn:int=w_mul(rx,nx)+w_mul(ry,ny)+w_mul(rz,nz);if(vn>=0){return;}
+        let e:int=s_min(self.data[a+13],self.data[b+13]);if(-vn<S_REST){e=0;}val mu:int=s_min(self.data[a+14],self.data[b+14]);
+        val impulse:int= -vn+w_mul(e,-vn);self.touched=true;
+        self.data[a+10]-=w_mul(w_mul(nx,impulse),ma);self.data[a+11]-=w_mul(w_mul(ny,impulse),ma);self.data[a+12]-=w_mul(w_mul(nz,impulse),ma);
+        self.data[b+10]+=w_mul(w_mul(nx,impulse),mb);self.data[b+11]+=w_mul(w_mul(ny,impulse),mb);self.data[b+12]+=w_mul(w_mul(nz,impulse),mb);
+        // Coulomb friction on the tangential relative velocity, bounded by mu times the normal impulse.
+        val tx:int=rx-w_mul(nx,vn);val ty:int=ry-w_mul(ny,vn);val tz:int=rz-w_mul(nz,vn);val slip:int=s_length(tx,ty,tz);
+        if(slip==0){return;}val change:int=s_min(w_mul(mu,impulse),slip);
+        val cx:int=tx*change/slip;val cy:int=ty*change/slip;val cz:int=tz*change/slip;
+        self.data[a+10]+=w_mul(cx,ma);self.data[a+11]+=w_mul(cy,ma);self.data[a+12]+=w_mul(cz,ma);
+        self.data[b+10]-=w_mul(cx,mb);self.data[b+11]-=w_mul(cy,mb);self.data[b+12]-=w_mul(cz,mb);
+    }
+    /// Box-box (and the fallback for a sphere centre inside a box): least penetration axis.
+    private fn boxes(borrow mut self,i:int,j:int):void{
+        let best:int= -1;let depth:int=0;let sign:int=1;
+        for(let k:int=0;k<3;k++){
+            val o:int=s_min(self.face(i,k,1),self.face(j,k,1))-s_max(self.face(i,k,0),self.face(j,k,0));if(o<=0){return;}
+            if(best<0 || o<depth){best=k;depth=o;sign=1;if(self.face(j,k,0)+self.face(j,k,1)<self.face(i,k,0)+self.face(i,k,1)){sign= -1;}}}
+        let nx:int=0;let ny:int=0;let nz:int=0;if(best==0){nx=sign*65536;}else if(best==1){ny=sign*65536;}else{nz=sign*65536;}
+        self.resolve(i,j,nx,ny,nz,depth);
+    }
+    private fn pair(borrow mut self,i:int,j:int):void{
+        if(self.fixed(i) && self.fixed(j)){return;}
+        val a:int=i*20;val b:int=j*20;val sa:bool=self.data[a+9]==2;val sb:bool=self.data[b+9]==2;
+        if(sa && sb){
+            val dx:int=self.data[b+3]-self.data[a+3];val dy:int=self.data[b+4]-self.data[a+4];val dz:int=self.data[b+5]-self.data[a+5];
+            val reach:int=self.data[a+6]+self.data[b+6];
+            if(w_abs(dx)>=reach || w_abs(dy)>=reach || w_abs(dz)>=reach){return;}
+            val d:int=s_length(dx,dy,dz);if(d>=reach){return;}
+            if(d==0){self.resolve(i,j,0,65536,0,reach);return;}
+            self.resolve(i,j,dx*65536/d,dy*65536/d,dz*65536/d,reach-d);return;
+        }
+        if(!sa && !sb){self.boxes(i,j);return;}
+        // Sphere against box: closest point of the box to the centre.
+        let s:int=i;let o:int=j;if(sb){s=j;o=i;}val q:int=s*20;
+        val r:int=self.data[q+6];
+        val qx:int=s_max(self.face(o,0,0),s_min(self.data[q+3],self.face(o,0,1)));
+        val qy:int=s_max(self.face(o,1,0),s_min(self.data[q+4],self.face(o,1,1)));
+        val qz:int=s_max(self.face(o,2,0),s_min(self.data[q+5],self.face(o,2,1)));
+        val dx:int=self.data[q+3]-qx;val dy:int=self.data[q+4]-qy;val dz:int=self.data[q+5]-qz;
+        if(w_abs(dx)>=r || w_abs(dy)>=r || w_abs(dz)>=r){return;}
+        val d:int=s_length(dx,dy,dz);if(d>=r){return;}
+        if(d==0){self.boxes(i,j);return;}
+        // Normal from the box to the sphere; flip it when the sphere is body i.
+        let nx:int=dx*65536/d;let ny:int=dy*65536/d;let nz:int=dz*65536/d;if(s==i){nx= -nx;ny= -ny;nz= -nz;}
+        self.resolve(i,j,nx,ny,nz,r-d);
+    }
+    private fn step(borrow mut self):void{
+        for(let i:int=0;i<self.count;i++){val p:int=i*20;
+            if((self.data[p+15]&2)!=0){
+                val tx:int=s_far(self.px-self.hx);val ty:int=s_far(self.py-self.hy);val tz:int=s_far(self.pz-self.hz);
+                self.data[p+10]=s_speed((tx-self.data[p+3])*120);self.data[p+11]=s_speed((ty-self.data[p+4])*120);self.data[p+12]=s_speed((tz-self.data[p+5])*120);
+                self.data[p+3]=tx;self.data[p+4]=ty;self.data[p+5]=tz;
+            }else if(self.fixed(i)){self.data[p+10]=0;self.data[p+11]=0;self.data[p+12]=0;}
+            else{self.data[p+10]=s_speed(self.data[p+10]+q28_div(self.gx,120));self.data[p+11]=s_speed(self.data[p+11]+q28_div(self.gy,120));
+                self.data[p+12]=s_speed(self.data[p+12]+q28_div(self.gz,120));
+                self.data[p+3]=s_far(self.data[p+3]+q28_div(self.data[p+10],120));self.data[p+4]=s_far(self.data[p+4]+q28_div(self.data[p+11],120));
+                self.data[p+5]=s_far(self.data[p+5]+q28_div(self.data[p+12],120));}
+        }
+        for(let pass:int=0;pass<8;pass++){self.touched=false;
+            for(let i:int=0;i<self.count;i++){for(let j:int=i+1;j<self.count;j++){self.pair(i,j);}}
+            for(let i:int=0;i<self.count;i++){self.walls(i);}
+            if(!self.touched){break;}
+        }
+        let still:bool=self.grabbed<0;
+        for(let i:int=0;i<self.count && still;i++){val p:int=i*20;
+            if(!self.fixed(i) && (w_abs(self.data[p+10])>=S_CALM || w_abs(self.data[p+11])>=S_CALM || w_abs(self.data[p+12])>=S_CALM)){still=false;}}
+        if(still){self.calm++;}else{self.calm=0;}
+        if(self.calm>=30){self.sleeping=true;for(let i:int=0;i<self.count;i++){self.data[i*20+10]=0;self.data[i*20+11]=0;self.data[i*20+12]=0;}}
+    }
+    /// Runs the world to rest at once (at most 1200 steps): a page opens with its scene already settled.
+    fn settle(borrow mut self):int{
+        if(!self.active){return 403;}let steps:int=0;
+        while(!self.sleeping && steps<1200){self.step();steps++;}self.remainder=0;return steps;
+    }
+    fn advance(borrow mut self,elapsed_ms:int,tab_visible:bool,reduced:bool):int{
+        if(!self.active){return 403;}if(elapsed_ms<0 || elapsed_ms>60000){self.remainder=0;return 401;}
+        self.reduced=reduced;
+        if(!tab_visible){self.tab_paused=true;self.remainder=0;return 0;}
+        if(self.tab_paused){self.tab_paused=false;self.remainder=0;return 0;}
+        if(reduced){self.remainder=0;for(let i:int=0;i<self.count;i++){self.data[i*20+10]=0;self.data[i*20+11]=0;self.data[i*20+12]=0;}return 0;}
+        if(self.sleeping && self.grabbed<0){self.remainder=0;return 0;}
+        val total:int=self.remainder+elapsed_ms*120;let due:int=total/1000;self.remainder=total%1000;if(due>8){due=8;}
+        for(let i:int=0;i<due;i++){self.step();}return 0;
+    }
+    /// Pointer as a point of the scene (Q16 units), e.g. where the pointer ray meets a drag plane.
+    /// 302 not a body, 204 not draggable, fixed or already holding.
+    fn grab(borrow mut self,node:doctree::NodeId,x:int,y:int,z:int):int{
+        if(!self.active){return 403;}val i:int=self.find(node);if(i<0){return 302;}
+        val p:int=i*20;if((self.data[p+15]&1)==0 || (self.data[p+15]&12)!=0 || self.grabbed>=0){return 204;}
+        self.grabbed=i;self.data[p+15]|=2;self.hx=x-self.data[p+3];self.hy=y-self.data[p+4];self.hz=z-self.data[p+5];
+        self.px=x;self.py=y;self.pz=z;self.wake();return 0;
+    }
+    fn drag(borrow mut self,x:int,y:int,z:int):int{
+        if(!self.active){return 403;}if(self.grabbed<0){return 204;}
+        if(x< -S_FAR || x>S_FAR || y< -S_FAR || y>S_FAR || z< -S_FAR || z>S_FAR){return 401;}
+        self.px=x;self.py=y;self.pz=z;self.wake();
+        if(self.reduced){val p:int=self.grabbed*20;self.data[p+3]=s_far(x-self.hx);self.data[p+4]=s_far(y-self.hy);self.data[p+5]=s_far(z-self.hz);
+            self.data[p+15]&=~2;self.separate(self.grabbed);self.data[p+15]|=2;}
+        return 0;
+    }
+    /// Reduced motion: the held body jumps to the pointer, then is pushed out of the walls and of the other bodies,
+    /// which do not move (no collision response, no velocity).
+    private fn separate(borrow mut self,i:int):void{
+        self.solo=i;
+        for(let pass:int=0;pass<4;pass++){for(let j:int=0;j<self.count;j++){if(j!=i){self.pair(i,j);}}self.walls(i);}
+        self.solo= -1;val p:int=i*20;self.data[p+10]=0;self.data[p+11]=0;self.data[p+12]=0;
+    }
+    fn release(borrow mut self):int{
+        if(!self.active){return 403;}if(self.grabbed<0){return 204;}val p:int=self.grabbed*20;
+        self.data[p+15]&=~2;if(self.reduced){self.data[p+10]=0;self.data[p+11]=0;self.data[p+12]=0;}self.grabbed= -1;self.wake();return 0;
+    }
+    fn protect(borrow mut self,node:doctree::NodeId,on:bool):int{
+        if(!self.active){return 403;}val i:int=self.find(node);if(i<0){return 302;}val p:int=i*20;
+        if(on){if(self.grabbed==i){self.data[p+15]&=~2;self.grabbed= -1;}self.data[p+15]|=4;self.data[p+10]=0;self.data[p+11]=0;self.data[p+12]=0;}
+        else{self.data[p+15]&=~4;}self.wake();return 0;
+    }
+}
+
 /// SSC grammar and static/binding checks. SSC 0.1 uses the finite 42-matrix profile;
 /// `ssc 0.2;` adds presets, scale/rotate/opacity channels and the integer generator.
 public final class Program{
     private own source:*byte;private own motions:*int;private own channels:*int;private own bindings:*int;private own presets:*int;
     private own worlds:*int;private own templates:*int;private let world_count:int;private let template_count:int;
-    private let preset_count:int;private let v2:bool;private let v3:bool;private let v4:bool;
+    private let preset_count:int;private let v2:bool;private let v3:bool;private let v4:bool;private let v5:bool;
     private let length:int;private let cursor:int;private let begin:int;private let end:int;private let token:int;
     private let value:int;private let unit:int;private let motion_count:int;private let channel_count:int;private let binding_count:int;
     private let code:int;private let first:int;private let last:int;private let work:int;private let active:bool;
@@ -549,7 +773,7 @@ public final class Program{
         if(self.motion_count==32 || end-start>128){self.fail(403,start,end);return;}
         if(self.reserved(start,end)){self.fail(205,start,end);return;}
         for(let i:int=0;i<self.motion_count;i++){if(self.same(start,end,self.motions[i*2],self.motions[i*2+1])){self.fail(205,start,end);return;}}
-        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*4],self.worlds[i*4+1])){self.fail(205,start,end);return;}}
+        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*12],self.worlds[i*12+1])){self.fail(205,start,end);return;}}
         val index:int=self.motion_count;self.motion_count++;self.motions[index*2]=start;self.motions[index*2+1]=end;self.expect(123);
         while(self.code==0 && self.token!=125 && self.token!=0){if(!self.word(utf8("spring"))){self.fail(101,self.begin,self.end);return;}self.channel(index);}self.expect(125);
     }
@@ -559,6 +783,13 @@ public final class Program{
         if(self.token!=2 || self.unit!=3){self.fail(204,self.begin,self.end);return 0;}
         let value:int=self.value;if(negative){value= -value;}
         if(value< -655360000 || value>655360000){self.fail(202,self.begin,self.end);return 0;}self.next();return value;
+    }
+    /// Signed plain number in lo..hi (Q16), for scene worlds (SSC 0.5).
+    private fn signed(borrow mut self,lo:int,hi:int):int{
+        let negative:bool=false;if(self.token==45){negative=true;self.next();}
+        if(self.token!=2 || self.unit!=2){self.fail(204,self.begin,self.end);return 0;}
+        let value:int=self.value;if(negative){value= -value;}
+        if(value<lo || value>hi){self.fail(202,self.begin,self.end);return 0;}self.next();return value;
     }
     /// Plain number literal in lo..hi (Q16).
     private fn number(borrow mut self,lo:int,hi:int):int{
@@ -575,38 +806,61 @@ public final class Program{
             self.cursor++;while(self.cursor<self.length && (self.letter(int(self.source[self.cursor])) || self.digit(int(self.source[self.cursor])) || self.source[self.cursor]==45)){self.cursor++;}
             val end:int=self.cursor;if(end-start>128 || self.template_count==64){self.fail(403,start,end);return;}
             val p:int=self.template_count*8;self.templates[p]=world;self.templates[p+1]=kind;self.templates[p+2]=start;self.templates[p+3]=end;
-            self.templates[p+4]=0;self.templates[p+5]=26214;self.templates[p+6]=0;self.template_count++;
+            self.templates[p+4]=0;self.templates[p+5]=26214;self.templates[p+6]=0;self.templates[p+7]=0;self.template_count++;
             self.next();if(self.token!=44){break;}
         }
-        self.expect(123);let seen:int=0;let restitution:int=0;let friction:int=26214;let draggable:int=0;
+        self.expect(123);let seen:int=0;let restitution:int=0;let friction:int=26214;let draggable:int=0;let fixed:int=0;
         while(self.code==0 && self.token!=125 && self.token!=0){
             let kind:int=0;if(self.word(utf8("restitution"))){kind=1;}if(self.word(utf8("friction"))){kind=2;}if(self.word(utf8("draggable"))){kind=3;}
+            // SSC 0.5: `fixed: true;` makes an immovable obstacle (a table, a wall) in a scene world.
+            if(self.v5 && self.word(utf8("fixed")) && self.worlds[world*12+4]==3){kind=4;}
             if(kind==0 || (seen&(1<<kind))!=0){self.fail(201,self.begin,self.end);return;}seen|=1<<kind;self.next();self.expect(58);
             if(kind==1){restitution=self.number(0,65536);}else if(kind==2){friction=self.number(0,131072);}
-            else{if(self.word(utf8("true"))){draggable=1;}else if(!self.word(utf8("false"))){self.fail(204,self.begin,self.end);return;}self.next();}
+            else{let flag:int=0;if(self.word(utf8("true"))){flag=1;}else if(!self.word(utf8("false"))){self.fail(204,self.begin,self.end);return;}self.next();
+                if(kind==3){draggable=flag;}else{fixed=flag;}}
             self.expect(59);
         }
         self.expect(125);
-        for(let i:int=first;i<self.template_count;i++){self.templates[i*8+4]=restitution;self.templates[i*8+5]=friction;self.templates[i*8+6]=draggable;}
+        for(let i:int=first;i<self.template_count;i++){self.templates[i*8+4]=restitution;self.templates[i*8+5]=friction;self.templates[i*8+6]=draggable;self.templates[i*8+7]=fixed;}
     }
-    /// World records (4 ints): name span, gravity x, gravity y. `world W { gravity: 0px, 600px; bounds: contain; body ... }`
+    /// World records (12 ints): name span, gravity x, gravity y, dimensions (2 page, 3 scene), gravity z,
+    /// half sizes x/y/z of the bounds box and the floor height (scene worlds, Q16 scene units).
+    /// `world W { gravity: 0px, 600px; bounds: contain; body ... }`; SSC 0.5 adds
+    /// `world W { space: scene; gravity: 0, -9.8, 0; bounds: 4, 4, 4; floor: -0.5; body ... }`.
     private fn world_declaration(borrow mut self):void{
         self.next();val start:int=self.begin;val end:int=self.end;self.expect(1);if(self.code!=0){return;}
         if(self.world_count==8 || end-start>128){self.fail(403,start,end);return;}
         if(self.reserved(start,end)){self.fail(205,start,end);return;}
-        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*4],self.worlds[i*4+1])){self.fail(205,start,end);return;}}
+        for(let i:int=0;i<self.world_count;i++){if(self.same(start,end,self.worlds[i*12],self.worlds[i*12+1])){self.fail(205,start,end);return;}}
         for(let i:int=0;i<self.motion_count;i++){if(self.same(start,end,self.motions[i*2],self.motions[i*2+1])){self.fail(205,start,end);return;}}
-        val w:int=self.world_count;self.world_count++;val p:int=w*4;self.worlds[p]=start;self.worlds[p+1]=end;self.worlds[p+2]=0;self.worlds[p+3]=0;
+        val w:int=self.world_count;self.world_count++;val p:int=w*12;self.worlds[p]=start;self.worlds[p+1]=end;
+        for(let k:int=2;k<12;k++){self.worlds[p+k]=0;}self.worlds[p+4]=2;
+        self.worlds[p+6]=524288;self.worlds[p+7]=524288;self.worlds[p+8]=524288;self.worlds[p+9]= -524288;
         self.expect(123);let seen:int=0;
         while(self.code==0 && self.token!=125 && self.token!=0){
-            if(self.word(utf8("gravity"))){if((seen&1)!=0){self.fail(201,self.begin,self.end);return;}seen|=1;self.next();self.expect(58);
-                val x:int=self.pixels();self.expect(44);val y:int=self.pixels();self.expect(59);self.worlds[p+2]=x;self.worlds[p+3]=y;}
+            val scene:bool=self.worlds[p+4]==3;
+            if(self.v5 && self.word(utf8("space"))){
+                // Must come first: it decides how the other fields read.
+                if(seen!=0){self.fail(201,self.begin,self.end);return;}seen|=8;self.next();self.expect(58);
+                if(self.word(utf8("scene"))){self.worlds[p+4]=3;}else if(!self.word(utf8("page"))){self.fail(204,self.begin,self.end);return;}
+                self.next();self.expect(59);}
+            else if(self.word(utf8("gravity"))){if((seen&1)!=0){self.fail(201,self.begin,self.end);return;}seen|=1;self.next();self.expect(58);
+                if(scene){val x:int=self.signed(-65536000,65536000);self.expect(44);val y:int=self.signed(-65536000,65536000);self.expect(44);
+                    val z:int=self.signed(-65536000,65536000);self.expect(59);self.worlds[p+2]=x;self.worlds[p+3]=y;self.worlds[p+5]=z;}
+                else{val x:int=self.pixels();self.expect(44);val y:int=self.pixels();self.expect(59);self.worlds[p+2]=x;self.worlds[p+3]=y;}}
             else if(self.word(utf8("bounds"))){if((seen&2)!=0){self.fail(201,self.begin,self.end);return;}seen|=2;self.next();self.expect(58);
-                self.expect_word(utf8("contain"));self.expect(59);}
+                if(scene){val x:int=self.signed(6554,1966080000);self.expect(44);val y:int=self.signed(6554,1966080000);self.expect(44);
+                    val z:int=self.signed(6554,1966080000);self.expect(59);self.worlds[p+6]=x;self.worlds[p+7]=y;self.worlds[p+8]=z;
+                    if((seen&4)==0){self.worlds[p+9]= -y;}}
+                else{self.expect_word(utf8("contain"));self.expect(59);}}
+            else if(scene && self.word(utf8("floor"))){if((seen&4)!=0){self.fail(201,self.begin,self.end);return;}seen|=4;self.next();self.expect(58);
+                val f:int=self.signed(-1966080000,1966080000);self.worlds[p+9]=f;self.expect(59);}
             else if(self.word(utf8("body"))){self.body_declaration(w);}
             else{self.fail(201,self.begin,self.end);return;}
         }
         self.expect(125);
+        // The floor is a plane inside the box: below the bottom wall it would never be reached.
+        if(self.code==0 && self.worlds[p+4]==3 && (self.worlds[p+9]< -self.worlds[p+7] || self.worlds[p+9]>=self.worlds[p+7])){self.fail(202,start,end);}
     }
     /// `bind .a to M;` and, in SSC 0.2, lists such as `bind .a, #b to M;`. One record per selector.
     private fn binding(borrow mut self):void{
@@ -630,20 +884,20 @@ public final class Program{
         val bad:int=unicode::error(input);if(bad>=0){self.fail(101,bad,bad+1);return;}
         for(let i:int=0;i<len(input);i++){if(input[i]<32 && !htdl::space(int(input[i]))){self.fail(101,i,i+1);return;}}
         self.motions=try_alloc<int>(64);self.channels=try_alloc<int>(64*8);self.bindings=try_alloc<int>(128*6);self.presets=try_alloc<int>(32*4);
-        self.worlds=try_alloc<int>(8*4);self.templates=try_alloc<int>(64*8);
+        self.worlds=try_alloc<int>(8*12);self.templates=try_alloc<int>(64*8);
         if(self.motions==null || self.channels==null || self.bindings==null || self.presets==null || self.worlds==null || self.templates==null){self.fail(403,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
         self.next();
         // Optional header `ssc 0.2;` enables presets and the scale/rotate/opacity channels; `ssc 0.1;` is the default.
         if(self.word(utf8("ssc"))){self.next();
-            if(self.token!=2 || self.unit!=2 || (self.value!=26214 && self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
-            else{self.v2=self.value!=6554;self.v4=self.value==26214;self.v3=self.value==19661 || self.v4;self.next();self.expect(59);}}
+            if(self.token!=2 || self.unit!=2 || (self.value!=32768 && self.value!=26214 && self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
+            else{self.v2=self.value!=6554;self.v5=self.value==32768;self.v4=self.value==26214 || self.v5;self.v3=self.value==19661 || self.v4;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}
             else if(self.v2 && self.word(utf8("preset"))){self.preset();}else if(self.v3 && self.word(utf8("world"))){self.world_declaration();}else{self.fail(101,self.begin,self.end);}}
         if(self.code==0){self.resolve_channels();}
         for(let i:int=0;i<self.binding_count && self.code==0;i++){val p:int=i*6;
             for(let j:int=0;j<self.motion_count;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.motions[j*2],self.motions[j*2+1])){self.bindings[p+5]=j;break;}}
-            for(let j:int=0;j<self.world_count && self.bindings[p+5]<0;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.worlds[j*4],self.worlds[j*4+1])){self.bindings[p+5]=1000+j;}}
+            for(let j:int=0;j<self.world_count && self.bindings[p+5]<0;j++){if(self.same(self.bindings[p+3],self.bindings[p+4],self.worlds[j*12],self.worlds[j*12+1])){self.bindings[p+5]=1000+j;}}
             if(self.bindings[p+5]<0){self.fail(205,self.bindings[p+3],self.bindings[p+4]);}}
         self.active=self.code==0;
     }
@@ -695,10 +949,29 @@ public final class Program{
             if(found>=0 && found!=w-1000){self.fail(301,self.bindings[i*6+1],self.bindings[i*6+2]);return -2;}found=w-1000;}
         return found;
     }
+    /// 2 for a page world (SSC 0.3), 3 for a scene world (SSC 0.5), 0 for no such world.
+    fn world_space(borrow self,index:int):int{if(!self.active || index<0 || index>=self.world_count){return 0;}return self.worlds[index*12+4];}
+    /// A new Space for scene world `index` (SSC 0.5).
+    fn space(borrow self,index:int):own Space{
+        if(!self.active || index<0 || index>=self.world_count || self.worlds[index*12+4]!=3){return try_new Space(0,0,0,0,0,0,0);}
+        val p:int=index*12;
+        return try_new Space(self.worlds[p+2],self.worlds[p+3],self.worlds[p+5],self.worlds[p+6],self.worlds[p+7],self.worlds[p+8],self.worlds[p+9]);
+    }
+    /// Adds a model of the scene to `space` when a `body` selector of world `index` matches it: position (Q16 scene
+    /// units, relative to the scene), half sizes and shape (1 box, 2 sphere, 3 plane = fixed slab under its surface).
+    /// 0 added, 1 not a body of this world, otherwise the Space.add code.
+    fn add_scene_body(borrow mut self,borrow mut space:Space,index:int,borrow document:documents::Document,node:doctree::NodeId,
+                      x:int,y:int,z:int,hx:int,hy:int,hz:int,shape:int):int{
+        if(!self.active || index<0 || index>=self.world_count || !document.is_open() || !document.nodes().contains(node)){return 403;}self.work=0;
+        for(let i:int=0;i<self.template_count;i++){val p:int=i*8;if(self.templates[p]!=index){continue;}
+            if(self.selects(document.nodes(),node,self.templates[p+1],self.templates[p+2],self.templates[p+3])){
+                return space.add(node,x,y,z,hx,hy,hz,shape,self.templates[p+4],self.templates[p+5],self.templates[p+6]==1,self.templates[p+7]==1);}}
+        return 1;
+    }
     /// A new World for world `index` with the region size (Q16 px) from layout.
     fn world(borrow self,index:int,width:int,height:int):own World{
-        if(!self.active || index<0 || index>=self.world_count){return try_new World(0,0,0,0);}
-        return try_new World(self.worlds[index*4+2],self.worlds[index*4+3],width,height);
+        if(!self.active || index<0 || index>=self.world_count || self.worlds[index*12+4]==3){return try_new World(0,0,0,0);}
+        return try_new World(self.worlds[index*12+2],self.worlds[index*12+3],width,height);
     }
     /// Adds `node` to `world` when a `body` selector of world `index` matches it. Box is relative to the region.
     /// 0 added, 1 not a body of this world, otherwise the World.add code.
