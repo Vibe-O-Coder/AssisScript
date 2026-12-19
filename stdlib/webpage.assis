@@ -8,6 +8,10 @@ import "std/htdl.assis";
 /// bounded tables: the caller's HTDL tree is only read during load. Not an OS
 /// sandbox; native page code is never executed.
 ///
+/// Nodes live in slots, so a Node handle stays valid when the page adds or
+/// removes nodes (fase 6b); the browser side always speaks in document
+/// positions (0 .. node_count()-1), like htdl::query order.
+///
 /// Event kinds follow web.assis EventKind: 0 Load, 1 Click, 10 NetDone, 11 Timer. Failures (see
 /// failure()) stop the page: 1 NotFound, 2 NodeGone, 3 WrongKind,
 /// 4 InvalidValue, 5 QuotaExceeded, 6 NotAllowed.
@@ -60,6 +64,12 @@ public final class Page{
     // Timers: state 0 free, 1 armed, 2 queued, 3 running. The browser passes the clock.
     private own tm_id:*int;private own tm_state:*int;private own tm_due:*int;private own tm_period:*int;private own tm_handler:*int;
     private let tm_last:int;private let clock:int;
+    // Structure (fase 6b): order[pos] is the slot at each document position.
+    // flags 32 = inside a component copy, 64 = component use (its root),
+    // 128 = removed, 256 = added by the page, not in the document yet.
+    private own order:*int;private own pos_of:*int;private own depth:*int;private let slot_total:int;private let id_used:int;
+    // Changes the browser applies to the document, in order (16): 1 append, 2 remove.
+    private own ch_kind:*int;private own ch_slot:*int;private own ch_parent:*int;private own ch_name:*byte;private own ch_name_size:*int;private let ch_total:int;
 
     fn init(borrow mut self,instance:int,origin:int):void{
         if(instance<=0 || origin<=0){return;}
@@ -88,6 +98,10 @@ public final class Page{
            self.ns_key_size==null || self.ns_value==null || self.list_nodes==null || self.list_size==null || self.tm_id==null || self.tm_state==null ||
            self.tm_due==null || self.tm_period==null || self.tm_handler==null){return;}
         for(let i:int=0;i<16;i++){self.tm_state[i]=0;}
+        self.order=try_alloc<int>(1024);self.pos_of=try_alloc<int>(1024);self.depth=try_alloc<int>(1024);
+        self.ch_kind=try_alloc<int>(16);self.ch_slot=try_alloc<int>(16);self.ch_parent=try_alloc<int>(16);self.ch_name=try_alloc<byte>(16*64);self.ch_name_size=try_alloc<int>(16);
+        if(self.order==null || self.pos_of==null || self.depth==null || self.ch_kind==null || self.ch_slot==null || self.ch_parent==null ||
+           self.ch_name==null || self.ch_name_size==null){return;}
         if(self.kinds==null || self.flags==null || self.handlers==null || self.id_at==null || self.id_size==null || self.ids==null ||
            self.text_starts==null || self.text_sizes==null || self.texts==null || self.spare==null || self.state_keys==null ||
            self.state_key_size==null || self.state_values==null || self.log_level==null || self.log_at==null ||
@@ -99,7 +113,7 @@ public final class Page{
     fn generation(borrow self):int{return self.generation_id;}
     fn failure(borrow self):int{return self.failure_code;}
     fn node_count(borrow self):int{return self.node_total;}
-    fn focused(borrow self):int{return self.focus_index;}
+    fn focused(borrow self):int{if(self.focus_index<0){return -1;}return self.pos_of[self.focus_index];}
     fn default_prevented(borrow self):bool{return self.prevented;}
 
     /// Loads an ASV3 program for a validated HTDL document. Copies a bounded
@@ -114,46 +128,21 @@ public final class Page{
         if(machine==null){return -4;}val status:int=machine.status();if(status!=0){return status;}
         if(machine.format()!=3){return -15;}
         own name:*byte=try_alloc<byte>(64);if(name==null){return -4;}
-        let count:int=0;let used:int=0;let at:doctree::NodeId=new doctree::NodeId();
-        self.class_total=0;self.ns_total=0;for(let i:int=0;i<1024*4;i++){self.node_classes[i]=0;}
+        let count:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        self.class_total=0;self.ns_total=0;self.id_used=0;for(let i:int=0;i<1024*4;i++){self.node_classes[i]=0;}
         while(true){
             at=htdl::query(document.nodes(),0,utf8(""),at);if(doctree::absent(at)){break;}
             if(count==1024){return -1;}
-            val kind:int=htdl::kind(document.nodes(),at);let bits:int=0;
-            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,7),utf8("true"))){bits+=1;}
-            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,8),utf8("true"))){bits+=2;}
-            if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,22),utf8("true"))){bits+=4;}
-            self.kinds[count]=kind;self.flags[count]=bits;self.handlers[count]= -1;self.text_sizes[count]= -1;
-            val id:doctree::NodeId=htdl::attribute(document.nodes(),at,5);self.id_at[count]=used;self.id_size[count]=0;
-            if(!doctree::absent(id)){
-                val size:int=htdl::value_size(document.nodes(),id);if(size<0 || size>65536-used){return -1;}
-                for(let i:int=0;i<size;i++){self.ids[used+i]=htdl::value_byte(document.nodes(),id,i);}
-                self.id_size[count]=size;used+=size;
-            }
-            val classes:doctree::NodeId=htdl::attribute(document.nodes(),at,6);
-            if(!doctree::absent(classes)){
-                val size:int=htdl::value_size(document.nodes(),classes);if(size<0){return -1;}
-                let i:int=0;
-                while(i<size){
-                    while(i<size && int(htdl::value_byte(document.nodes(),classes,i))==32){i++;}
-                    self.word_size=0;
-                    while(i<size && int(htdl::value_byte(document.nodes(),classes,i))!=32){
-                        if(self.word_size<64){self.word[self.word_size]=htdl::value_byte(document.nodes(),classes,i);}self.word_size++;i++;
-                    }
-                    if(self.word_size>0){val c:int=self.class_word(true);if(c>=0 && self.class_count(count)<16){self.node_classes[count*4+c/64]|=1<<(c%64);}}
-                }
-            }
-            val click:doctree::NodeId=htdl::attribute(document.nodes(),at,25);
-            if(!doctree::absent(click)){
-                val size:int=htdl::value_size(document.nodes(),click);if(size<1 || size>64){return -16;}
-                for(let i:int=0;i<size;i++){name[i]=htdl::value_byte(document.nodes(),click,i);}
-                val export:int=machine.find_export(slice_of(name,0,size));if(export<0){return -16;}
+            val r:int=self.project(document,at,count,false);if(r<0){return -1;}
+            if(r==1){
+                for(let i:int=0;i<self.word_size;i++){name[i]=self.word[i];}
+                val export:int=machine.find_export(slice_of(name,0,self.word_size));if(export<0){return -16;}
                 self.handlers[count]=export;
             }
-            count++;
+            self.order[count]=count;self.pos_of[count]=count;count++;
         }
         if(self.machine!=null){self.machine.close();}
-        self.machine=move(machine);self.node_total=count;self.generation_id=generation;
+        self.machine=move(machine);self.node_total=count;self.slot_total=count;self.ch_total=0;self.generation_id=generation;
         self.text_used=0;self.state_total=0;self.log_total=0;self.log_used=0;self.failure_code=0;self.focus_index= -1;
         self.first=0;self.queued=1;self.last_request=1;self.running=false;self.prevented=false;
         self.queue_request[0]=1;self.queue_kind[0]=0;self.queue_node[0]=0;
@@ -162,23 +151,74 @@ public final class Page{
         return 0;
     }
 
+    /// Copies the bounded projection of one element into a slot: kind,
+    /// hidden/disabled/checked, id, classes, depth and component marks.
+    /// merge keeps what the page already set on a node it added. 0 ok, 1 ok
+    /// and the on:click name is in word, -1 invalid.
+    private fn project(borrow mut self,borrow document:documents::Document,at:doctree::NodeId,slot:int,merge:bool):int{
+        val kind:int=htdl::kind(document.nodes(),at);let bits:int=0;
+        if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,7),utf8("true"))){bits+=1;}
+        if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,8),utf8("true"))){bits+=2;}
+        if(htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,22),utf8("true"))){bits+=4;}
+        if(!doctree::absent(htdl::attribute(document.nodes(),at,54))){bits+=64;}
+        let level:int=0;let up:doctree::NodeId=document.nodes().parent(at);
+        while(!doctree::absent(up)){
+            level++;if(!doctree::absent(htdl::attribute(document.nodes(),up,54))){bits|=32;}up=document.nodes().parent(up);
+        }
+        self.kinds[slot]=kind;self.depth[slot]=level;
+        if(merge){self.flags[slot]=bits|(self.flags[slot]&31);}
+        else{
+            self.flags[slot]=bits;self.handlers[slot]= -1;self.text_sizes[slot]= -1;
+            for(let w:int=0;w<4;w++){self.node_classes[slot*4+w]=0;}
+        }
+        val id:doctree::NodeId=htdl::attribute(document.nodes(),at,5);self.id_at[slot]=self.id_used;self.id_size[slot]=0;
+        if(!doctree::absent(id)){
+            val size:int=htdl::value_size(document.nodes(),id);if(size<0 || size>65536-self.id_used){return -1;}
+            for(let i:int=0;i<size;i++){self.ids[self.id_used+i]=htdl::value_byte(document.nodes(),id,i);}
+            self.id_size[slot]=size;self.id_used+=size;
+        }
+        val classes:doctree::NodeId=htdl::attribute(document.nodes(),at,6);
+        if(!doctree::absent(classes)){
+            val size:int=htdl::value_size(document.nodes(),classes);if(size<0){return -1;}
+            let i:int=0;
+            while(i<size){
+                while(i<size && int(htdl::value_byte(document.nodes(),classes,i))==32){i++;}
+                self.word_size=0;
+                while(i<size && int(htdl::value_byte(document.nodes(),classes,i))!=32){
+                    if(self.word_size<64){self.word[self.word_size]=htdl::value_byte(document.nodes(),classes,i);}self.word_size++;i++;
+                }
+                if(self.word_size>0){
+                    val c:int=self.class_word(true);self.failure_code=0;
+                    if(c>=0 && self.slot_class_count(slot)<16){self.node_classes[slot*4+c/64]|=1<<(c%64);}
+                }
+            }
+        }
+        val click:doctree::NodeId=htdl::attribute(document.nodes(),at,25);
+        if(doctree::absent(click) || (merge && self.handlers[slot]>=0)){return 0;}
+        val size:int=htdl::value_size(document.nodes(),click);if(size<1 || size>64){self.word_size=0;return 1;}
+        for(let i:int=0;i<size;i++){self.word[i]=htdl::value_byte(document.nodes(),click,i);}self.word_size=size;return 1;
+    }
+    /// Slot at a document position, or -1.
+    private fn slot_at(borrow self,index:int):int{if(index<0 || index>=self.node_total){return -1;}return self.order[index];}
+
     /// Index of the node with this id, or -1. For the browser and tests.
     fn find(borrow self,borrow id:slice<byte>):int{
-        for(let n:int=0;n<self.node_total;n++){
-            if(self.id_size[n]!=len(id)){continue;}let same:bool=true;
+        for(let pos:int=0;pos<self.node_total;pos++){
+            val n:int=self.order[pos];
+            if(self.id_size[n]!=len(id) || (self.flags[n]&128)!=0){continue;}let same:bool=true;
             for(let i:int=0;i<len(id);i++){if(self.ids[self.id_at[n]+i]!=id[i]){same=false;break;}}
-            if(same){return n;}
+            if(same){return pos;}
         }
         return -1;
     }
-    fn kind(borrow self,index:int):int{if(index<0 || index>=self.node_total){return 0;}return self.kinds[index];}
-    fn is_hidden(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&1)!=0;}
-    fn is_disabled(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&2)!=0;}
-    fn is_checked(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&4)!=0;}
+    fn kind(borrow self,index:int):int{val n:int=self.slot_at(index);if(n<0){return 0;}return self.kinds[n];}
+    fn is_hidden(borrow self,index:int):bool{val n:int=self.slot_at(index);return n>=0 && (self.flags[n]&1)!=0;}
+    fn is_disabled(borrow self,index:int):bool{val n:int=self.slot_at(index);return n>=0 && (self.flags[n]&2)!=0;}
+    fn is_checked(borrow self,index:int):bool{val n:int=self.slot_at(index);return n>=0 && (self.flags[n]&4)!=0;}
     /// Text set by the page: -1 if the page never replaced this node's text.
-    fn text_size(borrow self,index:int):int{if(index<0 || index>=self.node_total){return -1;}return self.text_sizes[index];}
+    fn text_size(borrow self,index:int):int{val n:int=self.slot_at(index);if(n<0){return -1;}return self.text_sizes[n];}
     fn text_byte(borrow self,index:int,at:int):byte{
-        assert(index>=0 && index<self.node_total && at>=0 && at<self.text_sizes[index]);return self.texts[self.text_starts[index]+at];
+        val n:int=self.slot_at(index);assert(n>=0 && at>=0 && at<self.text_sizes[n]);return self.texts[self.text_starts[n]+at];
     }
     fn state(borrow self,borrow key:slice<byte>):int{val slot:int=self.state_slot(key);if(slot<0){return 0;}return self.state_values[slot];}
     fn console_count(borrow self):int{return self.log_total;}
@@ -189,9 +229,10 @@ public final class Page{
     }
 
     // ---- classes and node state: the browser side ----
-    fn class_count(borrow self,index:int):int{
-        if(index<0 || index>=1024){return 0;}let total:int=0;
-        for(let w:int=0;w<4;w++){val bits:int=self.node_classes[index*4+w];for(let b:int=0;b<64;b++){if(((bits>>b)&1)!=0){total++;}}}
+    fn class_count(borrow self,index:int):int{val n:int=self.slot_at(index);if(n<0){return 0;}return self.slot_class_count(n);}
+    private fn slot_class_count(borrow self,n:int):int{
+        let total:int=0;
+        for(let w:int=0;w<4;w++){val bits:int=self.node_classes[n*4+w];for(let b:int=0;b<64;b++){if(((bits>>b)&1)!=0){total++;}}}
         return total;
     }
     private fn class_at(borrow self,index:int,nth:int):int{
@@ -201,18 +242,19 @@ public final class Page{
     }
     /// The nth class of a node (0 .. class_count-1), in the order classes were first seen.
     fn class_size(borrow self,index:int,nth:int):int{
-        if(index<0 || index>=self.node_total){return -1;}val c:int=self.class_at(index,nth);if(c<0){return -1;}return self.class_len[c];
+        val n:int=self.slot_at(index);if(n<0){return -1;}val c:int=self.class_at(n,nth);if(c<0){return -1;}return self.class_len[c];
     }
     fn class_byte(borrow self,index:int,nth:int,at:int):byte{
-        assert(index>=0 && index<self.node_total);val c:int=self.class_at(index,nth);assert(c>=0 && at>=0 && at<self.class_len[c]);
+        val n:int=self.slot_at(index);assert(n>=0);val c:int=self.class_at(n,nth);assert(c>=0 && at>=0 && at<self.class_len[c]);
         return self.class_names[c*32+at];
     }
-    fn classes_changed(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&8)!=0;}
-    fn node_state_changed(borrow self,index:int):bool{return index>=0 && index<self.node_total && (self.flags[index]&16)!=0;}
+    fn classes_changed(borrow self,index:int):bool{val n:int=self.slot_at(index);return n>=0 && (self.flags[n]&8)!=0;}
+    fn node_state_changed(borrow self,index:int):bool{val n:int=self.slot_at(index);return n>=0 && (self.flags[n]&16)!=0;}
     /// After the browser applied the changes (FluxStyle selectors and state).
-    fn clean_changes(borrow mut self):void{for(let n:int=0;n<self.node_total;n++){self.flags[n]&=~24;}}
+    fn clean_changes(borrow mut self):void{for(let n:int=0;n<self.slot_total;n++){self.flags[n]&=~24;}}
     /// Value of state(key, default, scope: node) for FluxStyle; 0 if missing.
-    fn node_state(borrow self,index:int,borrow key:slice<byte>):int{
+    fn node_state(borrow self,position:int,borrow key:slice<byte>):int{
+        val index:int=self.slot_at(position);if(index<0){return 0;}
         for(let s:int=0;s<self.ns_total;s++){
             if(self.ns_node[s]!=index || self.ns_key_size[s]!=len(key)){continue;}let same:bool=true;
             for(let i:int=0;i<len(key);i++){if(self.ns_keys[s*64+i]!=key[i]){same=false;break;}}
@@ -241,16 +283,16 @@ public final class Page{
     /// full (retry later), 2 the node has no on:click, negative error.
     fn click(borrow mut self,index:int):int{
         if(!self.opened || self.machine==null || self.machine.status()<0){return -9;}
-        if(index<0 || index>=self.node_total){return -1;}
-        if(self.handlers[index]<0 || (self.flags[index]&2)!=0){return 2;}
+        val n:int=self.slot_at(index);if(n<0){return -1;}
+        if(self.handlers[n]<0 || (self.flags[n]&2)!=0){return 2;}
         if(self.queued==32){return 1;}
         self.last_request++;val slot:int=(self.first+self.queued)%32;
-        self.queue_request[slot]=self.last_request;self.queue_kind[slot]=1;self.queue_node[slot]=index;self.queued++;return 0;
+        self.queue_request[slot]=self.last_request;self.queue_kind[slot]=1;self.queue_node[slot]=n;self.queued++;return 0;
     }
 
-    private fn handle(borrow self,index:int):int{return self.generation_id*2048+index+1;}
+    private fn handle(borrow self,slot:int):int{return self.generation_id*2048+slot+1;}
     private fn node_of(borrow mut self,handle:int):int{
-        if(handle/2048!=self.generation_id || handle%2048<1 || handle%2048>self.node_total){self.failure_code=2;return -1;}
+        if(handle/2048!=self.generation_id || handle%2048<1 || handle%2048>self.slot_total || (self.flags[handle%2048-1]&128)!=0){self.failure_code=2;return -1;}
         return handle%2048-1;
     }
     private fn text_valid(borrow self,packed:int,limit:int):bool{
@@ -293,7 +335,7 @@ public final class Page{
     /// Moves live texts to the start of the arena when it is full.
     private fn compact(borrow mut self):void{
         let used:int=0;
-        for(let n:int=0;n<self.node_total;n++){
+        for(let n:int=0;n<self.slot_total;n++){
             val size:int=self.text_sizes[n];if(size<0){continue;}
             for(let i:int=0;i<size;i++){self.spare[used+i]=self.texts[self.text_starts[n]+i];}
             self.text_starts[n]=used;used+=size;
@@ -383,8 +425,8 @@ public final class Page{
         if(id==0 || id==18){
             if(!self.text_valid(a,64)){self.failure_code=4;return 0;}
             val size:int=self.machine.text_length(a);
-            for(let n:int=0;n<self.node_total;n++){
-                if(self.id_size[n]!=size){continue;}let same:bool=true;
+            for(let n:int=0;n<self.slot_total;n++){
+                if(self.id_size[n]!=size || (self.flags[n]&128)!=0){continue;}let same:bool=true;
                 for(let i:int=0;i<size;i++){if(int(self.ids[self.id_at[n]+i])!=self.machine.text_byte(a,i)){same=false;break;}}
                 if(same){return self.handle(n);}
             }
@@ -433,6 +475,7 @@ public final class Page{
         if(id>=29 && id<=35){return self.net_answer(id,a,b);}
         if(id>=36 && id<=40){return self.store_answer(id,a,b);}
         if(id>=41 && id<=54){return self.structure_answer(id,a,b);}
+        if(id==55 || id==56){return self.change_answer(id,a,b);}
         if(id==27 || id==28){
             val n:int=self.node_of(a);if(n<0){return 0;}
             if(id==28){self.handlers[n]= -1;return 0;}
@@ -464,7 +507,10 @@ public final class Page{
                 if(self.tm_state[node]!=2){return 1;} /* cancelled after it was queued */
                 self.tm_state[node]=3;started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.tm_handler[node],request);
             }
-            else{started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.handlers[node],request);}
+            else{
+                if((self.flags[node]&128)!=0 || self.handlers[node]<0){return 1;} /* removed after the click was queued */
+                started=self.machine.begin_handler(self.instance_id,self.origin_id,self.generation_id,request,self.handlers[node],request);
+            }
             if(!started){return -2;}
             self.event_request=request;self.event_kind=kind;self.event_node=node;self.running=true;self.prevented=false;self.scratch_total=0;self.list_total=0;
         }
@@ -534,7 +580,7 @@ public final class Page{
                 if(set){self.node_classes[n*4+c/64]&=~(1<<(c%64));self.flags[n]|=8;}return 0;
             }
             if(set){return 1;}
-            if(self.class_count(n)==16){self.failure_code=5;return 0;}
+            if(self.slot_class_count(n)==16){self.failure_code=5;return 0;}
             self.node_classes[n*4+c/64]|=1<<(c%64);self.flags[n]|=8;return 1;
         }
         if(id==45 || id==46 || id==48){
@@ -573,7 +619,8 @@ public final class Page{
                 c=self.class_word(false);if(self.failure_code!=0){return 0;}
                 if(c<0){return self.event_request*4+list+1;}
             }else if(first!=35 && !(first==42 && size==1)){self.failure_code=4;return 0;}
-            for(let n:int=0;n<self.node_total && self.list_size[list]<256;n++){
+            for(let pos:int=0;pos<self.node_total && self.list_size[list]<256;pos++){
+                val n:int=self.order[pos];if((self.flags[n]&128)!=0){continue;}
                 let ok:bool=first==42;
                 if(first==46){ok=((self.node_classes[n*4+c/64]>>(c%64))&1)!=0;}
                 if(first==35 && self.id_size[n]==size-1){
@@ -601,6 +648,189 @@ public final class Page{
             if(self.tm_state[t]!=0 && self.tm_id[t]==a){if(self.tm_state[t]==3){self.tm_period[t]=0;}else{self.tm_state[t]=0;}}
         }
         return 0;
+    }
+    // ---- adding and removing nodes (fase 6b) ----
+    // The page never writes markup: append names a component declared in the
+    // document (<div type="component" name="x-...">), and the browser applies
+    // each change to the HTDL source with htdl::Patch, which reparses and
+    // validates the whole document before the page sees the result.
+    private fn change_answer(borrow mut self,id:int,a:int,b:int):int{
+        val n:int=self.node_of(a);if(n<0){return 0;}
+        if(id==55){
+            if(!self.text_valid(b,64)){self.failure_code=4;return 0;}
+            val size:int=self.machine.text_length(b);
+            if(size<3 || self.machine.text_byte(b,0)!=120 || self.machine.text_byte(b,1)!=45){self.failure_code=4;return 0;}
+            for(let i:int=2;i<size;i++){
+                val c:int=self.machine.text_byte(b,i);
+                if(!((c>=97 && c<=122) || (c>=48 && c<=57) || (c==45 && i>2))){self.failure_code=4;return 0;}
+            }
+            if((self.flags[n]&(32|64|256))!=0){self.failure_code=3;return 0;}
+            if(self.ch_total==16 || self.slot_total==1024){self.failure_code=5;return 0;}
+            val s:int=self.slot_total;self.slot_total++;
+            self.kinds[s]=0;self.flags[s]=256;self.handlers[s]= -1;self.text_sizes[s]= -1;self.id_size[s]=0;self.id_at[s]=0;
+            for(let w:int=0;w<4;w++){self.node_classes[s*4+w]=0;}
+            self.depth[s]=self.depth[n]+1;self.pos_of[s]= -1;
+            val c:int=self.ch_total;self.ch_total++;self.ch_kind[c]=1;self.ch_slot[c]=s;self.ch_parent[c]=n;self.ch_name_size[c]=size;
+            for(let i:int=0;i<size;i++){self.ch_name[c*64+i]=byte(self.machine.text_byte(b,i));}
+            return self.handle(s);
+        }
+        // Removing: not the document, head or body, and not a piece of a
+        // component copy (remove the whole component instead).
+        if(self.depth[n]<2 || (self.flags[n]&32)!=0){self.failure_code=3;return 0;}
+        if(self.ch_total==16){self.failure_code=5;return 0;}
+        self.mark_removed(n,true);
+        val c:int=self.ch_total;self.ch_total++;self.ch_kind[c]=2;self.ch_slot[c]=n;self.ch_parent[c]= -1;self.ch_name_size[c]=0;
+        return 0;
+    }
+    /// Sets or clears the removed mark of a node and of the nodes inside it.
+    private fn mark_removed(borrow mut self,n:int,removed:bool):void{
+        if(removed){self.flags[n]|=128;}else{self.flags[n]&=~128;}
+        val p:int=self.pos_of[n];if(p<0){return;}
+        let q:int=p+1;
+        while(q<self.node_total && self.depth[self.order[q]]>self.depth[n]){
+            if(removed){self.flags[self.order[q]]|=128;}else{self.flags[self.order[q]]&=~128;}q++;
+        }
+    }
+    private fn subtree_end(borrow self,n:int):int{
+        let q:int=self.pos_of[n]+1;while(q<self.node_total && self.depth[self.order[q]]>self.depth[n]){q++;}return q;
+    }
+    private fn pop_change(borrow mut self):void{
+        for(let c:int=1;c<self.ch_total;c++){
+            self.ch_kind[c-1]=self.ch_kind[c];self.ch_slot[c-1]=self.ch_slot[c];self.ch_parent[c-1]=self.ch_parent[c];
+            self.ch_name_size[c-1]=self.ch_name_size[c];for(let i:int=0;i<64;i++){self.ch_name[(c-1)*64+i]=self.ch_name[c*64+i];}
+        }
+        self.ch_total--;
+    }
+    /// Drops changes that no longer do anything: removing a node that is
+    /// already gone, or adding into a node that is being removed.
+    private fn drop_dead(borrow mut self):void{
+        while(self.ch_total>0){
+            if(self.ch_kind[0]==2 && self.pos_of[self.ch_slot[0]]<0){self.pop_change();continue;}
+            if(self.ch_kind[0]==1 && ((self.flags[self.ch_parent[0]]|self.flags[self.ch_slot[0]])&128)!=0){self.flags[self.ch_slot[0]]|=128;self.pop_change();continue;}
+            return;
+        }
+    }
+    private fn log_host(borrow mut self,borrow message:slice<byte>):void{
+        val size:int=len(message)+self.ch_name_size[0];
+        if(self.log_total==64 || self.log_used+size>16384){return;}
+        val at:int=self.log_used;
+        for(let i:int=0;i<len(message);i++){self.log_text[at+i]=message[i];}
+        for(let i:int=0;i<self.ch_name_size[0];i++){self.log_text[at+len(message)+i]=self.ch_name[i];}
+        self.log_level[self.log_total]=2;self.log_at[self.log_total]=at;self.log_size[self.log_total]=size;
+        self.log_total++;self.log_used+=size;
+    }
+    private fn element_at(borrow self,borrow document:documents::Document,position:int):doctree::NodeId{
+        let at:doctree::NodeId=new doctree::NodeId();
+        for(let i:int=0;i<=position;i++){at=htdl::query(document.nodes(),0,utf8(""),at);if(doctree::absent(at)){return at;}}
+        return at;
+    }
+    private fn element_total(borrow self,borrow document:documents::Document):int{
+        let total:int=0;let at:doctree::NodeId=new doctree::NodeId();
+        while(true){at=htdl::query(document.nodes(),0,utf8(""),at);if(doctree::absent(at)){return total;}total++;}
+        return total;
+    }
+
+    // ---- adding and removing nodes: the browser side ----
+    /// Changes waiting for the browser, after the events that made them.
+    /// For each one, in order: change_patch, stage and commit the patched
+    /// source, then change_applied with the new document (or
+    /// change_rejected if the HTDL did not validate).
+    fn change_count(borrow mut self):int{self.drop_dead();return self.ch_total;}
+    /// 1 append, 2 remove, 0 none.
+    fn change_kind(borrow mut self):int{self.drop_dead();if(self.ch_total==0){return 0;}return self.ch_kind[0];}
+    /// The source edit of the first change for the current document. Not
+    /// open (is_open() false) when there is nothing to apply.
+    fn change_patch(borrow mut self,borrow document:documents::Document):own htdl::Patch{
+        self.drop_dead();
+        let start:int= -1;let end:int= -1;let size:int=0;
+        own markup:*byte=try_alloc<byte>(96);
+        if(markup!=null && self.ch_total>0 && document.is_open() && document.has_root()){
+            if(self.ch_kind[0]==2){
+                val at:doctree::NodeId=self.element_at(document,self.pos_of[self.ch_slot[0]]);
+                if(!doctree::absent(at)){start=htdl::span_start(document.nodes(),at);end=htdl::span_end(document.nodes(),at);}
+            }else{
+                val p:int=self.pos_of[self.ch_parent[0]];let at:doctree::NodeId=new doctree::NodeId();
+                if(p>=0){at=self.element_at(document,p);}
+                if(!doctree::absent(at)){
+                    // Just before the parent's closing tag: the new node is its last child.
+                    val first:int=htdl::span_start(document.nodes(),at);let q:int=htdl::span_end(document.nodes(),at)-1;
+                    while(q>first && int(document.source_byte(q))!=60){q--;}
+                    if(q>first && q+5<=document.source_size() && int(document.source_byte(q+1))==47 && int(document.source_byte(q+2))==100 &&
+                       int(document.source_byte(q+3))==105 && int(document.source_byte(q+4))==118){
+                        start=q;end=q;
+                        val head:slice<byte>=utf8("<div type=\"");val tail:slice<byte>=utf8("\"></div>");
+                        for(let i:int=0;i<len(head);i++){markup[size]=head[i];size++;}
+                        for(let i:int=0;i<self.ch_name_size[0];i++){markup[size]=self.ch_name[i];size++;}
+                        for(let i:int=0;i<len(tail);i++){markup[size]=tail[i];size++;}
+                    }
+                }
+            }
+        }
+        if(markup==null){return try_new htdl::Patch(document,-1,-1,utf8(""));}
+        return try_new htdl::Patch(document,start,end,slice_of(markup,0,size));
+    }
+    /// The first change is now in this document (staged from change_patch).
+    /// Moves nodes to their new positions; handles the page holds stay
+    /// valid. 0 ok, -1 the document does not match (reload the page).
+    fn change_applied(borrow mut self,borrow document:documents::Document):int{
+        self.drop_dead();
+        if(self.ch_total==0 || !document.is_open() || !document.has_root()){return -1;}
+        val total:int=self.element_total(document);val s:int=self.ch_slot[0];
+        if(self.ch_kind[0]==2){
+            val p:int=self.pos_of[s];if(p<0){return -1;}
+            val e:int=self.subtree_end(s);val size:int=e-p;
+            if(total!=self.node_total-size){return -1;}
+            for(let q:int=p;q<e;q++){
+                val n:int=self.order[q];self.flags[n]|=128;self.pos_of[n]= -1;if(self.focus_index==n){self.focus_index= -1;}
+            }
+            for(let q:int=e;q<self.node_total;q++){self.order[q-size]=self.order[q];}
+            self.node_total-=size;
+            let k:int=0;
+            while(k<self.ns_total){
+                if((self.flags[self.ns_node[k]]&128)==0){k++;continue;}
+                val last:int=self.ns_total-1;
+                for(let i:int=0;i<64;i++){self.ns_keys[k*64+i]=self.ns_keys[last*64+i];}
+                self.ns_key_size[k]=self.ns_key_size[last];self.ns_node[k]=self.ns_node[last];self.ns_value[k]=self.ns_value[last];self.ns_total--;
+            }
+        }else{
+            val parent:int=self.ch_parent[0];if(self.pos_of[parent]<0){return -1;}
+            val e:int=self.subtree_end(parent);val m:int=total-self.node_total;
+            if(m<1 || self.slot_total+m-1>1024){return -1;}
+            let at:doctree::NodeId=self.element_at(document,e);
+            if(doctree::absent(at) || !htdl::value_equals(document.nodes(),htdl::attribute(document.nodes(),at,54),slice_of(self.ch_name,0,self.ch_name_size[0]))){return -1;}
+            for(let q:int=self.node_total-1;q>=e;q--){self.order[q+m]=self.order[q];}
+            self.node_total+=m;
+            own name:*byte=try_alloc<byte>(64);if(name==null){return -1;}
+            for(let k:int=0;k<m;k++){
+                let n:int=s;if(k>0){n=self.slot_total;self.slot_total++;}
+                self.order[e+k]=n;
+                val r:int=self.project(document,at,n,k==0);if(r<0){return -1;}
+                if(r==1 && self.word_size>0){
+                    for(let i:int=0;i<self.word_size;i++){name[i]=self.word[i];}
+                    self.handlers[n]=self.machine.find_export(slice_of(name,0,self.word_size));
+                }
+                if(k>0){self.flags[n]|=8;}
+                at=htdl::query(document.nodes(),0,utf8(""),at);
+            }
+            self.flags[s]=(self.flags[s]&~256)|8;
+        }
+        for(let q:int=0;q<self.node_total;q++){self.pos_of[self.order[q]]=q;}
+        let at:doctree::NodeId=new doctree::NodeId();
+        for(let q:int=0;q<self.node_total;q++){
+            at=htdl::query(document.nodes(),0,utf8(""),at);
+            if(doctree::absent(at) || htdl::kind(document.nodes(),at)!=self.kinds[self.order[q]]){return -1;}
+        }
+        self.pop_change();return 0;
+    }
+    /// The first change could not be applied (its HTDL did not validate, for
+    /// example an unknown component): the page keeps running, a node it added
+    /// counts as removed and a node it removed comes back. Logs an error.
+    fn change_rejected(borrow mut self):void{
+        self.drop_dead();if(self.ch_total==0){return;}
+        val s:int=self.ch_slot[0];
+        if(self.ch_kind[0]==1){self.flags[s]|=128;self.log_host(utf8("append failed: "));}
+        else{self.mark_removed(s,false);self.log_host(utf8("remove failed"));}
+        self.pop_change();
     }
     // ---- network: the page side ----
     private fn net_slot(borrow mut self,request:int):int{

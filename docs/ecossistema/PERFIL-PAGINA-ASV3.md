@@ -226,3 +226,33 @@ QuotaExceeded.
 O `Page` expõe ao navegador `class_count/size/byte(n, i)`, `classes_changed(n)`,
 `node_state(n, chave)`, `node_state_changed(n)`, `clean_changes()`,
 `advance(agora_ms)` (enfileira os `Timer` vencidos) e `timer_count()`.
+
+## Criar e remover nós (fase 6b)
+
+| Nº | Import | Args | Resultado |
+|---|---|---|---|
+| 87 | node_append | nó (pai), texto (componente `x-...`) | nó novo |
+| 88 | node_remove | nó | 0 |
+
+A página nunca escreve marcação. `append` só aceita o nome de um componente
+declarado no documento (`<div type="component" name="x-...">`, HTDL 0.4 ou
+mais nova) e o põe como último filho. `remove` tira o nó e tudo dentro dele.
+O host guarda essas mudanças numa fila (16) e o navegador aplica cada uma ao
+fonte com `htdl::Patch`, que revalida o documento inteiro.
+
+Os nós ficam em posições estáveis (*slots*): um `Node` guardado pela página
+continua valendo depois que outros nós entram ou saem. O nó novo já pode
+receber classes, estado, texto e handler no mesmo evento; o conteúdo dele
+aparece para a página a partir do evento seguinte.
+
+Falhas: nome fora de `x-[a-z0-9][a-z0-9-]*` = InvalidValue; pai dentro de uma
+cópia de componente, o próprio componente, ou nó ainda não aplicado =
+WrongKind; tirar o documento, `head`, `body` ou um pedaço de dentro de um
+componente = WrongKind; fila cheia ou mais de 1024 nós = QuotaExceeded; usar
+um nó removido = NodeGone.
+
+O `Page` expõe ao navegador `change_count()`, `change_kind()` (1 append, 2
+remove), `change_patch(documento)`, `change_applied(documento)` (0 ok, -1 o
+documento não bate: recarregue a página) e `change_rejected()` (o HTDL não
+validou, por exemplo componente desconhecido: o nó novo conta como removido,
+o removido volta, e o console recebe um erro).
