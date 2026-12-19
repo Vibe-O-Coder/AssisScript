@@ -148,6 +148,28 @@ muda estilo: o FS decide a aparência a partir das classes e do estado.
 Limites: 16 classes e 8 chaves de estado por nó, 4 listas por evento, 16
 temporizadores ([contrato](ecossistema/PERFIL-PAGINA-ASV3.md)).
 
+## Criar e remover nós
+
+```assis
+// itens.aw (o head declara <div type="component" name="x-item" base="article">)
+function add(event) {
+    const item = document.requireById("list").append("x-item");
+    item.addClass("fresh");
+}
+
+function clear(event) {
+    const rows = document.queryAll(".fresh");
+    for (let i = 0; i < rows.length(); i++) { rows.at(i).remove(); }
+}
+```
+
+`node.append("x-nome")` põe uma cópia do componente como último filho e
+devolve o nó novo; `node.remove()` tira o nó e o que está dentro dele. A
+página nunca monta marcação: o navegador aplica a mudança no documento e o
+HTDL revalida tudo. O conteúdo do nó novo aparece a partir do próximo evento.
+Um `Node` guardado continua valendo quando outros nós entram ou saem; usar um
+nó removido para a página (NodeGone).
+
 ## Erros, Option e Result
 
 Quando a página pode reagir, a API devolve `Option` ou `Result`, e `?` devolve

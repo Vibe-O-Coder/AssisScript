@@ -73,6 +73,20 @@ safe fn stored(borrow p:webpage::Page):void{
         print(p.storage_flags(s),slice_of(key,0,k),slice_of(value,0,n));
     }
 }
+safe fn apply(borrow mut p:webpage::Page,borrow mut store:documents::Store,first:int):int{
+    let next:int=first;
+    while(p.change_count()>0){
+        own patch:htdl::Patch=p.change_patch(store.active_document());assert(patch!=null);
+        if(!patch.is_open()){p.change_rejected();continue;}
+        if(htdl::load_catalog(store,next,patch.source()).code!=0){p.change_rejected();}
+        else{assert(p.change_applied(store.active_document())==0);}
+        next++;
+    }
+    return next;
+}
+safe fn kinds(borrow p:webpage::Page):void{
+    for(let n:int=0;n<p.node_count();n++){print(n,p.kind(n),p.class_count(n),p.node_state(n,utf8("n")),p.classes_changed(n));}
+}
 fn main():int{
     own file:File=file_open(PATH,0);assert(file!=null);
     own code:*byte=try_alloc<byte>(200000);own block:*byte=try_alloc<byte>(4096);assert(code!=null && block!=null);
@@ -80,7 +94,7 @@ fn main():int{
     while(true){val n:int=file_read(file,block,4096);assert(n>=0 && n<=200000-size);if(n==0){break;}
         for(let i:int=0;i<n;i++){code[size+i]=block[i];}size+=n;}
     own store:documents::Store=try_new documents::Store(32000000,250000,1000);assert(store!=null);
-    assert(htdl::load_catalog(store,1,utf8(DOCUMENT)).code==0);
+    assert(htdl::load_catalog(store,1,utf8(DOCUMENT)).code==0);let next:int=2;
     own p:webpage::Page=try_new webpage::Page(7,11);assert(p!=null && p.is_open());
     val loaded:int=p.load(store.active_document(),slice_of(code,0,size),16,200000,2000);
     if(loaded!=0){print("load",loaded);return 0;}
@@ -91,6 +105,16 @@ fn main():int{
 
 SIX='timers.every(100, tick);\nconst once = timers.after(250, later);\nconsole.logNumber(document.queryAll(".item").length());\n\nfunction select(event) {\n    const items = document.queryAll(".item");\n    for (let i = 0; i < items.length(); i++) { items.at(i).removeClass("selected"); }\n    const node = event.target();\n    node.addClass("selected");\n    node.setState("clicks", node.getState("clicks") + 1);\n    console.logNumber(node.getState("clicks"));\n    if (node.toggleClass("extra")) { console.log("extra on"); } else { console.log("extra off"); }\n}\n\nfunction tick(event) {\n    state.setInt("ticks", state.getInt("ticks") + 1);\n    if (state.getInt("ticks") === 3) { timers.cancel(event.request()); }\n}\n\nfunction later(event) { console.log("later"); console.logNumber(document.queryAll("#b").length()); }\n'
 
+SEVEN=('function add(event) {\n    const item = document.requireById("list").append("x-item");\n    item.addClass("fresh");\n    item.setState("n", 7);\n}\n'
+       'function count(event) { console.logNumber(document.queryAll(".label").length()); }\n'
+       'function broken(event) { document.requireById("list").append("x-missing"); }\n'
+       'function drop(event) {\n    const rows = document.queryAll(".fresh");\n    rows.at(0).remove();\n    document.requireById("p0").remove();\n    console.logNumber(document.queryAll(".row").length());\n}\n')
+COMPONENT=('<div type="component" name="x-item" base="article"><div type="paragraph" class="label">New</div>'
+           '<div type="button" on:click="count">Count</div></div>')
+LIST=('<div type="section" id="list"><div type="paragraph" id="p0" class="row">Zero</div></div>'
+      '<div type="button" id="add" on:click="add">Add</div><div type="button" id="broken" on:click="broken">Broken</div>'
+      '<div type="button" id="drop" on:click="drop">Drop</div>')
+
 class AssisWeb(backend.PageBackend):
     def compile_web(self,code,flags=(),name='page.assis'):
         source=self.source(code,name);out=self.temp/'page.asv3'
@@ -99,9 +123,10 @@ class AssisWeb(backend.PageBackend):
         self.assertEqual((result.returncode,result.stderr),(0,''),code)
         return out
 
-    def run_host(self,code,body,steps,expected,flags=(),name='page.assis'):
+    def run_host(self,code,body,steps,expected,flags=(),name='page.assis',head='',version='0.1'):
         out=self.compile_web(code,flags,name)
-        program=(HOST.replace('PATH',json.dumps(str(out))).replace('DOCUMENT',json.dumps(document(body)))
+        full=document(body,head).replace('version="0.1"',f'version="{version}"',1)
+        program=(HOST.replace('PATH',json.dumps(str(out))).replace('DOCUMENT',json.dumps(full))
                  .replace('BODY',steps))
         file=self.source(program,'host.assis');binary=self.temp/'host'
         built=self.invoke('build',file,'-o',binary);self.assertEqual(built.returncode,0,built.stderr)
@@ -428,6 +453,38 @@ fn show_count() { document.requireById("count").set_number(state.getInt("count")
             with self.subTest(code=code):
                 self.run_host(code,'<div type="button" id="go" on:click="press">Go</div>',
                     'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("go"))==0);p.settle(1000);}print(p.failure());',f'{failure}\n',name='bad.aw')
+
+    def test_append_and_remove_nodes_through_document_patches(self):
+        steps=('assert(p.settle(1000));assert(click(p,utf8("add"))==0);assert(p.settle(1000));'
+            'print(p.node_count(),p.change_count(),p.change_kind());next=apply(p,store,next);print(p.node_count(),p.change_count());kinds(p);'
+            'assert(p.click(9)==0);assert(p.settle(1000));'
+            'assert(click(p,utf8("broken"))==0);assert(p.settle(1000));next=apply(p,store,next);print(p.node_count(),p.failure());'
+            'assert(click(p,utf8("drop"))==0);assert(p.settle(1000));print(p.change_count());next=apply(p,store,next);kinds(p);'
+            'print(p.find(utf8("p0")),p.find(utf8("add")),p.failure());console(p);')
+        expected=('10 1 1\n13 0\n'
+            '0 1 0 0 false\n1 2 0 0 false\n2 3 0 0 false\n3 11 0 0 false\n4 4 0 0 false\n5 13 0 0 false\n6 6 1 0 false\n'
+            '7 39 1 7 true\n8 6 1 0 true\n9 9 0 0 true\n10 9 0 0 false\n11 9 0 0 false\n12 9 0 0 false\n'
+            '13 0\n2\n'
+            '0 1 0 0 false\n1 2 0 0 false\n2 3 0 0 false\n3 11 0 0 false\n4 4 0 0 false\n5 13 0 0 false\n6 9 0 0 false\n7 9 0 0 false\n8 9 0 0 false\n'
+            '-1 6 0\n0 1\n2 append failed: x-missing\n0 0\n')
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(SEVEN,LIST,steps,expected,flags,name='seven.aw',head=COMPONENT,version='0.4')
+
+    def test_structure_changes_check_names_places_and_limits(self):
+        for failure,code in [
+                (4,'function press(event) { document.requireById("list").append("card"); }\n'),
+                (4,'function press(event) { document.requireById("list").append("x-Card"); }\n'),
+                (3,'function press(event) { document.requireById("list").append("x-item").append("x-item"); }\n'),
+                (3,'function press(event) { document.queryAll("*").at(4).remove(); }\n'),
+                (2,'function press(event) { const n = document.requireById("p0"); n.remove(); n.addClass("x"); }\n'),
+                (2,'function press(event) { const p = document.requireById("p0"); document.requireById("list").remove(); p.setHidden(true); }\n'),
+                (1,'function press(event) { document.requireById("list").remove(); document.requireById("p0"); }\n'),
+                (5,'function press(event) { let i = 0; while (i < 17) { document.requireById("list").append("x-item"); i = i + 1; } }\n')]:
+            with self.subTest(code=code):
+                self.run_host(code,LIST.replace('on:click="add"','on:click="press"').replace(' on:click="broken"','').replace(' on:click="drop"',''),
+                    'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("add"))==0);p.settle(1000);}print(p.failure());',
+                    f'{failure}\n',name='bad.aw',head=COMPONENT.replace(' on:click="count"',''),version='0.4')
 
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()

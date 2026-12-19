@@ -32,6 +32,8 @@ extern("assis_web_v1","assis_web_v1","node_state_get") fn assisweb_node_state_ge
 extern("assis_web_v1","assis_web_v1","node_state_select") fn assisweb_node_state_select(node:int,borrow key:slice<byte>):int;
 extern("assis_web_v1","assis_web_v1","node_state_write") fn assisweb_node_state_write(slot:int,value:int):int;
 extern("assis_web_v1","assis_web_v1","node_state_remove") fn assisweb_node_state_remove(node:int,borrow key:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_append") fn assisweb_node_append(node:int,borrow component:slice<byte>):int;
+extern("assis_web_v1","assis_web_v1","node_remove") fn assisweb_node_remove(node:int):int;
 extern("assis_web_v1","assis_web_v1","list_length") fn assisweb_list_length(list:int):int;
 extern("assis_web_v1","assis_web_v1","list_at") fn assisweb_list_at(list:int,index:int):int;
 extern("assis_web_v1","assis_web_v1","event_kind") fn assisweb_event_kind(event:int):EventKind;
@@ -76,6 +78,15 @@ value struct Node{
     fn get_state(self,borrow key:slice<byte>):int{unsafe{return assisweb_node_state_get(self.handle,key);}}
     fn set_state(self,borrow key:slice<byte>,value:int):void{unsafe{assisweb_node_state_write(assisweb_node_state_select(self.handle,key),value);}}
     fn remove_state(self,borrow key:slice<byte>):void{unsafe{assisweb_node_state_remove(self.handle,key);}}
+    /// Adds a copy of a component declared in the document head
+    /// (<div type="component" name="x-card">) as the last child of this
+    /// node, and returns it. The browser adds it after the event, so its
+    /// content (and query_all finding it) comes from the next event on.
+    fn append(self,borrow component:slice<byte>):Node{unsafe{return new Node(assisweb_node_append(self.handle,component));}}
+    /// Removes this node and everything inside it. Using it again stops the
+    /// page. Not for the document, head or body, nor a piece inside a
+    /// component copy (remove the component itself).
+    fn remove(self):void{unsafe{assisweb_node_remove(self.handle);}}
 }
 
 /// Nodes found by document::query_all, valid until the end of the event.
