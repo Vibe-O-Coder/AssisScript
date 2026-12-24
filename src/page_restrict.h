@@ -46,6 +46,7 @@ static int page_stream_restrict(void){
 #if defined(__APPLE__)
 /* macOS: the system "pure computation" profile. No files, network, IPC or
  * new processes; the open stdin/stdout stay usable. Fails closed. */
+#include <stddef.h>
 #include <sandbox.h>
 #include <sys/resource.h>
 #pragma clang diagnostic push
