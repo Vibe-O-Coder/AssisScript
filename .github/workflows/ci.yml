@@ -242,7 +242,7 @@ jobs:
       - name: Sandbox do page-compile-worker no macOS
         run: |
           clang -std=c11 -Wall -Wextra -Werror tests/page-restrict-macos.c -o build/page-restrict-macos
-          test "$(printf 'abc' | build/page-restrict-macos)" = ok
+          saida="$(printf 'abc' | build/page-restrict-macos || true)"; echo "$saida"; test "$saida" = ok
           python3 tools/build-page-worker.py --output build/worker-macos
           if printf 'x' | bin/assis page-compile-worker; then exit 1; fi
       - run: python3 tools/test-native-installer.py
