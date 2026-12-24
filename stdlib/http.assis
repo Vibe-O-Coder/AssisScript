@@ -236,6 +236,237 @@ platform("linux") {
     }
 }
 
+platform("macos-x64") {
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_global_init") fn global_init(flags:int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_global_cleanup") fn global_cleanup():void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_init") fn easy_init():u64;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_cleanup") fn easy_cleanup(handle:u64):void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_reset") fn easy_reset(handle:u64):void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_int(handle:u64,option:i32,value:int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_bytes(handle:u64,option:i32,borrow value:*byte):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_context(handle:u64,option:i32,borrow mut value:*byte):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_callback(handle:u64,option:i32,value:u64):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_perform") fn perform(handle:u64):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_getinfo") fn info(handle:u64,option:i32,borrow mut value:*int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_slist_append") fn header_add(list:u64,borrow line:*byte):u64;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_slist_free_all") fn header_drop(list:u64):void;
+
+    final class Native {
+        let handle:u64;let ready:bool;
+        fn init(borrow mut self):void{unsafe{self.ready=global_init(3)==i32(0);if(self.ready){self.handle=easy_init();}}}
+        fn drop(borrow mut self):void{unsafe{if(self.handle!=u64(0)){easy_cleanup(self.handle);}if(self.ready){global_cleanup();}}}
+    }
+    final class NativeHeaders{
+        let list:u64;let ready:bool;
+        fn init(borrow mut self,borrow block:slice<byte>):void{
+            let at:int=0;
+            while(at<len(block)){
+                let end:int=at;while(block[end]!=13){end++;}
+                own line:*byte=try_alloc<byte>(end-at+1);if(line==null){return;}
+                for(let i:int=at;i<end;i++){line[i-at]=block[i];}
+                let next:u64=u64(0);unsafe{next=header_add(self.list,line);}
+                if(next==u64(0)){return;}
+                self.list=next;at=end+2;
+            }
+            self.ready=true;
+        }
+        fn drop(borrow mut self):void{unsafe{if(self.list!=u64(0)){header_drop(self.list);}}}
+    }
+    // Synchronous C callback; userdata is a live buffer retained by get().
+    // [length:u64,capacity:u64,overflow:byte,padding:7,body:capacity bytes].
+    fn receive(data:*byte,size:u64,count:u64,context:*byte):u64 {
+        if(size!=u64(1)||count>u64(16777216)){return u64(0);}
+        let used:int=0;let capacity:int=0;
+        for(let i:int=0;i<8;i+=1){used|=int(context[i])<<(i*8);capacity|=int(context[8+i])<<(i*8);}
+        let amount:int=int(count);if(amount>capacity-used){context[16]=byte(1);return u64(0);}
+        for(let i:int=0;i<amount;i+=1){context[24+used+i]=data[i];}
+        used+=amount;for(let i:int=0;i<8;i+=1){context[i]=byte(used>>(i*8));}
+        return count;
+    }
+    fn receive_head(data:*byte,size:u64,count:u64,context:*byte):u64 {
+        if(size!=u64(1) || count>u64(100000)){return u64(0);}
+        let used:int=int(context[0])+(int(context[1])<<8);
+        if(count>=u64(5) && data[0]==72 && data[1]==84 && data[2]==84 && data[3]==80 && data[4]==47){
+            used=0;context[2]=byte(0);
+        }
+        if(context[2]!=0){return count;}
+        if(int(count)>HEAD_CAP-used){context[3]=byte(1);return u64(0);}
+        for(let i:int=0;i<int(count);i++){context[4+used+i]=data[i];}
+        used+=int(count);context[0]=byte(used&255);context[1]=byte(used>>8);
+        if(count==u64(2) && data[0]==13 && data[1]==10){context[2]=byte(1);}
+        return count;
+    }
+    safe fn create_session():own Native{return new Native();}
+    safe fn fetch_with(borrow mut request:Native,borrow url:*byte,borrow fields:slice<byte>,
+            borrow payload:slice<byte>,post:bool,capture:bool,timeout:int,limit:int):own Response {
+        val head_cap:int=int(capture)*HEAD_CAP;
+        own data:*byte=alloc<byte>(limit+24+head_cap);for(let i:int=0;i<8;i+=1){data[8+i]=byte(limit>>(i*8));}
+        if(request.handle==u64(0)){return failure(-6);}
+        own head:*byte=alloc<byte>(head_cap+4);
+        own body:*byte=try_alloc<byte>(len(payload)+1);
+        own extra:NativeHeaders=try_new NativeHeaders(fields);
+        if(extra==null || !extra.ready || body==null){return failure(-6);}
+        for(let i:int=0;i<len(payload);i++){body[i]=payload[i];}
+        own status:*int=alloc<int>(1);own empty:*byte=alloc<byte>(1);let result:int=0;let setup:int=0;
+        unsafe {
+            easy_reset(request.handle);
+            // C varargs specialized to integer/pointer arguments, no float varargs.
+            setup|=int(option_bytes(request.handle,i32(10002),url));
+            setup|=int(option_bytes(request.handle,i32(10004),empty));
+            setup|=int(option_int(request.handle,i32(181),3));
+            setup|=int(option_int(request.handle,i32(182),3));
+            setup|=int(option_int(request.handle,i32(52),0));
+            setup|=int(option_int(request.handle,i32(155),timeout));
+            setup|=int(option_int(request.handle,i32(156),timeout));
+            setup|=int(option_int(request.handle,i32(99),1));
+            setup|=int(option_int(request.handle,i32(64),1));
+            setup|=int(option_int(request.handle,i32(81),2));
+            setup|=int(option_int(request.handle,i32(45),0));
+            setup|=int(option_callback(request.handle,i32(20011),c_callback(receive)));
+            setup|=int(option_context(request.handle,i32(10001),data));
+            if(extra.list!=u64(0)){setup|=int(option_callback(request.handle,i32(10023),extra.list));}
+            if(post){
+                setup|=int(option_int(request.handle,i32(47),1));
+                setup|=int(option_bytes(request.handle,i32(10015),body));
+                setup|=int(option_int(request.handle,i32(30120),len(payload)));
+            }
+            if(capture){
+                setup|=int(option_callback(request.handle,i32(20079),c_callback(receive_head)));
+                setup|=int(option_context(request.handle,i32(10029),head));
+            }
+            if(setup!=0){easy_reset(request.handle);return failure(-6);}
+            result=int(perform(request.handle));
+            let queried:i32=info(request.handle,i32(2097154),status);
+            if(queried!=i32(0)&&result==0){result=int(queried);}
+            easy_reset(request.handle);
+        }
+        let used:int=0;for(let i:int=0;i<8;i+=1){used|=int(data[i])<<(i*8);}
+        let code:int=0;if(result!=0){code=-4;if(result==28){code=-3;}if(result==60||result==51||result==35){code=-5;}if(data[16]!=byte(0)){code=-2;}}
+        if(head[3]!=0){code=-8;}
+        if(head[2]!=0){retain_head(data,slice_of(head,4,int(head[0])+(int(head[1])<<8)));}
+        return new Response(move(data),used,status[0],code,result);
+    }
+}
+
+platform("macos-arm64") {
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_global_init") fn global_init(flags:int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_global_cleanup") fn global_cleanup():void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_init") fn easy_init():u64;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_cleanup") fn easy_cleanup(handle:u64):void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_reset") fn easy_reset(handle:u64):void;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_int_v(handle:u64,option:i32,r2:u64,r3:u64,r4:u64,r5:u64,r6:u64,r7:u64,value:int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_bytes_v(handle:u64,option:i32,r2:u64,r3:u64,r4:u64,r5:u64,r6:u64,r7:u64,borrow value:*byte):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_context_v(handle:u64,option:i32,r2:u64,r3:u64,r4:u64,r5:u64,r6:u64,r7:u64,borrow mut value:*byte):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_setopt") fn option_callback_v(handle:u64,option:i32,r2:u64,r3:u64,r4:u64,r5:u64,r6:u64,r7:u64,value:u64):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_perform") fn perform(handle:u64):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_easy_getinfo") fn info_v(handle:u64,option:i32,r2:u64,r3:u64,r4:u64,r5:u64,r6:u64,r7:u64,borrow mut value:*int):i32;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_slist_append") fn header_add(list:u64,borrow line:*byte):u64;
+    extern("/usr/lib/libcurl.4.dylib","unused.dll","curl_slist_free_all") fn header_drop(list:u64):void;
+    // ARM64 da Apple: argumentos variádicos vão na pilha. curl_easy_setopt/getinfo são
+    // variádicas, então o valor vai como 9º argumento (x0..x7 ocupados, o 9º cai em [sp]).
+    fn option_int(handle:u64,option:i32,value:int):i32{let r:i32=i32(0);unsafe{r=option_int_v(handle,option,u64(0),u64(0),u64(0),u64(0),u64(0),u64(0),value);}return r;}
+    fn option_bytes(handle:u64,option:i32,borrow value:*byte):i32{let r:i32=i32(0);unsafe{r=option_bytes_v(handle,option,u64(0),u64(0),u64(0),u64(0),u64(0),u64(0),value);}return r;}
+    fn option_context(handle:u64,option:i32,borrow mut value:*byte):i32{let r:i32=i32(0);unsafe{r=option_context_v(handle,option,u64(0),u64(0),u64(0),u64(0),u64(0),u64(0),value);}return r;}
+    fn option_callback(handle:u64,option:i32,value:u64):i32{let r:i32=i32(0);unsafe{r=option_callback_v(handle,option,u64(0),u64(0),u64(0),u64(0),u64(0),u64(0),value);}return r;}
+    fn info(handle:u64,option:i32,borrow mut value:*int):i32{let r:i32=i32(0);unsafe{r=info_v(handle,option,u64(0),u64(0),u64(0),u64(0),u64(0),u64(0),value);}return r;}
+
+    final class Native {
+        let handle:u64;let ready:bool;
+        fn init(borrow mut self):void{unsafe{self.ready=global_init(3)==i32(0);if(self.ready){self.handle=easy_init();}}}
+        fn drop(borrow mut self):void{unsafe{if(self.handle!=u64(0)){easy_cleanup(self.handle);}if(self.ready){global_cleanup();}}}
+    }
+    final class NativeHeaders{
+        let list:u64;let ready:bool;
+        fn init(borrow mut self,borrow block:slice<byte>):void{
+            let at:int=0;
+            while(at<len(block)){
+                let end:int=at;while(block[end]!=13){end++;}
+                own line:*byte=try_alloc<byte>(end-at+1);if(line==null){return;}
+                for(let i:int=at;i<end;i++){line[i-at]=block[i];}
+                let next:u64=u64(0);unsafe{next=header_add(self.list,line);}
+                if(next==u64(0)){return;}
+                self.list=next;at=end+2;
+            }
+            self.ready=true;
+        }
+        fn drop(borrow mut self):void{unsafe{if(self.list!=u64(0)){header_drop(self.list);}}}
+    }
+    // Synchronous C callback; userdata is a live buffer retained by get().
+    // [length:u64,capacity:u64,overflow:byte,padding:7,body:capacity bytes].
+    fn receive(data:*byte,size:u64,count:u64,context:*byte):u64 {
+        if(size!=u64(1)||count>u64(16777216)){return u64(0);}
+        let used:int=0;let capacity:int=0;
+        for(let i:int=0;i<8;i+=1){used|=int(context[i])<<(i*8);capacity|=int(context[8+i])<<(i*8);}
+        let amount:int=int(count);if(amount>capacity-used){context[16]=byte(1);return u64(0);}
+        for(let i:int=0;i<amount;i+=1){context[24+used+i]=data[i];}
+        used+=amount;for(let i:int=0;i<8;i+=1){context[i]=byte(used>>(i*8));}
+        return count;
+    }
+    fn receive_head(data:*byte,size:u64,count:u64,context:*byte):u64 {
+        if(size!=u64(1) || count>u64(100000)){return u64(0);}
+        let used:int=int(context[0])+(int(context[1])<<8);
+        if(count>=u64(5) && data[0]==72 && data[1]==84 && data[2]==84 && data[3]==80 && data[4]==47){
+            used=0;context[2]=byte(0);
+        }
+        if(context[2]!=0){return count;}
+        if(int(count)>HEAD_CAP-used){context[3]=byte(1);return u64(0);}
+        for(let i:int=0;i<int(count);i++){context[4+used+i]=data[i];}
+        used+=int(count);context[0]=byte(used&255);context[1]=byte(used>>8);
+        if(count==u64(2) && data[0]==13 && data[1]==10){context[2]=byte(1);}
+        return count;
+    }
+    safe fn create_session():own Native{return new Native();}
+    safe fn fetch_with(borrow mut request:Native,borrow url:*byte,borrow fields:slice<byte>,
+            borrow payload:slice<byte>,post:bool,capture:bool,timeout:int,limit:int):own Response {
+        val head_cap:int=int(capture)*HEAD_CAP;
+        own data:*byte=alloc<byte>(limit+24+head_cap);for(let i:int=0;i<8;i+=1){data[8+i]=byte(limit>>(i*8));}
+        if(request.handle==u64(0)){return failure(-6);}
+        own head:*byte=alloc<byte>(head_cap+4);
+        own body:*byte=try_alloc<byte>(len(payload)+1);
+        own extra:NativeHeaders=try_new NativeHeaders(fields);
+        if(extra==null || !extra.ready || body==null){return failure(-6);}
+        for(let i:int=0;i<len(payload);i++){body[i]=payload[i];}
+        own status:*int=alloc<int>(1);own empty:*byte=alloc<byte>(1);let result:int=0;let setup:int=0;
+        unsafe {
+            easy_reset(request.handle);
+            // C varargs specialized to integer/pointer arguments, no float varargs.
+            setup|=int(option_bytes(request.handle,i32(10002),url));
+            setup|=int(option_bytes(request.handle,i32(10004),empty));
+            setup|=int(option_int(request.handle,i32(181),3));
+            setup|=int(option_int(request.handle,i32(182),3));
+            setup|=int(option_int(request.handle,i32(52),0));
+            setup|=int(option_int(request.handle,i32(155),timeout));
+            setup|=int(option_int(request.handle,i32(156),timeout));
+            setup|=int(option_int(request.handle,i32(99),1));
+            setup|=int(option_int(request.handle,i32(64),1));
+            setup|=int(option_int(request.handle,i32(81),2));
+            setup|=int(option_int(request.handle,i32(45),0));
+            setup|=int(option_callback(request.handle,i32(20011),c_callback(receive)));
+            setup|=int(option_context(request.handle,i32(10001),data));
+            if(extra.list!=u64(0)){setup|=int(option_callback(request.handle,i32(10023),extra.list));}
+            if(post){
+                setup|=int(option_int(request.handle,i32(47),1));
+                setup|=int(option_bytes(request.handle,i32(10015),body));
+                setup|=int(option_int(request.handle,i32(30120),len(payload)));
+            }
+            if(capture){
+                setup|=int(option_callback(request.handle,i32(20079),c_callback(receive_head)));
+                setup|=int(option_context(request.handle,i32(10029),head));
+            }
+            if(setup!=0){easy_reset(request.handle);return failure(-6);}
+            result=int(perform(request.handle));
+            let queried:i32=info(request.handle,i32(2097154),status);
+            if(queried!=i32(0)&&result==0){result=int(queried);}
+            easy_reset(request.handle);
+        }
+        let used:int=0;for(let i:int=0;i<8;i+=1){used|=int(data[i])<<(i*8);}
+        let code:int=0;if(result!=0){code=-4;if(result==28){code=-3;}if(result==60||result==51||result==35){code=-5;}if(data[16]!=byte(0)){code=-2;}}
+        if(head[3]!=0){code=-8;}
+        if(head[2]!=0){retain_head(data,slice_of(head,4,int(head[0])+(int(head[1])<<8)));}
+        return new Response(move(data),used,status[0],code,result);
+    }
+}
+
 platform("windows-x64") {
     extern("unused.so","WINHTTP.dll","WinHttpOpen") fn session(borrow agent:*u16,access:u32,proxy:u64,bypass:u64,flags:u32):u64;
     extern("unused.so","WINHTTP.dll","WinHttpCloseHandle") fn close_handle(handle:u64):i32;

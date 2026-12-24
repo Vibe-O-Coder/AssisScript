@@ -17,8 +17,10 @@ tentativa a partir do primeiro byte ainda pendente. `disconnect` encerra
 um slot. O chamador conserva o estado de protocolo e o prazo de cada
 conexão até encerrar seu slot.
 
-O adaptador usa Winsock 2.2 no Windows x64 e glibc no Linux x64. ARM64 e
-macOS retornam falha de abertura. `Server` serve hosts confiáveis que
+O adaptador usa Winsock 2.2 no Windows x64, glibc no Linux x64 e libSystem
+no macOS (Intel e Apple Silicon: `fcntl` para não bloquear, `SO_NOSIGPIPE`
+no lugar de `MSG_NOSIGNAL`, `sin_len` no endereço). Linux ARM64 retorna
+falha de abertura. `Server` serve hosts confiáveis que
 implementam autenticação e controle de fluxo no protocolo. Consulte o
 [serviço de consulta local](BIBLIOTECA-searchservice.md) para um exemplo.
 [WSAPoll e flags do Winsock](https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsapoll).

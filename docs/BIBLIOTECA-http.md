@@ -80,6 +80,10 @@ Windows usa WinHTTP do sistema. Linux requer glibc x86_64 e `libcurl.so.4` com
 HTTP/HTTPS/TLS. Bibliotecas são opcionais e não são baixadas nem redistribuídas
 pelo AssisScript. Ausência de biblioteca/símbolo é falha do loader antes de main.
 Não importar http em uma aplicação que deva permanecer freestanding.
+No macOS, usa a libcurl do sistema (`/usr/lib/libcurl.4.dylib`). No Apple
+Silicon, `curl_easy_setopt` e `curl_easy_getinfo` são variádicas e o valor
+variádico vai na pilha: o adaptador passa seis argumentos vazios para que ele
+caia no 9º argumento, que é o primeiro da pilha.
 
 O transporte exige verificação padrão de certificado e hostname. Proxies
 implícitos, redirects nativos e autenticação do usuário ficam desabilitados.
