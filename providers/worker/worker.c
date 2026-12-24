@@ -26,6 +26,9 @@ typedef struct {int64_t token;HANDLE process,job,input,output;int64_t memory,cpu
 #include <pthread.h>
 #include <libproc.h>
 #include <sys/proc_info.h>
+#ifndef SZOMB
+#define SZOMB 5 /* <sys/proc.h>: processo encerrado, ainda não colhido */
+#endif
 #else
 #include <sys/prctl.h>
 #include <sys/syscall.h>

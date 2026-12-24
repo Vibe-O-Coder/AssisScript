@@ -38,7 +38,8 @@ CPU, pilha, 3 descritores e core e entra em `sandbox_init` com o perfil
 `pure-computation` antes de ler bytes (falha = não compila). O macOS aceita
 RLIMIT_AS mas não aplica: a memória (`ri_phys_footprint`) é conferida a cada
 envio/recebimento e o grupo do processo é morto acima do teto.
-`tests/page-restrict-macos.c` confere que o perfil nega arquivo, socket e fork.
+`tests/page-restrict-macos.c` confere que o perfil nega arquivo, rede (bind/connect) e fork; com
+RLIMIT_NOFILE=3 o compilador nem cria socket.
 O launcher agora exige também [LPAC Windows](ecossistema/PERFIL-WINDOWS-ISOLATION-V1.md)
 antes de ler fonte: zero capabilities, identidade/perfil novos, runtime
 somente leitura e recusas nativas de arquivos privados/rede/processos.
