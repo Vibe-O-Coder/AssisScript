@@ -170,6 +170,22 @@ HTDL revalida tudo. O conteúdo do nó novo aparece a partir do próximo evento.
 Um `Node` guardado continua valendo quando outros nós entram ou saem; usar um
 nó removido para a página (NodeGone).
 
+## Cenas 3D: clique e repouso
+
+```assis
+// cena.aw: a scene #mesa tem um mundo do SansSCript
+document.requireById("bola").onClick(chutar);
+document.requireById("mesa").onRest(parou);
+
+function chutar(event) { event.target().addClass("chutada"); }
+function parou(event) { console.log("tudo parado"); }
+```
+
+`onClick` num `model` roda quando ele é clicado (pelo raio da câmera) ou
+recebe Enter/Espaço com foco pelo teclado. `onRest`, só numa `scene`, roda cada
+vez que o mundo físico dela fica em repouso depois de se mexer
+(`EventKind.Rest`, alvo = a scene).
+
 ## Erros, Option e Result
 
 Quando a página pode reagir, a API devolve `Option` ou `Result`, e `?` devolve

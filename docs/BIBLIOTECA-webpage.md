@@ -24,6 +24,7 @@ Depende de `pagevm` e `htdl`.
 | `class_count(n)`, `class_size(n, i)`, `class_byte(n, i, at)` | Classes atuais do nó, para os seletores do FluxStyle. |
 | `classes_changed(n)`, `node_state(n, chave)`, `node_state_changed(n)`, `clean_changes()` | O que a página mudou desde o último `clean_changes`. |
 | `advance(agora_ms)`, `timer_count()` | Passa o relógio e enfileira os `Timer` vencidos (devolve quantos). |
+| `rest(n)`, `has_rest(n)` | O mundo da scene `n` ficou em repouso: enfileira o `Rest` (0 ok, 1 fila cheia, 2 sem `onRest`). |
 | `change_count()`, `change_kind()` | Nós que a página quer criar (1) ou remover (2), em ordem. |
 | `change_patch(documento)` | `htdl::Patch` da primeira mudança; o navegador prepara e confirma o fonte novo. |
 | `change_applied(documento)` | Mudança entrou no documento: os nós mudam de posição, os handles da página continuam valendo. 0 ok, -1 não bate (recarregar). |

@@ -256,3 +256,16 @@ remove), `change_patch(documento)`, `change_applied(documento)` (0 ok, -1 o
 documento não bate: recarregue a página) e `change_rejected()` (o HTDL não
 validou, por exemplo componente desconhecido: o nó novo conta como removido,
 o removido volta, e o console recebe um erro).
+
+## Mundo da cena em repouso (FS/SSC 1.0)
+
+| Nº | Import | Args | Resultado |
+|---|---|---|---|
+| 89 | node_set_rest | nó (scene), handler | 0 |
+| 90 | node_clear_rest | nó (scene) | 0 |
+
+`scene.onRest(handler)` roda o handler (`EventKind.Rest`, tag 12) cada vez
+que o mundo do SansSCript ligado à scene fica em repouso depois de se mexer;
+`event.target()` é a scene. Em outro tipo de nó = WrongKind. O `Page` expõe ao
+navegador `rest(posição)` (0 enfileirado, 1 fila cheia, 2 sem handler) e
+`has_rest(posição)`.
