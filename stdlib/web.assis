@@ -16,6 +16,8 @@ extern("assis_web_v1","assis_web_v1","node_set_text") fn assisweb_node_set_text(
 extern("assis_web_v1","assis_web_v1","node_set_text_from") fn assisweb_node_set_text_from(node:int,content:int):int;
 extern("assis_web_v1","assis_web_v1","node_set_click") fn assisweb_node_set_click(node:int,handler:fn(Event):void):int;
 extern("assis_web_v1","assis_web_v1","node_clear_click") fn assisweb_node_clear_click(node:int):int;
+extern("assis_web_v1","assis_web_v1","node_set_rest") fn assisweb_node_set_rest(node:int,handler:fn(Event):void):int;
+extern("assis_web_v1","assis_web_v1","node_clear_rest") fn assisweb_node_clear_rest(node:int):int;
 extern("assis_web_v1","assis_web_v1","node_set_number") fn assisweb_node_set_number(node:int,value:int):int;
 extern("assis_web_v1","assis_web_v1","node_set_hidden") fn assisweb_node_set_hidden(node:int,value:bool):int;
 extern("assis_web_v1","assis_web_v1","node_set_disabled") fn assisweb_node_set_disabled(node:int,value:bool):int;
@@ -56,6 +58,10 @@ value struct Node{
     fn on_click(self,handler:fn(Event):void):void{unsafe{assisweb_node_set_click(self.handle,handler);}}
     /// Clicks do nothing from now on.
     fn clear_click(self):void{unsafe{assisweb_node_clear_click(self.handle);}}
+    /// Only on a scene: runs handler (kind Rest, target the scene) each time
+    /// its SansSCript world comes to rest after moving.
+    fn on_rest(self,handler:fn(Event):void):void{unsafe{assisweb_node_set_rest(self.handle,handler);}}
+    fn clear_rest(self):void{unsafe{assisweb_node_clear_rest(self.handle);}}
     /// Shows an integer in decimal.
     fn set_number(self,value:int):void{unsafe{assisweb_node_set_number(self.handle,value);}}
     fn set_hidden(self,value:bool):void{unsafe{assisweb_node_set_hidden(self.handle,value);}}

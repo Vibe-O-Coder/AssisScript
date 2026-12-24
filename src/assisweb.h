@@ -16,7 +16,7 @@ static bool aw_is(Token *t,int kind,const char *text){return t->kind==kind&&(!te
 static const char *const assisweb_api[]={
     "add_number","add_text","body_to","clear_click","find_by_id","get_bool","get_int","get_text","is_checked","is_disabled","is_hidden",
     "log_number","make_text","on_click","prevent_default","require_by_id","set_bool","set_disabled","set_hidden","set_int","set_number",
-    "set_text","set_text_from","add_class","remove_class","toggle_class","has_class","get_state","set_state","remove_state","query_all",NULL};
+    "set_text","set_text_from","add_class","remove_class","toggle_class","has_class","get_state","set_state","remove_state","query_all","on_rest","clear_rest",NULL};
 static const char *const assisweb_namespaces[]={"document","state","console","net","storage","timers",NULL};
 /* camelCase of an API name (requireById), or NULL. */
 static const char *assisweb_snake(const char *text){

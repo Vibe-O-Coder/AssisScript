@@ -486,6 +486,27 @@ fn show_count() { document.requireById("count").set_number(state.getInt("count")
                     'p.settle(1000);if(p.failure()==0){assert(click(p,utf8("add"))==0);p.settle(1000);}print(p.failure());',
                     f'{failure}\n',name='bad.aw',head=COMPONENT.replace(' on:click="count"',''),version='0.4')
 
+    def test_scene_on_rest_and_click_on_a_model(self):
+        code='''document.requireById("mesa").onRest(parou);
+document.requireById("caixa").onClick(tocar);
+function tocar(event) { console.log("click"); }
+function parou(event) {
+    match (event.kind()) { Rest { console.log("rest"); } _ { console.log("other"); } }
+    event.target().addClass("parada");
+}
+'''
+        body=('<div type="scene" id="mesa" a11y-label="Mesa"><div type="model" shape="box" id="caixa" alt="Caixa"></div></div>')
+        steps=('assert(p.settle(1000));print(p.has_rest(p.find(utf8("mesa"))),p.has_rest(p.find(utf8("caixa"))));'
+            'assert(p.rest(p.find(utf8("mesa")))==0);assert(p.settle(1000));print(p.rest(p.find(utf8("caixa"))));'
+            'assert(click(p,utf8("caixa"))==0);assert(p.settle(1000));print(p.failure());classes(p,utf8("mesa"));console(p);')
+        expected='true false\n2\n0\nparada\ntrue 0 false\n0 rest\n0 click\n'
+        for flags in ((),('--no-opt',)):
+            with self.subTest(flags=flags):
+                self.run_host(code,body,steps,expected,flags,name='mesa.aw',version='0.7')
+        # onRest só numa scene: num model a página para com WrongKind.
+        self.run_host('document.requireById("caixa").onRest(parou);\nfunction parou(event) { }\n',body,
+            'p.settle(1000);print(p.failure());','3\n',name='bad.aw',version='0.7')
+
     def test_asv3_layout_has_text_segment_and_named_exports(self):
         data=self.compile_web(COUNTER).read_bytes()
         self.assertEqual(data[:4],b'ASV3')

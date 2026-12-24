@@ -669,10 +669,10 @@ public final class Program{
            self.flows==null || self.bindings==null || self.outputs==null || self.pending==null || self.simples==null){self.fail(401,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
         self.next();
-        // Optional header `fluxstyle 0.2;`/`0.3;`/`0.4;`/`0.5;` enables the extensions; `fluxstyle 0.1;` is the default.
+        // Optional header `fluxstyle 0.2;` .. `0.6;` enables the extensions; `fluxstyle 1.0;` = everything of 0.6, frozen (FS 1.0); `fluxstyle 0.1;` is the default.
         if(self.word(utf8("fluxstyle"))){self.next();
-            if(self.token!=2 || self.literal_type!=2 || (self.literal!=39322 && self.literal!=32768 && self.literal!=26214 && self.literal!=19661 && self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
-            else{self.v2=self.literal!=6554;self.v6=self.literal==39322;self.v5=self.literal==32768 || self.v6;self.v4=self.literal==26214 || self.v5;self.v3=self.literal==19661 || self.v4;self.next();self.expect(59);}}
+            if(self.token!=2 || self.literal_type!=2 || (self.literal!=65536 && self.literal!=39322 && self.literal!=32768 && self.literal!=26214 && self.literal!=19661 && self.literal!=13107 && self.literal!=6554)){self.fail(102,self.begin,self.end);}
+            else{self.v2=self.literal!=6554;self.v6=self.literal==39322 || self.literal==65536;self.v5=self.literal==32768 || self.v6;self.v4=self.literal==26214 || self.v5;self.v3=self.literal==19661 || self.v4;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){
             if(self.word(utf8("flow"))){self.flow_declaration();}
             else if(self.word(utf8("bind"))){self.binding();}

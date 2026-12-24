@@ -888,10 +888,10 @@ public final class Program{
         if(self.motions==null || self.channels==null || self.bindings==null || self.presets==null || self.worlds==null || self.templates==null){self.fail(403,0,0);return;}
         if(self.length>=3 && self.source[0]==239 && self.source[1]==187 && self.source[2]==191){self.cursor=3;}
         self.next();
-        // Optional header `ssc 0.2;` enables presets and the scale/rotate/opacity channels; `ssc 0.1;` is the default.
+        // Optional header `ssc 0.2;` .. `ssc 0.5;` enables the extensions; `ssc 1.0;` = everything of 0.5, frozen (SSC 1.0); `ssc 0.1;` is the default.
         if(self.word(utf8("ssc"))){self.next();
-            if(self.token!=2 || self.unit!=2 || (self.value!=32768 && self.value!=26214 && self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
-            else{self.v2=self.value!=6554;self.v5=self.value==32768;self.v4=self.value==26214 || self.v5;self.v3=self.value==19661 || self.v4;self.next();self.expect(59);}}
+            if(self.token!=2 || self.unit!=2 || (self.value!=65536 && self.value!=32768 && self.value!=26214 && self.value!=19661 && self.value!=13107 && self.value!=6554)){self.fail(101,self.begin,self.end);}
+            else{self.v2=self.value!=6554;self.v5=self.value==32768 || self.value==65536;self.v4=self.value==26214 || self.v5;self.v3=self.value==19661 || self.v4;self.next();self.expect(59);}}
         while(self.code==0 && self.token!=0){if(self.word(utf8("motion"))){self.motion();}else if(self.word(utf8("bind"))){self.binding();}
             else if(self.v2 && self.word(utf8("preset"))){self.preset();}else if(self.v3 && self.word(utf8("world"))){self.world_declaration();}else{self.fail(101,self.begin,self.end);}}
         if(self.code==0){self.resolve_channels();}
