@@ -239,6 +239,12 @@ jobs:
       - run: python3 tools/test-new-targets.py --debugger --output build/review-tests/new-targets-macos-x64.json
       # The installer prefers bin/assis-macos-x64; test it with the compiler built above.
       - run: cp bin/assis bin/assis-macos-x64
+      - name: Sandbox do page-compile-worker no macOS
+        run: |
+          clang -std=c11 -Wall -Wextra -Werror tests/page-restrict-macos.c -o build/page-restrict-macos
+          saida="$(printf 'abc' | build/page-restrict-macos || true)"; echo "$saida"; test "$saida" = ok
+          python3 tools/build-page-worker.py --output build/worker-macos
+          if printf 'x' | bin/assis page-compile-worker; then exit 1; fi
       - run: python3 tools/test-native-installer.py
       - uses: actions/upload-artifact@v4
         with:

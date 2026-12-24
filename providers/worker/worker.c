@@ -21,13 +21,22 @@ typedef struct {int64_t token;HANDLE process,job,input,output;int64_t memory,cpu
 #include <signal.h>
 #include <sys/wait.h>
 #include <sys/resource.h>
+#include <stddef.h>
+#ifdef __APPLE__
+#include <pthread.h>
+#include <libproc.h>
+#include <sys/proc_info.h>
+#ifndef SZOMB
+#define SZOMB 5 /* <sys/proc.h>: processo encerrado, ainda não colhido */
+#endif
+#else
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/mman.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <linux/audit.h>
-#include <stddef.h>
+#endif
 typedef struct {int64_t token;pid_t pid;int input,output;int64_t memory;} Slot;
 #endif
 static Slot slots[SLOTS];
@@ -37,6 +46,8 @@ ASSW_API int64_t assw_test_exit(int64_t token){for(int i=0;i<SLOTS;i++)if(slots[
 static int owner_thread(void){
 #ifdef _WIN32
     static DWORD owner;DWORD current=GetCurrentThreadId();if(!owner)owner=current;return owner==current;
+#elif defined(__APPLE__)
+    return pthread_main_np()==1;
 #else
     return syscall(SYS_gettid)==getpid();
 #endif
@@ -172,6 +183,40 @@ int64_t assw_child_read(uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;DWORD
 int64_t assw_child_write(const uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;DWORD count=0;return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),p,(DWORD)n,&count,NULL)?(int64_t)count:-5;}
 int64_t assw_restrict(void){int result=page_windows_isolated(GetCurrentProcess(),NULL);return result<0?-4:result;}
 #else
+#ifdef __APPLE__
+/* macOS: no pipe2/prctl/close_range. The compiler enters its own sandbox
+ * (sandbox_init, pure computation) before reading input; this supervisor
+ * caps CPU/stack/core with setrlimit and enforces memory itself, because
+ * macOS accepts RLIMIT_AS but does not apply it. */
+static int64_t open_process(const uint8_t *path,int64_t length,int64_t restricted,int64_t memory,int64_t cpu,int compiling,int64_t *output){
+    if(output)*output=0;if(!owner_thread())return -6;if(!output||!path||length<2||length>4096||path[0]!='/'||(restricted!=0&&restricted!=1))return -1;
+    if(restricted)return -3;
+    for(int64_t i=0;i<length;i++)if(!path[i])return -1;
+    char file[4097];memcpy(file,path,length);file[length]=0;char resolved[4097];if(!realpath(file,resolved))return -4;
+    int index=0;while(index<SLOTS&&slots[index].token)index++;if(index==SLOTS||sequence==INT64_MAX)return -4;
+    int in[2],out[2];if(pipe(in))return -4;if(pipe(out)){close(in[0]);close(in[1]);return -4;}
+    int ends[4]={in[0],in[1],out[0],out[1]};
+    for(int i=0;i<4;i++)if(fcntl(ends[i],F_SETFD,FD_CLOEXEC)){for(int k=0;k<4;k++)close(ends[k]);return -4;}
+    long top=sysconf(_SC_OPEN_MAX);if(top<0||top>65536)top=65536;
+    pid_t pid=fork();
+    if(pid==0){
+        if(setpgid(0,0))_exit(126);
+        struct rlimit clock={(rlim_t)cpu,(rlim_t)cpu},stack={8*1024*1024,8*1024*1024},core={0,0};
+        if(setrlimit(RLIMIT_CPU,&clock)||setrlimit(RLIMIT_STACK,&stack)||setrlimit(RLIMIT_CORE,&core))_exit(126);
+        if(dup2(in[0],0)<0||dup2(out[1],1)<0)_exit(126);
+        int null=open("/dev/null",O_WRONLY|O_CLOEXEC);if(null<0||dup2(null,2)<0)_exit(126);
+        for(long fd=3;fd<top;fd++)close((int)fd);
+        if(chdir("/"))_exit(126);
+        char *env[]={"LANG=C.UTF-8",NULL};char *argv[]={resolved,compiling?"page-compile-worker":NULL,NULL};execve(resolved,argv,env);_exit(127);
+    }
+    close(in[0]);close(out[1]);if(pid<0){close(in[1]);close(out[0]);return -4;}
+    setpgid(pid,pid);
+    int64_t id=++sequence;slots[index]=(Slot){id,pid,in[1],out[0],memory};
+    /* F_SETNOSIGPIPE keeps a dead child from raising SIGPIPE in the host. */
+    if(fcntl(in[1],F_SETFL,O_NONBLOCK)||fcntl(out[0],F_SETFL,O_NONBLOCK)||fcntl(in[1],F_SETNOSIGPIPE,1)){assw_close(id);return -4;}
+    *output=id;return 0;
+}
+#else
 static int64_t open_process(const uint8_t *path,int64_t length,int64_t restricted,int64_t memory,int64_t cpu,int compiling,int64_t *output){
     if(output)*output=0;if(!owner_thread())return -6;if(!output||!path||length<2||length>4096||path[0]!='/'||(restricted!=0&&restricted!=1))return -1;
     for(int64_t i=0;i<length;i++)if(!path[i])return -1;
@@ -200,6 +245,21 @@ static int64_t open_process(const uint8_t *path,int64_t length,int64_t restricte
 }
 #include <pthread.h>
 #include <time.h>
+#endif /* open_process */
+#ifdef __APPLE__
+static int64_t write_pipe(int fd,const uint8_t *p,int64_t n){
+    ssize_t result=write(fd,p,(size_t)n);if(result>=0)return result;
+    if(errno==EAGAIN||errno==EINTR)return 0;return errno==EPIPE?-5:-4;
+}
+/* Memory ceiling checked at each host I/O turn, like the Windows CPU check. */
+static int process_budget(Slot *s){
+    struct rusage_info_v2 info;
+    if(proc_pid_rusage(s->pid,RUSAGE_INFO_V2,(rusage_info_t*)&info))return 0; /* exited: reads report EOF */
+    if((int64_t)info.ri_phys_footprint>s->memory){kill(-s->pid,SIGKILL);kill(s->pid,SIGKILL);return -5;}
+    return 0;
+}
+#else
+static int process_budget(Slot *s){(void)s;return 0;}
 static int64_t write_pipe(int fd,const uint8_t *p,int64_t n){
     sigset_t set,old,pending;sigemptyset(&set);sigaddset(&set,SIGPIPE);if(pthread_sigmask(SIG_BLOCK,&set,&old))return -4;
     sigpending(&pending);int prior=sigismember(&pending,SIGPIPE);ssize_t result=write(fd,p,(size_t)n);int error=errno;
@@ -207,12 +267,13 @@ static int64_t write_pipe(int fd,const uint8_t *p,int64_t n){
     pthread_sigmask(SIG_SETMASK,&old,NULL);
     if(result>=0)return result;if(error==EAGAIN||error==EINTR)return 0;return error==EPIPE?-5:-4;
 }
-int64_t assw_send(int64_t t,const uint8_t *p,int64_t n){if(!owner_thread())return -6;Slot *s=find(t);if(!s)return -2;if(!p||n<1||n>4096)return -1;return write_pipe(s->input,p,n);}
-int64_t assw_receive(int64_t t,uint8_t *p,int64_t n){if(!owner_thread())return -6;Slot *s=find(t);if(!s)return -2;if(!p||n<1||n>4096)return -1;ssize_t r=read(s->output,p,n);if(r>0)return r;if(!r)return -5;return errno==EAGAIN||errno==EINTR?0:-4;}
+#endif
+int64_t assw_send(int64_t t,const uint8_t *p,int64_t n){if(!owner_thread())return -6;Slot *s=find(t);if(!s)return -2;if(!p||n<1||n>4096)return -1;int budget=process_budget(s);return budget?budget:write_pipe(s->input,p,n);}
+int64_t assw_receive(int64_t t,uint8_t *p,int64_t n){if(!owner_thread())return -6;Slot *s=find(t);if(!s)return -2;if(!p||n<1||n>4096)return -1;int budget=process_budget(s);if(budget)return budget;ssize_t r=read(s->output,p,n);if(r>0)return r;if(!r)return -5;return errno==EAGAIN||errno==EINTR?0:-4;}
 int64_t assw_child_read(uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;ssize_t r=read(0,p,n);return r>0?r:r==0?-5:errno==EINTR?0:-4;}
 int64_t assw_child_write(const uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;ssize_t r=write(1,p,n);return r>=0?r:errno==EINTR?0:-5;}
 int64_t assw_restrict(void){
-#if defined(__x86_64__)
+#if defined(__linux__) && defined(__x86_64__)
     struct rlimit mem={128*1024*1024,128*1024*1024},cpu={3,3},files={3,3},core={0,0},stack={8*1024*1024,8*1024*1024};
     if(setrlimit(RLIMIT_AS,&mem)||setrlimit(RLIMIT_CPU,&cpu)||setrlimit(RLIMIT_NOFILE,&files)||setrlimit(RLIMIT_CORE,&core)||setrlimit(RLIMIT_STACK,&stack)||prctl(PR_SET_DUMPABLE,0)||prctl(PR_SET_NO_NEW_PRIVS,1,0,0,0))return -4;
     return page_stream_restrict();
@@ -244,6 +305,11 @@ int64_t assw_usage(int64_t token,int64_t *out,int64_t capacity){
     if(!GetProcessMemoryInfo(s->process,(PROCESS_MEMORY_COUNTERS*)&info,sizeof(info)))return -4;
     out[2]=(int64_t)info.WorkingSetSize;out[3]=(int64_t)info.PeakWorkingSetSize;out[4]=(int64_t)info.PrivateUsage;
     DWORD code=0;if(!GetExitCodeProcess(s->process,&code))return -4;out[5]=code==STILL_ACTIVE?1:2;
+#elif defined(__APPLE__)
+    struct rusage_info_v2 info;struct proc_bsdinfo bsd;
+    if(proc_pid_rusage(s->pid,RUSAGE_INFO_V2,(rusage_info_t*)&info))return -4;
+    out[2]=(int64_t)info.ri_resident_size;out[3]=(int64_t)info.ri_phys_footprint;out[4]=(int64_t)info.ri_phys_footprint;
+    out[5]=1;if(proc_pidinfo(s->pid,PROC_PIDTBSDINFO,0,&bsd,sizeof(bsd))==(int)sizeof(bsd)&&bsd.pbi_status==SZOMB)out[5]=2;
 #else
     char path[64],line[256];snprintf(path,sizeof(path),"/proc/%ld/status",(long)s->pid);
     FILE *f=fopen(path,"r");if(!f)return -4;
