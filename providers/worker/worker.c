@@ -182,7 +182,8 @@ int64_t assw_receive(int64_t t,uint8_t *p,int64_t n){if(!owner_thread())return -
 int64_t assw_child_read(uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;DWORD count=0;return ReadFile(GetStdHandle(STD_INPUT_HANDLE),p,(DWORD)n,&count,NULL)?(count?(int64_t)count:-5):-5;}
 int64_t assw_child_write(const uint8_t *p,int64_t n){if(!p||n<1||n>4096)return -1;DWORD count=0;return WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),p,(DWORD)n,&count,NULL)?(int64_t)count:-5;}
 int64_t assw_restrict(void){int result=page_windows_isolated(GetCurrentProcess(),NULL);return result<0?-4:result;}
-#elif defined(__APPLE__)
+#else
+#ifdef __APPLE__
 /* macOS: no pipe2/prctl/close_range. The compiler enters its own sandbox
  * (sandbox_init, pure computation) before reading input; this supervisor
  * caps CPU/stack/core with setrlimit and enforces memory itself, because
@@ -244,6 +245,7 @@ static int64_t open_process(const uint8_t *path,int64_t length,int64_t restricte
 }
 #include <pthread.h>
 #include <time.h>
+#endif /* open_process */
 #ifdef __APPLE__
 static int64_t write_pipe(int fd,const uint8_t *p,int64_t n){
     ssize_t result=write(fd,p,(size_t)n);if(result>=0)return result;
