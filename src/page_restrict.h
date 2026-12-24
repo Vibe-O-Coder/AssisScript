@@ -43,4 +43,19 @@ static int page_stream_restrict(void){
     return prctl(PR_SET_SECCOMP,SECCOMP_MODE_FILTER,&program)==0?1:-4;
 }
 #endif
+#if defined(__APPLE__)
+/* macOS: the system "pure computation" profile. No files, network, IPC or
+ * new processes; the open stdin/stdout stay usable. Fails closed. */
+#include <sandbox.h>
+#include <sys/resource.h>
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+__attribute__((unused)) static int page_stream_restrict(void){
+    char *error=NULL;
+    int result=sandbox_init(kSBXProfilePureComputation,SANDBOX_NAMED,&error);
+    if(error)sandbox_free_error(error);
+    return result==0?1:-4;
+}
+#pragma clang diagnostic pop
+#endif
 #endif
