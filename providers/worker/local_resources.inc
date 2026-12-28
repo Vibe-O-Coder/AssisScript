@@ -183,6 +183,19 @@ static int64_t local_read(LocalFileHandle root, const uint8_t *key, int64_t leng
     return status;
 }
 
+#elif defined(__APPLE__)
+/* macOS has no openat2/RESOLVE_BENEATH: local resource grants are not offered
+ * there (-10 = not supported on this host). */
+typedef int LocalFileHandle;
+#define LOCAL_INVALID (-1)
+static void local_release(LocalFileHandle handle) { close(handle); }
+static int64_t local_root(const uint8_t *path, int64_t length, LocalFileHandle *result) {
+    (void)path; (void)length; *result = LOCAL_INVALID; return -10;
+}
+static int64_t local_read(LocalFileHandle root, const uint8_t *key, int64_t length,
+                          uint8_t *buffer, int64_t capacity) {
+    (void)root; (void)key; (void)length; (void)buffer; (void)capacity; return -10;
+}
 #else
 #include <sys/stat.h>
 #include <sys/vfs.h>

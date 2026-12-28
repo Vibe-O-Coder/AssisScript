@@ -22,6 +22,15 @@ static int page_compile_stream(int argc,char **argv){
     limits.ProcessMemoryLimit=512*1024*1024;
     if(!SetInformationJobObject(job,JobObjectExtendedLimitInformation,&limits,sizeof(limits))||!AssignProcessToJobObject(job,GetCurrentProcess())){CloseHandle(job);return 126;}
     /* Retain the self-limit until process exit, including standalone use. */
+#elif defined(__APPLE__)
+    /* Memory is enforced by the supervisor (macOS does not apply RLIMIT_AS). */
+    struct rlimit clock,stack,files={3,3},core={0,0};
+    if(getrlimit(RLIMIT_CPU,&clock)||getrlimit(RLIMIT_STACK,&stack))return 126;
+    if(clock.rlim_cur>10)clock.rlim_cur=10;
+    if(stack.rlim_cur>8*1024*1024)stack.rlim_cur=8*1024*1024;
+    clock.rlim_max=clock.rlim_cur;stack.rlim_max=stack.rlim_cur;
+    if(setrlimit(RLIMIT_CPU,&clock)||setrlimit(RLIMIT_STACK,&stack)||setrlimit(RLIMIT_NOFILE,&files)||setrlimit(RLIMIT_CORE,&core))return 126;
+    if(page_stream_restrict()!=1)return 126;
 #elif !defined(_WIN32)
     fatal("page-compile-worker: host sem perfil validado");
 #endif

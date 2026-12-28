@@ -2,8 +2,8 @@
 
 Biblioteca opcional do shell confiável, dependente de `pagevm`. Implementação
 do supervisor e validação em AssisScript; provider de processos
-`assis_worker_v1` e compilador nativo existentes. Windows/Linux x64 são os
-perfis desta entrega. macOS/ARM não têm execução desse serviço validada.
+`assis_worker_v1` e compilador nativo existentes. Perfis: Windows x64, Linux
+x64 e macOS (Intel e Apple Silicon). Linux ARM não tem execução validada.
 
 `try_new Task(compiler,source,reference,mib,cpu_seconds,now,timeout)` copia a
 fonte antes de iniciar um processo descartável. `compiler` é caminho absoluto
@@ -30,6 +30,16 @@ Windows aplica Job antes de retomar o processo, com um processo ativo, teto
 de memória privada comprometida e tempo de CPU em modo usuário. Cada consulta
 de I/O também confere GetProcessTimes e encerra o Job ao ultrapassar o teto,
 pois a checagem do OS é periódica, conforme o [contrato Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information).
+macOS (só o provider de compilação; `tools/build-page-worker.py` gera
+`libassis_worker_v1.so` com clang, mesmo nome do extern, achada por
+`DYLD_LIBRARY_PATH`): o supervisor aplica RLIMIT_CPU/STACK/CORE antes de exec,
+ambiente só `LANG`, sem descritores herdados além de 0/1/2; o compilador limita
+CPU, pilha, 3 descritores e core e entra em `sandbox_init` com o perfil
+`pure-computation` antes de ler bytes (falha = não compila). O macOS aceita
+RLIMIT_AS mas não aplica: a memória (`ri_phys_footprint`) é conferida a cada
+envio/recebimento e o grupo do processo é morto acima do teto.
+`tests/page-restrict-macos.c` confere que o perfil nega arquivo, rede (bind/connect) e fork; com
+RLIMIT_NOFILE=3 o compilador nem cria socket.
 O launcher agora exige também [LPAC Windows](ecossistema/PERFIL-WINDOWS-ISOLATION-V1.md)
 antes de ler fonte: zero capabilities, identidade/perfil novos, runtime
 somente leitura e recusas nativas de arquivos privados/rede/processos.
